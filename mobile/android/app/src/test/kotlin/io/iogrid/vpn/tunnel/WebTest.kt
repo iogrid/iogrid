@@ -30,6 +30,18 @@ class WebTest {
         assertEquals(Answer(200, text), said { text.byteInputStream() }.getOrThrow())
     }
 
+    @Test fun nothingIsAskedOverAConnectionOfBefore() {
+        val asked = object : HttpURLConnection(URL("https://example.com")) {
+            override fun connect() = Unit
+            override fun disconnect() = Unit
+            override fun usingProxy() = false
+            override fun getResponseCode() = 200
+            override fun getInputStream() = "".byteInputStream()
+        }
+        runBlocking { Web.carry(null) { asked } }
+        assertEquals("close", asked.getRequestProperty("Connection"))
+    }
+
     @Test fun anAnswerWithoutAnEndEnds() {
         var read = 0L
         val endless = object : InputStream() {

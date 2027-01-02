@@ -1,5 +1,6 @@
 package io.iogrid.vpn.core
 
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -39,24 +40,27 @@ object Coordinator {
             // it had a code.
             503 -> throw Trouble(
                 if (json.optString("code") == "no_provider" || json.optString("error") == "no_peer_available") Problem.NOBODY_THERE
-                else Problem.SERVICE_DOWN,
+                else noAnswer(json),
             )
             else -> throw Trouble(Problem.SERVICE_DOWN)
         }
     }
 
-    /** Every place where a computer is on, and how many are. */
-    fun places(answer: Answer): Map<Place, Int> {
+    /** Every place where a computer is on, and what the computers there are. */
+    fun places(answer: Answer): Map<Place, Kind?> {
         if (answer.status != 200) throw Trouble(Problem.SERVICE_DOWN)
         val rows = read(answer.text).optJSONArray("regions") ?: throw Trouble(Problem.SERVICE_DOWN)
-        val places = LinkedHashMap<Place, Int>()
-        for (i in 0 until rows.length()) {
-            val row = rows.optJSONObject(i) ?: continue
-            val computers = row.optInt("healthy_providers")
+        val places = LinkedHashMap<Place, Kind?>()
+        for (row in rows.objects()) {
             val place = Place.of(row.optString("region")) ?: continue
-            if (computers > 0) places.merge(place, computers, Int::plus)
+            if (row.optInt("healthy_providers") > 0) places[place] = kind(row.optJSONArray("kinds")?.objects().orEmpty())
         }
         return places
+    }
+
+    private fun kind(rows: List<JSONObject>): Kind? {
+        fun has(name: String) = rows.any { it.optString("kind") == name && it.optInt("computers") > 0 }
+        return Kind.of(has("home"), has("datacenter"))
     }
 
     /** null: there is no answer that says it. */
@@ -86,15 +90,14 @@ object Coordinator {
     fun month(answer: Answer): Plan {
         val json = read(answer.text)
         if (answer.status == 200) return plan(json)
-        if (answer.status != 404 && answer.status != 409) throw Trouble(Problem.SERVICE_DOWN)
+        if (answer.status != 404 && answer.status != 409) throw Trouble(noAnswer(json))
         val why = when (json.optString("code")) {
             "month_full" -> Refusal.Why.FULL
             "month_worn_out" -> Refusal.Why.WORN_OUT
             "taken_off" -> Refusal.Why.TAKEN_OFF
             else -> Refusal.Why.UNKNOWN
         }
-        val rows = json.optJSONArray("devices")
-        throw Refusal(why, (0 until (rows?.length() ?: 0)).mapNotNull { rows?.optJSONObject(it) }.map { Device(it.optString("device"), it.optString("kind")) })
+        throw Refusal(why, json.optJSONArray("devices")?.objects().orEmpty().map { Device(it.optString("device"), it.optString("kind")) })
     }
 
     fun takenOff(answer: Answer) {
@@ -102,7 +105,12 @@ object Coordinator {
         if (answer.status != 204 && answer.status != 404) throw Trouble(Problem.SERVICE_DOWN)
     }
 
+    /** Our server takes only so many new numbers at once from one network, and each phone begins with one. */
+    private fun noAnswer(json: JSONObject) = if (json.optString("code") == "too_many_new") Problem.MANY_NEW else Problem.SERVICE_DOWN
+
     private fun read(text: String) = try { JSONObject(text) } catch (_: JSONException) { JSONObject() }
+
+    private fun JSONArray.objects() = (0 until length()).mapNotNull(::optJSONObject)
 }
 
 /** What this phone has: a part of what is free, or a month without a limit that somebody has paid elsewhere. */

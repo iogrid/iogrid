@@ -40,6 +40,7 @@ const ACTS: [call: RegExp, words: string][] = [
   [/^POST \/misuse\/.*\/forget$/, "Forgot who told us of a misuse"],
   [/^GET \/wishes/, "Looked at who asked to come in"],
   [/^GET \/network\/connections/, "Looked at VPN connections"],
+  [/^GET \/network\/used-up/, "Looked at the networks that bring many new numbers"],
   [/^GET \/network/, "Looked at the network"],
   [/^POST \/providers\/list/, "Looked at the list of computers"],
   [/^GET \/programs/, "Looked at the versions of the computers"],
@@ -138,7 +139,7 @@ export function Log() {
 
   return (
     <>
-      <Head title="What administrators did" lead="Each act, and each look at people or computers, the same look once an hour. The database refuses to change or delete a line." back={{ href: "/network", word: "Network" }} />
+      <Head title="What administrators did" lead="Each act, and each look at people or computers, the same look once an hour. The database refuses to change a line, and to delete one before it is a year old." back={{ href: "/network", word: "Network" }} />
       <div className="sec end">
         {first.error ?? error ? <Trouble>The log could not be loaded: {first.error ?? error}</Trouble> : null}
         {!first.data && !first.error ? <p className="soft none">It is being looked at.</p> : null}

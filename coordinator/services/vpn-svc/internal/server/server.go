@@ -148,6 +148,10 @@ func respondFault(w http.ResponseWriter, r *http.Request, err error) {
 		respondStopped(w, r, stop)
 		return
 	}
+	if errors.Is(err, errTooManyNew) {
+		svcauth.Error(w, http.StatusServiceUnavailable, CodeTooManyNew, tooManyNew)
+		return
+	}
 	a := fault.New(r, err, fault.TryAgain)
 	respondError(w, a.Status, a.Message)
 }

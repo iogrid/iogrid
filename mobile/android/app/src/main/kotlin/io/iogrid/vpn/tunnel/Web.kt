@@ -8,6 +8,7 @@ import android.net.NetworkRequest
 import io.iogrid.vpn.core.Answer
 import io.iogrid.vpn.core.Coordinator
 import io.iogrid.vpn.core.HERE
+import io.iogrid.vpn.core.Kind
 import io.iogrid.vpn.core.Order
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Problem
@@ -91,7 +92,7 @@ class Ways private constructor(context: Context) {
 class Web(context: Context) {
     private val ways = Ways.of(context)
 
-    suspend fun places(): Map<Place, Int> = Coordinator.places(ask("regions"))
+    suspend fun places(): Map<Place, Kind?> = Coordinator.places(ask("regions"))
 
     suspend fun session(order: Order, question: String): Session =
         Coordinator.session(ask("sessions/mobile", body = Coordinator.sessionBody(order, question)))
@@ -126,8 +127,6 @@ class Web(context: Context) {
                     (tunnel.openConnection(URL("https://1.1.1.1/cdn-cgi/trace")) as HttpURLConnection).apply {
                         connectTimeout = 6_000
                         readTimeout = 6_000
-                        // One that is kept would show the place of before the next time.
-                        setRequestProperty("Connection", "close")
                     }
                 }
                 Seen.of(answer.text, delay.await())
@@ -167,6 +166,9 @@ class Web(context: Context) {
                     web = open()
                     done.invokeOnCancellation { hands.execute { web.disconnect() } }
                     web.useCaches = false
+                    // Past the tunnel Android lets only what was opened since this app is the phone's VPN. One kept from before
+                    // would go into it and never get an answer, and one through the tunnel would show the place of before.
+                    web.setRequestProperty("Connection", "close")
                     if (body != null) {
                         web.doOutput = true
                         web.setRequestProperty("Content-Type", "application/json")

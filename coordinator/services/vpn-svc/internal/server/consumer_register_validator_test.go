@@ -3,15 +3,21 @@ package server
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	billingv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/billing/v1"
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/billing/v1/billingv1connect"
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
+	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
 )
 
 // scriptedValidator scripts inner-Validate outcomes per call.
@@ -63,7 +69,7 @@ func TestConsumerRegistering_HealsOnFirstUse(t *testing.T) {
 	srv := registerStub(t, false)
 	defer srv.Close()
 	inner := &scriptedValidator{results: []error{errInvalidKey, nil}}
-	v := NewConsumerRegisteringValidator(inner, srv.URL, nil)
+	v := NewConsumerRegisteringValidator(inner, srv.URL, nil, NewFromOneNetwork, NewInAnHour)
 
 	key, err := v.Validate(context.Background(), "1234567890123456")
 	if err != nil {
@@ -79,7 +85,7 @@ func TestConsumerRegistering_PassesThroughWorkspaceKeys(t *testing.T) {
 	srv := registerStub(t, false)
 	defer srv.Close()
 	inner := &scriptedValidator{results: []error{errInvalidKey}}
-	v := NewConsumerRegisteringValidator(inner, srv.URL, nil)
+	v := NewConsumerRegisteringValidator(inner, srv.URL, nil, NewFromOneNetwork, NewInAnHour)
 
 	_, err := v.Validate(context.Background(), "iog_abc123def456")
 	if err == nil {
@@ -95,7 +101,7 @@ func TestConsumerRegistering_FailsClosedWhenRegisterUnavailable(t *testing.T) {
 	srv := registerStub(t, true)
 	defer srv.Close()
 	inner := &scriptedValidator{results: []error{errInvalidKey}}
-	v := NewConsumerRegisteringValidator(inner, srv.URL, nil)
+	v := NewConsumerRegisteringValidator(inner, srv.URL, nil, NewFromOneNetwork, NewInAnHour)
 
 	_, err := v.Validate(context.Background(), "1234567890123456")
 	if err == nil || errors.Is(err, errInvalidKey) {
@@ -103,5 +109,27 @@ func TestConsumerRegistering_FailsClosedWhenRegisterUnavailable(t *testing.T) {
 	}
 	if inner.calls != 1 {
 		t.Fatalf("no re-validate after failed registration (calls=%d)", inner.calls)
+	}
+}
+
+// What a phone hears of it: a problem of ours and not that its free share is used up, and we count why.
+func TestConsumerRegistering_TooManyNewIsNoUsedShare(t *testing.T) {
+	st := &failingStore{Memory: store.NewMemory().(*store.Memory)}
+	r := chi.NewRouter()
+	v := &scriptedValidator{results: []error{errTooManyNew}}
+	if err := Mount(r, st, slog.New(slog.DiscardHandler), v, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	MountHomes(r, st, v, Homes{}, slog.New(slog.DiscardHandler))
+	id := uuid.NewString()
+	for _, path := range []string{"/v1/vpn/sessions", "/v1/vpn/sessions/mobile", pathHomeSession} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest("POST", path, strings.NewReader(`{"customer_id":"`+id+`","region":"auto","client_public_key":"`+aPhoneKey+`","api_key":"`+aNumber+`"}`)))
+		if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), `"code":"too_many_new"`) || !strings.Contains(w.Body.String(), "please try again in a few minutes") {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body)
+		}
+	}
+	if !slices.Equal(st.refused, []string{"auto " + store.RefusedTooManyNew, "auto " + store.RefusedTooManyNew}) {
+		t.Errorf("counted: %v", st.refused)
 	}
 }

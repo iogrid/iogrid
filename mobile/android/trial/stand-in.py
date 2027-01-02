@@ -1,4 +1,5 @@
-"""stand-in.py <folder>: our server as a phone sees it whose free part is used up. Only for a trial, inside the network of that phone."""
+"""stand-in.py <folder>: our server as a phone sees it whose free part is used up, and our page for newer versions with the files of
+<folder>/latest. Only for a trial, inside the network of that phone."""
 import http.server
 import json
 import pathlib
@@ -20,6 +21,9 @@ class Server(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.endswith("/regions"):
             return self.answer(200, (folder / "regions.json").read_bytes())
+        if self.path.startswith("/latest/"):
+            file = folder / "latest" / pathlib.Path(self.path).name
+            return self.answer(200, file.read_bytes()) if file.is_file() else self.answer(404, b"")
         self.answer(200, json.dumps({"used_bytes": FREE, "free_bytes": FREE, "paid_until": None, "stopped": None}).encode())
 
     def do_POST(self):
