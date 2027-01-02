@@ -90,7 +90,7 @@ for such words in the answers.
 | `GET /sessions/{id}`; `confirm`, `refresh`, `terminate`, `failover`, `bind-customer-wg-key` | iOS app, CLI, Go SDK | API key of the session's customer; a signed-in device only its own sessions |
 | `POST /sessions/{id}/heartbeat` | iOS tunnel, at the end of a session | API key of the session's customer |
 | `POST /sessions/{id}/bind-provider` | daemon `routing/src/peer_binder.rs` | the provider the session is assigned to. It may answer the phone's question for a second key here, once |
-| `/providers/{id}/register`, `candidates`, `health`, `offline`, `assigned-sessions`, `bound-sessions` | daemon `routing/src/{health,ice,peer_binder}.rs` | that provider |
+| `/providers/{id}/register`, `candidates`, `health`, `offline`, `assigned-sessions`, `bound-sessions` | daemon `routing/src/{health,ice,peer_binder}.rs` | that provider. `register` and `health` only for a computer of an account in `VPN_EXITS_OF`, for all others 403 `not_an_exit` |
 | `GET /providers/{id}/bad-hosts` | daemon `core/src/bad_hosts.rs`, where the owner shares | that provider. The hosts that no guest reaches, and how old the list is. With `?have=<hash>` only the age when it is still the same. 503 while there is none: then the home lets in nobody |
 | `GET /customers/{id}/sessions`, `POST …/terminate-all` | CLI | that customer, but no signed-in device |
 | `GET /customers/{id}/plan` | iOS app | that customer: until when he has paid, what he has used of the free share, and why his VPN is stopped if we have stopped it. A signed-in device reads its balance instead of the free share |

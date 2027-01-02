@@ -30,6 +30,13 @@ var (
 		Help:      "Total failovers triggered, labeled by region and outcome (success|no_alternate)",
 	}, []string{"region", "outcome"})
 
+	ExitsTurnedAway = promauto.NewCounter(prometheus.CounterOpts{
+		Namespace: "iogrid",
+		Subsystem: "vpn_svc",
+		Name:      "exits_turned_away_total",
+		Help:      "Computers that said they are an exit of the VPN and whose account is not in VPN_EXITS_OF, each once since the start",
+	})
+
 	ProviderHealthChanges = promauto.NewCounterVec(prometheus.CounterOpts{
 		Namespace: "iogrid",
 		Subsystem: "vpn_svc",

@@ -615,6 +615,15 @@ func (p *Postgres) SelectAlternateProvider(ctx context.Context, region, kind str
 	return providerID, nil
 }
 
+// HealthyProviders implements Store.
+func (p *Postgres) HealthyProviders(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := p.pool.Query(ctx, `SELECT id FROM vpn_providers WHERE status = 'healthy' AND last_seen_at > NOW() - INTERVAL '5 minutes'`)
+	if err != nil {
+		return nil, fmt.Errorf("healthy providers: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
 // UpdateProviderHealth implements Store.
 func (p *Postgres) UpdateProviderHealth(ctx context.Context, providerID uuid.UUID, status string, lastSeen time.Time) error {
 	query := `

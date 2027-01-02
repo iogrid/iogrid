@@ -164,6 +164,9 @@ type Store interface {
 	// Used by failover to avoid re-selecting the provider that just failed.
 	SelectAlternateProvider(ctx context.Context, region, kind string, exclude []uuid.UUID) (uuid.UUID, error)
 
+	// HealthyProviders are those that the selectors can name now.
+	HealthyProviders(ctx context.Context) ([]uuid.UUID, error)
+
 	// UpdateProviderHealth updates provider status (healthy/degraded/offline).
 	UpdateProviderHealth(ctx context.Context, providerID uuid.UUID, status string, lastSeen time.Time) error
 

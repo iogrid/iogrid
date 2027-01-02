@@ -72,7 +72,7 @@ func bootPerson(t *testing.T) person {
 	keys := keysOf{keyPhone: of(p.phone), keyLaptop: of(p.laptop), keyOne: {Workspace: uuid.NewString(), Customer: uuid.NewString()}}
 	r := chi.NewRouter()
 	if err := MountGuarded(r, p.st, slog.New(slog.DiscardHandler), keys, nil,
-		Access{ServiceToken: svcToken, Customers: keys, Months: paidMonths{}, Balances: p.balance}); err != nil {
+		Access{ServiceToken: svcToken, Customers: keys, IsExit: anyExit, Months: paidMonths{}, Balances: p.balance}); err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(r)

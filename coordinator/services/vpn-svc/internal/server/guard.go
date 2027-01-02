@@ -28,6 +28,8 @@ type Access struct {
 	// holding. HeldNow asks for that before a customer gets it. nil: nobody is held.
 	Held    func(providerID string) bool
 	HeldNow func(ctx context.Context, providerID string) bool
+	// IsExit says whether a computer may be an exit: see Exits. nil: none may.
+	IsExit func(ctx context.Context, id uuid.UUID) (bool, error)
 	// Uplink says of such a provider what its internet connection counts as, and false when it is not told. nil: of none.
 	Uplink func(providerID string) (uplink.Uplink, bool)
 	// Customers checks a customer's API key. nil refuses all customers.
@@ -67,7 +69,7 @@ type Access struct {
 //	POST forget                         anybody, with the number that is to be deleted in the body: see erase.go
 //	*    sessions/{id}...               the customer the session belongs to; of a signed-in person the one device
 //	POST sessions/{id}/bind-provider    the provider the session is assigned to
-//	*    providers/{id}/...             that provider
+//	*    providers/{id}/...             that provider; register and health only when it may be an exit
 //	*    customers/{id}/...             that customer; a signed-in device reads the plan, and nothing of the others
 //	*    operator/...                   only services of ours (gateway-bff, for an administrator)
 //
@@ -79,15 +81,16 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 	if access.Stops != nil && validator != nil {
 		validator = stopping{validator, access.Stops}
 	}
+	exits := holding{st, access.Held, access.HeldNow, access.Uplink, access.isExit}
 	h.Group(func(r chi.Router) {
 		r.Use(func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if access.admit(w, r, st, validator != nil) {
+				if access.admit(w, r, exits, validator != nil) {
 					next.ServeHTTP(w, r)
 				}
 			})
 		})
-		if err = Mount(r, holding{st, access.Held, access.HeldNow, access.Uplink}, logger, validator, access.Balances, escrow, access.Homes, access.OwnHome); err == nil && access.Traffic != nil {
+		if err = Mount(r, exits, logger, validator, access.Balances, escrow, access.Homes, access.OwnHome); err == nil && access.Traffic != nil {
 			MountTraffic(r, access.Traffic)
 		}
 		if err == nil && access.Months != nil && validator != nil {
@@ -198,6 +201,9 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 		if ok && p[1] != id {
 			svcauth.Error(w, http.StatusForbidden, "permission_denied", "not your provider")
 			return false
+		}
+		if computer, err := uuid.Parse(id); ok && err == nil && len(p) == 3 && (p[2] == "register" || p[2] == "health") {
+			return a.admitExit(w, r, st, computer)
 		}
 		return ok
 
