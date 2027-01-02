@@ -98,14 +98,21 @@ func (e *Engine) me() (who, error) {
 	return who{Number: a.Key, Key: a.Own, owner: a.Customer}, nil
 }
 
-// signIn takes the key that the app has got for this device. The VPN goes off if it was on for another one.
+// signIn takes the key that the app has got for this device. The VPN goes off if it was on for another one. While a month is
+// paid on the number it takes none, or whoever signs in would lose that month.
 func (e *Engine) signIn(ctx context.Context, asks, device, customer, key string) (Status, error) {
+	if err := e.clearNumber(ctx); err != nil && !problem(err).endsAll() {
+		return Status{}, err
+	}
 	own, err := newWho()
 	if err != nil {
 		return Status{}, err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.isPaid() {
+		return e.says(asks), nil
+	}
 	now := e.person(asks)
 	if a := e.memory.Account; a != nil && a.Key == key && a.Device == device && a.Customer == customer && a.For == now {
 		return e.says(asks), nil

@@ -19,9 +19,8 @@ import (
 )
 
 // The VPN as a container (docs/adr/0037-the-vpn-as-a-container.md). Its first process is `iogrid-vpn container`, and that one starts
-// `iogrid-vpn serve`, of its own version or of a newer one. So the next four stay as they are from version to version.
+// `iogrid-vpn serve`, of its own version or of a newer one. So these three and isThere stay as they are from version to version.
 const (
-	isThere   = "IOGRID_VPN_CONTAINER"
 	placeName = "IOGRID_VPN_PLACE"
 	monthName = "IOGRID_VPN_MONTH"
 	monthFile = "/run/secrets/iogrid-vpn-month"

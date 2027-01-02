@@ -139,8 +139,8 @@ func TestNobodyKnowsYetWhatIsPaid(t *testing.T) {
 	}
 	w.on(t, "")
 	w.until(t, Failed, "de-frankfurt", 10*time.Second)
-	if !strings.Contains(w.file(t), codeOne) {
-		t.Error("the code is gone")
+	if s, _ := w.line(t, signInLine(deviceOne, personOne, keyOne)); s.SignedIn || !strings.Contains(w.file(t), codeOne) {
+		t.Errorf("the month may be lost: %+v", s)
 	}
 	w.ours.mu.Lock()
 	w.ours.status = 0
@@ -163,9 +163,14 @@ func TestTheMonthIsFoundAgain(t *testing.T) {
 	}
 	w.on(t, "de-frankfurt")
 	w.until(t, On, "de-frankfurt", 20*time.Second)
-	// Whoever signs in all the same has the account from then on.
-	w.line(t, signInLine(deviceOne, personOne, keyOne))
-	if s, _ := w.line(t, `{"do":"status"}`); !s.SignedIn || s.PaidUntil != "" {
+	// Whoever signs in now does not lose it. The account begins when it is over.
+	if s, _ := w.line(t, signInLine(deviceOne, personOne, keyOne)); s.SignedIn || s.PaidUntil == "" || s.State != On {
+		t.Errorf("%+v", s)
+	}
+	w.paid(func(m *paid) { m.isClosed = true })
+	w.engine.look(t.Context())
+	w.until(t, Failed, "de-frankfurt", 10*time.Second)
+	if s, _ := w.line(t, signInLine(deviceOne, personOne, keyOne)); !s.SignedIn || s.PaidUntil != "" {
 		t.Errorf("%+v", s)
 	}
 	w.line(t, `{"do":"sign-out"}`)

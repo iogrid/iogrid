@@ -11,15 +11,18 @@ import (
 	"io"
 	"os"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/iogrid/iogrid/vpn/account"
 	"github.com/iogrid/iogrid/vpn/computer"
 )
 
 // version is set when it is built: -ldflags "-X main.version=...".
 var version = "dev"
+
+// isThere is set in the container of the VPN (docs/adr/0037-the-vpn-as-a-container.md).
+const isThere = "IOGRID_VPN_CONTAINER"
 
 var computerUsage = `
   iogrid-vpn on [place] [--yes]
@@ -29,16 +32,25 @@ var computerUsage = `
   iogrid-vpn off
   iogrid-vpn status [--json]
   iogrid-vpn places [--json]
-` + months() + `  iogrid-vpn version
+` + people() + `  iogrid-vpn version
 
 ` + installing + ` uninstall [--forget]
-                               takes it away again. Only the number of this computer stays: a month that is
-                               paid now goes on when the VPN is installed again. For a later one you enter its
-                               code again; the device that paid shows it. --forget takes the number away too`
+                               takes it away again. Was a month paid on this computer before there were
+                               accounts, its number stays for the next time; --forget takes that away too`
 
-// months: on a Mac a person signs in with the app instead.
-func months() string {
-	if runtime.GOOS == "darwin" {
+// isContained: nobody sits there who could sign in. It has a number, and a month can be paid on that.
+func isContained() bool { return os.Getenv(isThere) != "" }
+
+// hasSignIn: on a Mac the app does it.
+func hasSignIn() bool { return !isContained() && runtime.GOOS != "darwin" }
+
+func people() string {
+	if hasSignIn() {
+		return `  iogrid-vpn sign-in           asks for your email, and then for the code from the mail
+  iogrid-vpn sign-out
+`
+	}
+	if !isContained() {
 		return ""
 	}
 	return `  iogrid-vpn month             uses a month that another device has paid: it asks for the code
@@ -60,6 +72,9 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 	if do, ok := orders[args[0]]; ok {
 		return true, do(args[1:])
 	}
+	if strings.HasPrefix(args[0], "month") && !isContained() || strings.HasPrefix(args[0], "sign-") && !hasSignIn() {
+		return false, nil
+	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	c := client()
 	isJSON, forget, isOff, isYes := false, false, false, false
@@ -67,12 +82,12 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 	case "status", "places":
 		flags.BoolVar(&isJSON, "json", false, "for programs (docs/contracts/vpn-computer-v1.md)")
 	case "uninstall":
-		flags.BoolVar(&forget, "forget", false, "also the number of this computer, and with it a paid month")
+		flags.BoolVar(&forget, "forget", false, "also the number of this computer, and with it a month that was paid on it")
 	case "put-back": // for what starts the service, after it has ended
 		flags.BoolVar(&isOff, "off", false, "and the next service does not go on")
 	case "on":
 		flags.BoolVar(&isYes, "yes", false, "do not ask, also over ssh")
-	case "off", "month", "month-off", "version", "install":
+	case "off", "sign-in", "sign-out", "month", "month-off", "version", "install":
 	case "guard": // the service starts it when it hands over to its next version
 		if err := flags.Parse(args[1:]); err != nil {
 			return true, err
@@ -102,7 +117,21 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 				return true, err
 			}
 		}
+		if hasSignIn() {
+			if err := settle(ctx, c); err != nil {
+				return true, err
+			}
+		}
 		return true, on(ctx, c, which, out)
+	case "sign-in", "sign-out":
+		a, err := account.Mine(c)
+		if err != nil {
+			return true, err
+		}
+		if args[0] == "sign-out" {
+			return true, signOut(ctx, a, out)
+		}
+		return true, signIn(ctx, a, os.Stdin, out)
 	case "off":
 		return true, off(ctx, c, out)
 	case "status":
@@ -227,7 +256,7 @@ func on(ctx context.Context, c computer.Client, place string, out io.Writer) err
 		case s.State == computer.On:
 			return fmt.Errorf("%w It stays on in %s.", why, computer.Name(s.Place))
 		case s.State == computer.Failed, s.State == computer.Off:
-			return why
+			return toDo(why)
 		case isBare(s) && (s.Reason != old || time.Since(begun) > patience):
 			if s.Closed {
 				return errors.New(sentenceOf(s))
@@ -277,14 +306,23 @@ func month(ctx context.Context, c computer.Client, code string, out io.Writer) e
 	return say(out, paidOf(s))
 }
 
-// paidOf says what this computer has.
-func paidOf(s computer.Status) string {
+// paidUntil is the last day of a paid month, or "".
+func paidUntil(s computer.Status) string {
 	until, err := time.Parse(time.RFC3339, s.PaidUntil)
 	if err != nil {
+		return ""
+	}
+	return until.Add(-time.Second).Format("2 January")
+}
+
+// paidOf says what this container has.
+func paidOf(s computer.Status) string {
+	day := paidUntil(s)
+	if day == "" {
 		left := max(s.Free, s.Used) - s.Used
 		return fmt.Sprintf("Free this month: %.2f of %.0f GB left.", float64(left)/(1<<30), float64(s.Free)/(1<<30))
 	}
-	line := "No limit. Paid until " + until.Add(-time.Second).Format("2 January") + "."
+	line := "No limit. Paid until " + day + "."
 	if s.Devices > 0 {
 		line += fmt.Sprintf(" %d of 5 devices.", s.Devices)
 	}
@@ -339,13 +377,15 @@ func sentenceOf(s computer.Status) string {
 		}
 	}
 	if s.Reason != "" {
-		line += "\n" + s.Reason.Error()
+		line += "\n" + toDo(s.Reason).Error()
 	}
-	if s.Free > 0 {
+	if s.Closed && s.Free > 0 {
 		line += "\n" + paidOf(s)
+	} else if day := paidUntil(s); day != "" {
+		line += "\nPaid until " + day + "."
 	}
-	if left, err := strconv.ParseInt(s.Available, 10, 64); err == nil {
-		line += fmt.Sprintf("\nYour balance: %.2f GRID.", float64(left)/1e9)
+	if left := balanceOf(s.Available); left != "" {
+		line += "\n" + left
 	}
 	if s.MonthReason != "" {
 		line += "\n" + s.MonthReason.Error()
