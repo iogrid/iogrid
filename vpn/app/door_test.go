@@ -73,7 +73,7 @@ func TestDoorOpensOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.mu.Lock()
-	d.keys[second[strings.LastIndex(second, "/")+1:]] = time.Now()
+	d.keys[second[strings.LastIndex(second, "/")+1:]] = key{until: time.Now()}
 	d.mu.Unlock()
 	if r, _ := get(t, browser(), second); r.StatusCode != http.StatusForbidden {
 		t.Error("an old key opens")
@@ -251,19 +251,21 @@ func TestDoorOpensWhatIsSealed(t *testing.T) {
 func TestDoorIsClosedToOtherAccounts(t *testing.T) {
 	d := newDoor(Panel(pretend()))
 	d.isMine = func(net.Conn) bool { return false } // so we are somebody else
-	address, err := d.address()
-	if err != nil {
-		t.Fatal(err)
-	}
 	defer func() { _ = d.server.Close() }()
-	if r, err := browser().Get(address); err == nil {
-		_ = r.Body.Close()
-		t.Error("another account gets an answer: ", r.Status)
+	for _, to := range []string{"", "https://iogrid.org/connect#s=secret"} {
+		address, err := d.leadTo(to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r, err := browser().Get(address); err == nil {
+			_ = r.Body.Close()
+			t.Error("another account gets an answer: ", r.Status, r.Header)
+		}
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if len(d.keys) != 1 {
-		t.Error("its knock has used up the key")
+	if len(d.keys) != 2 {
+		t.Error("its knock has used up a key")
 	}
 }
 

@@ -3,8 +3,10 @@ package app
 import (
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -55,5 +57,56 @@ func TestOwnerOfAConnection(t *testing.T) {
 			t.Error("without the list of the kernel it lets somebody in")
 		}
 		_, _ = mine.Close(), c.Close()
+	}
+}
+
+// The address of iogridd has a secret in it. Everybody may read what the browser was called with.
+func TestSecretIsOnNoCommandLine(t *testing.T) {
+	const secret = "https://iogrid.org/connect#v=1&s=5ec4e7&name=x%20y"
+	folder := t.TempDir()
+	called := filepath.Join(folder, "called")
+	if err := os.WriteFile(filepath.Join(folder, "xdg-open"), []byte("#!/bin/sh\necho \"$@\" >"+called+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", folder+":"+os.Getenv("PATH"))
+	this := pretend()
+	this.Earn = &Earning{}
+	a := newAgent(this, filepath.Join(folder, "places"))
+	if err := this.Earn.Browse(secret); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.door.server.Close() })
+	said, err := os.ReadFile(called)
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := strings.TrimSpace(string(said))
+	if !strings.HasPrefix(address, "http://"+a.door.host+"/open/") || strings.Contains(address, "5ec4e7") {
+		t.Fatal(address)
+	}
+	// It leads on once, also in the browser in which the panel is open, and is no way into the panel.
+	panel, err := a.door.address()
+	if err != nil {
+		t.Fatal(err)
+	}
+	with, without := browser(), browser()
+	get(t, with, panel)
+	with.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	without.CheckRedirect = with.CheckRedirect
+	r, _ := get(t, without, address)
+	if r.StatusCode != http.StatusSeeOther || r.Header.Get("Location") != secret || r.Header.Get("Cache-Control") != "no-store" ||
+		r.Header.Get("Referrer-Policy") != "no-referrer" || len(r.Cookies()) != 0 {
+		t.Error(r.Status, r.Header)
+	}
+	if r, _ := get(t, without, address); r.StatusCode != http.StatusForbidden {
+		t.Error("it leads there twice: ", r.Status, r.Header)
+	}
+	if address, err = a.door.leadTo(secret); err != nil {
+		t.Fatal(err)
+	}
+	for _, where := range []string{secret, "/"} {
+		if r, _ := get(t, with, address); r.Header.Get("Location") != where {
+			t.Error(r.Status, r.Header)
+		}
 	}
 }

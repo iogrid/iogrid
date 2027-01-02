@@ -19,6 +19,8 @@ use crate::poll::{Answer, Said, Service, Told};
 const ASK: Duration = Duration::from_secs(10);
 /// How often it looks whether the owner has said something else while a question waits.
 const LOOK: Duration = Duration::from_millis(250);
+/// So long the service may give no answer until the owner hears of it. One question can get lost.
+const SILENCE: Duration = Duration::from_secs(60);
 /// How long a program may take until it is ready.
 const READY: Duration = Duration::from_secs(600);
 /// What it has to end when its customer or its time ends it.
@@ -116,7 +118,8 @@ pub struct Worker<P> {
     here: HashMap<String, (&'static str, SystemTime)>,
     /// How runs have ended here.
     ends: HashMap<String, Over>,
-    answered: bool,
+    /// When the service gave its last answer.
+    answered: Option<Instant>,
     /// Since then this program lives. What an earlier one had has ended before.
     began: Instant,
 }
@@ -171,7 +174,7 @@ impl<P: Place> Worker<P> {
             attempts: HashMap::new(),
             here: HashMap::new(),
             ends: HashMap::new(),
-            answered: false,
+            answered: None,
             began: Instant::now(),
         }
     }
@@ -251,12 +254,17 @@ impl<P: Place> Worker<P> {
                 Ok(answer) => self.take(answer, offer.as_ref().ok()),
                 Err(e) => tracing::warn!(error = %e, "no answer about programs, trying again"),
             }
+            let silent = self.answered.is_none_or(|at| at.elapsed() > SILENCE);
             let running = self.runs.len();
             let mut here: Vec<_> = self.here.values().copied().collect();
             here.sort_by_key(|(_, since)| *since);
             tell(Now {
                 at_rest: running == 0 && heard && offer.is_err(),
                 state: match (running, offer) {
+                    (0, Ok(_)) if silent => {
+                        "not now: ioGrid gives no answer at the moment. This computer asks again by itself"
+                            .into()
+                    }
                     (0, Ok(_)) => "ready".into(),
                     (0, Err(why)) => format!("not now: {why}"),
                     (1, _) => "1 program runs".into(),
@@ -339,7 +347,7 @@ impl<P: Place> Worker<P> {
     }
 
     fn take(&mut self, answer: Answer, offer: Option<&Offer>) {
-        let first = !std::mem::replace(&mut self.answered, true);
+        let first = self.answered.replace(Instant::now()).is_none();
         let told: HashSet<String> = answer.orders.iter().map(|o| o.attempt.clone()).collect();
         if let Some(active) = answer.active {
             for (attempt, stop) in &self.runs {
