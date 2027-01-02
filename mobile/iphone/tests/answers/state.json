@@ -1,0 +1,24 @@
+{
+  "balance": {
+    "available": "0",
+    "price_per_gb": "1000000000"
+  },
+  "bytes_in": 0,
+  "bytes_out": 0,
+  "created_at": "2027-01-02T10:30:54.068507Z",
+  "current_provider_id": "af51ba8b-848f-4190-a888-cb5bc5ebbdf5",
+  "customer_id": "26601c9d-6d03-4e96-9716-86a286e2d6a2",
+  "customer_inner_cidr": "",
+  "customer_wg_public_key": "",
+  "ended": "balance_empty",
+  "ice_candidates": null,
+  "inner_ip": "",
+  "last_activity_at": "2027-01-02T10:30:54.068507Z",
+  "primary_provider_id": "d4d287f1-5cc1-4379-aabc-dfe519cd9de6",
+  "provider_id": "af51ba8b-848f-4190-a888-cb5bc5ebbdf5",
+  "provider_wg_public_key": "",
+  "quota_state": "QUOTA_STATE_OK",
+  "region": "ch-zurich",
+  "session_id": "0b37db77-e364-41b4-b34a-e31b143bcfee",
+  "state": "VPN_SESSION_STATE_CREATING"
+}

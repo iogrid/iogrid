@@ -42,17 +42,17 @@ inside 'mknod /dev/tun c 10 200; chmod 666 /dev/tun; (exec 3<>/dev/tun) 2>&1 && 
 # adb comes over the network here. It has to find back to the machine while the VPN takes everything else.
 gate=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
 inside "ip route add $gate/32 dev eth0 table 77; ip rule add to $gate/32 lookup 77 pref 9000"
+source ./believe.sh
 adb install -r app.apk
 other=$(uid org.chromium.webview_shell); own=$(uid $app); echo "another app: $other, our app: $own"
 echo "== without the VPN"; trace both
 adb logcat -c
 adb shell pm grant $app android.permission.POST_NOTIFICATIONS
 adb shell am start -W -n $app/.MainActivity | grep Time
-sleep 5; pic 1-open; hand tap Start; sleep 3; pic 2-home; words
+sleep 5; pic 1-open; sign_in; pic 2-home; words
 echo "== the pages"
 hand above Connect 190; sleep 2; pic 3-places; back
 hand tap Protection; sleep 2; pic 4-protection; back
-hand above Connect -1900; sleep 2; pic 5-share; back
 front
 echo "== switch on"
 hand tap Connect; sleep 2; pic 6-asked

@@ -37,8 +37,8 @@ it("the VPN installs new versions by itself, and who sees that it asks", () => {
 
 it("the licence and the privacy of the app: no sign-in for the VPN, and a code by mail for the balance", () => {
   for (const words of [pages.licence, pages["privacy of the app"]]) {
-    expect(words).toContain("The VPN needs no name, no mail address and no sign-in");
-    expect(words).toContain("you sign in with your mail address and a code");
+    expect(words).toMatch(/you sign in with your mail address and (a code|six digits) that we send there/i);
+    expect(words).not.toMatch(/GB a month are free|no mail address|16 digits, and they are your account/);
     expect(words).not.toMatch(/Sign in with Apple|Apple ID/);
   }
 });

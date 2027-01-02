@@ -1,18 +1,18 @@
 {
   "access_token": "a.token",
-  "access_token_expires_at": "2026-12-31T16:26:40.227792956Z",
+  "access_token_expires_at": "2027-01-02T10:45:52.730645491Z",
   "merged": false,
   "new_user": true,
   "refresh_token": "a.token",
-  "refresh_token_expires_at": "2027-01-30T16:11:40.226956883Z",
+  "refresh_token_expires_at": "2027-02-01T10:30:52.729610685Z",
   "user": {
-    "created_at": "2026-12-31T16:11:40.222134Z",
+    "created_at": "2027-01-02T10:30:52.726043Z",
     "display_name": "",
-    "id": "c5b081bf-2e08-4e87-a9c2-48cb46c40ec8",
+    "id": "9ac022d7-f77c-45b7-bad2-e23840de6766",
     "notification_prefs": null,
     "picture_url": "",
     "primary_email": "you@example.org",
     "roles": null,
-    "updated_at": "2026-12-31T16:11:40.222134Z"
+    "updated_at": "2027-01-02T10:30:52.726043Z"
   }
 }
