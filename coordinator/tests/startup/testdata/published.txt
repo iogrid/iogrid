@@ -144,7 +144,7 @@ program-gateway POST /v1/ai/audio/speech 503 {}
 program-gateway GET /v1/direct/start 503
 program-gateway GET /v1/direct/keys 503
 program-gateway POST /v1/direct/passes 503 {}
-program-gateway POST /v1/direct/receipts 401 {}
+program-gateway POST /v1/direct/receipts fault {}
 program-gateway POST /v1/sign-in-help/{link}/join 503 {}
 program-gateway POST /v1/sign-in-help/{link}/ask 503 {}
 program-gateway POST /v1/sign-in-help/find 503 {}
