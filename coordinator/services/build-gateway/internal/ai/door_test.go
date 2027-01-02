@@ -747,6 +747,30 @@ func TestWhatBillingSays(t *testing.T) {
 	}
 }
 
+// An older billing-svc refuses a word that it does not know, so only a pass says how long it is held and what it leaves.
+func TestHowLongAndWhatIsLeft(t *testing.T) {
+	var got map[string]any
+	far := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = nil
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_, _ = io.WriteString(w, `{"free":false}`)
+	}))
+	defer far.Close()
+	b, err := NewBilling(far.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		charge      Charge
+		hold, leave any
+	}{{Charge{Units: 7}, nil, nil}, {Charge{Units: 7, Hold: 6 * time.Hour, Leave: 21}, 360.0, 21.0}} {
+		c.charge.Call = strings.Repeat("a", 32)
+		if _, err := b.Begin(t.Context(), c.charge); err != nil || got["units"] != 7.0 || got["hold_minutes"] != c.hold || got["leave_units"] != c.leave {
+			t.Errorf("%v: %v", err, got)
+		}
+	}
+}
+
 func TestWhatBillingSaysSomebodyHas(t *testing.T) {
 	const somebody = "33333333-3333-4333-8333-333333333333"
 	far := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

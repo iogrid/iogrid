@@ -26,7 +26,8 @@ func TestAPass(t *testing.T) {
 	q := me.asks(nil)
 	s, p := w.gets(me, nil)
 	c, ok := w.ledger.held[p.JTI]
-	if !ok || c.Workspace != workspace || c.Key != "ci" || c.OrderedBy != person || c.Run != run1 || c.Provider != pc1 || c.Owner != "owner-1" || c.Units != 1000 {
+	if !ok || c.Workspace != workspace || c.Key != "ci" || c.OrderedBy != person || c.Run != run1 || c.Provider != pc1 || c.Owner != "owner-1" || c.Units != 1000 ||
+		c.Leave != 3000 || c.Hold != 6*time.Hour {
 		t.Errorf("the ledger holds %+v", c)
 	}
 	if text32(p.From[:]) != q["key"] || text32(p.Signs[:]) != q["signs"] || text32(p.To[:]) != w.here[0].Key || p.Kind != "ai" || p.Run != run1 ||
@@ -109,15 +110,16 @@ func TestTheDoorSaysNo(t *testing.T) {
 	}
 }
 
-// Four doors of one key, each to its computer, and no fifth one, also when they all come at once. A new pass of the same
-// door for the same computer is no other door.
+// Sixteen doors of one key, each to its computer, and no other one, also when they all come at once. Whoever is above the
+// limit costs the ledger nothing, so a loop writes nothing there. A new pass of the same door for the same computer is no
+// other door.
 func TestTheLimitOfDoors(t *testing.T) {
 	w := newWorld(t)
 	var got, no int
 	var mu sync.Mutex
 	var all sync.WaitGroup
-	doors := make([]*door, 12)
-	passes := make([]shared.Pass, 12)
+	doors := make([]*door, 24)
+	passes := make([]shared.Pass, 24)
 	for i := range doors {
 		doors[i] = newDoor()
 		all.Go(func() {
@@ -133,18 +135,11 @@ func TestTheLimitOfDoors(t *testing.T) {
 		})
 	}
 	all.Wait()
-	if got != perKey || no != len(doors)-perKey {
-		t.Fatalf("%d passes and %d refusals", got, no)
+	if got != 16 || no != 8 || w.rows() != 16 {
+		t.Fatalf("%d passes and %d refusals, %d rows", got, no, w.rows())
 	}
-	back := 0
-	for _, units := range w.ledger.paid {
-		if units != 0 {
-			t.Errorf("a refusal costs %d", units)
-		}
-		back++
-	}
-	if back != no {
-		t.Errorf("of %d refusals %d gave back what was held", no, back)
+	if len(w.ledger.begun) != 16 {
+		t.Errorf("the ledger was asked %d times", len(w.ledger.begun))
 	}
 	mine := slices.IndexFunc(passes, func(p shared.Pass) bool { return p.JTI != "" })
 	w.gets(doors[mine], nil)
@@ -161,10 +156,10 @@ func TestTheLimitAtTheSameTime(t *testing.T) {
 	w := newWorld(t)
 	for key := range 30 {
 		var all sync.WaitGroup
-		for i := range 8 {
+		for i := range 24 {
 			all.Go(func() {
-				err := w.table.insert(t.Context(), given{
-					jti: newJTI(), workspace: workspace, key: fmt.Sprint(key), run: run1, provider: pc1, kind: shared.AI, most: 9,
+				_, err := w.table.insert(t.Context(), given{
+					jti: newJTI(), workspace: workspace, key: fmt.Sprint(key), run: run1, provider: pc1, kind: shared.AI,
 					signs: [32]byte{byte(i)}, issued: w.table.now(), expires: w.table.now().Add(shared.Longest),
 				})
 				if err != nil && !errors.Is(err, errTooMany) {
@@ -182,10 +177,12 @@ func TestTheLimitAtTheSameTime(t *testing.T) {
 // A pass whose computer says that it is over makes room, and a loop ends.
 func TestManyPassesOfOneDoor(t *testing.T) {
 	w, me := newWorld(t), newDoor()
+	w.ledger.free = true // else it would have to sign
 	for range passesPerKey {
 		w.gets(me, nil)
 	}
 	w.refuses(w.ask(me, nil), http.StatusTooManyRequests, "too_many_passes")
+	w.ledger.free = false
 	w.who.KeyName = "another"
 	for range perKey {
 		me := newDoor()
@@ -282,7 +279,7 @@ func TestWhichComputer(t *testing.T) {
 	})
 }
 
-// Who has less gets a smaller pass, down to 20 units.
+// A pass takes a quarter of what is free, between 20 and 1000 units, and leaves 20 for each door that may still come.
 func TestThePassIsAsLargeAsTheCredit(t *testing.T) {
 	for name, c := range map[string]struct {
 		has    credit.Amount
@@ -292,8 +289,10 @@ func TestThePassIsAsLargeAsTheCredit(t *testing.T) {
 		code   string
 		begun  []int
 	}{
-		"enough":     {has: 1000 * price, most: 1000, begun: []int{1000}},
-		"some":       {has: 437*price + 1, most: 437, begun: []int{1000, 437}},
+		"enough":     {has: 4000 * price, most: 1000, begun: []int{1000}},
+		"one less":   {has: 3999 * price, most: 999, begun: []int{1000, 999}},
+		"some":       {has: 437*price + 1, most: 109, begun: []int{1000, 109}},
+		"for 16":     {has: 330 * price, most: 30, begun: []int{1000, 30}},
 		"just 20":    {has: 20 * price, most: 20, begun: []int{1000, 20}},
 		"too little": {has: 20*price - 1, status: http.StatusPaymentRequired, code: "insufficient_credit", begun: []int{1000, 20}},
 		"nothing":    {status: http.StatusPaymentRequired, code: "insufficient_credit", begun: []int{1000, 20}},
@@ -305,6 +304,8 @@ func TestThePassIsAsLargeAsTheCredit(t *testing.T) {
 		}},
 		"no more today": {has: credit.Grid * 100, status: http.StatusTooManyRequests, code: "daily_limit_reached", begun: []int{1000, 500, 250, 125, 62, 31, 20},
 			refuse: func(int) error { return &credit.Refusal{Code: credit.DailyLimit, Needed: 1} }},
+		"too many calls": {has: credit.Grid * 100, status: http.StatusTooManyRequests, code: "credit_in_use", begun: []int{1000, 500, 250, 125, 62, 31, 20},
+			refuse: func(int) error { return &credit.Refusal{Code: credit.TryLater, Reason: "calls"} }},
 		"stopped": {has: credit.Grid * 100, status: http.StatusForbidden, code: "account_frozen", begun: []int{1000},
 			refuse: func(int) error { return &credit.Refusal{Code: credit.Frozen} }},
 	} {
@@ -326,6 +327,129 @@ func TestThePassIsAsLargeAsTheCredit(t *testing.T) {
 				t.Errorf("the ledger was asked for %v, want %v", w.ledger.begun, c.begun)
 			}
 		})
+	}
+}
+
+// With little credit 16 doors of a customer still work: 320 units are enough for that. With less the last ones hear that
+// the others hold it, with 20 units there is one door at a time, and with less than that none.
+func TestLittleCredit(t *testing.T) {
+	const doors = 16
+	twenty := func(n int) []int { return slices.Repeat([]int{20}, n) }
+	for name, c := range map[string]struct {
+		units  int
+		most   []int // one after the other
+		status int   // of the next one, when fewer than 16 get something
+		code   string
+	}{
+		"900":     {units: 900, most: append([]int{225, 168, 126, 95, 66}, twenty(11)...)},
+		"320":     {units: 320, most: twenty(16)},
+		"319":     {units: 319, most: twenty(15), status: http.StatusTooManyRequests, code: "credit_in_use"},
+		"20":      {units: 20, most: twenty(1), status: http.StatusTooManyRequests, code: "credit_in_use"},
+		"19":      {units: 19, status: http.StatusPaymentRequired, code: "insufficient_credit"},
+		"nothing": {units: 0, status: http.StatusPaymentRequired, code: "insufficient_credit"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.ledger.has = price * credit.Amount(c.units)
+			var got []int
+			var last shared.Pass
+			var who *door
+			for range c.most {
+				who = newDoor()
+				_, last = w.gets(who, nil)
+				got = append(got, int(last.Most))
+			}
+			if !slices.Equal(got, c.most) {
+				t.Errorf("%v, want %v", got, c.most)
+			}
+			if len(c.most) < doors {
+				w.refuses(w.ask(newDoor(), nil), c.status, c.code)
+			}
+			if len(c.most) == 0 {
+				return
+			}
+			// As soon as one says that it is done, the next one finds its credit.
+			w.kept(entry{"jti": last.JTI, "ended": true})
+			w.round()
+			w.gets(newDoor(), nil)
+		})
+		if len(c.most) < doors {
+			continue
+		}
+		t.Run(name+" at once", func(t *testing.T) {
+			w := newWorld(t)
+			w.ledger.has = price * credit.Amount(c.units)
+			var all sync.WaitGroup
+			for range doors {
+				all.Go(func() {
+					if s := w.ask(newDoor(), nil); s.status != http.StatusCreated {
+						t.Errorf("a door without work: %d %+v", s.status, s.Error)
+					}
+				})
+			}
+			all.Wait()
+		})
+	}
+}
+
+// The ledger itself keeps the credit for those who may still come: another order takes 60 of 380 units between the two
+// questions of a door, and the 15 doors after it still find 20 each.
+func TestAnotherOrderInBetween(t *testing.T) {
+	w := newWorld(t)
+	w.ledger.has = 380 * price
+	w.ledger.asked = func() {
+		if len(w.ledger.begun) == 1 {
+			w.ledger.has = 320 * price
+		}
+	}
+	for range perKey {
+		if _, p := w.gets(newDoor(), nil); p.Most != 20 {
+			t.Errorf("a pass of %d units", p.Most)
+		}
+	}
+}
+
+// 900 units and three models: all three work, each gets its next pass while the one before still stands, and another order
+// finds something too. What is not used comes back as soon as the passes are settled.
+func TestThreeModelsAndTheirRenewals(t *testing.T) {
+	w := newWorld(t)
+	w.ledger.has = 900 * price
+	doors := []*door{newDoor(), newDoor(), newDoor()}
+	var not, most []string
+	for _, d := range doors {
+		_, p := w.gets(d, entry{"not": not})
+		not, most = append(not, p.JTI), append(most, fmt.Sprint(p.Most, " ", p.Run == w.places[len(not)].Run))
+	}
+	w.later = 5 * time.Minute
+	for i, d := range doors {
+		_, p := w.gets(d, nil)
+		not, most = append(not, p.JTI), append(most, fmt.Sprint(p.Most, " ", p.Run == w.places[i].Run))
+	}
+	if want := []string{"225 true", "168 true", "126 true", "95 true", "71 true", "53 true"}; !slices.Equal(most, want) {
+		t.Errorf("%q, want %q", most, want)
+	}
+	w.leftWith(162, 738)
+	for i, jti := range not {
+		if status := w.hands(w.places[i%3].Provider, entry{"receipt": doors[i%3].signsFor(jti, 10), "counted": 10, "ended": true}); status != http.StatusNoContent {
+			t.Fatal(status)
+		}
+	}
+	w.round()
+	w.leftWith(840, 0)
+}
+
+// A key that is a setting may write its workspace in capitals. Closed is closed, and what stands there ends too.
+func TestAWorkspaceInCapitals(t *testing.T) {
+	w := newWorld(t)
+	w.who.WorkspaceID = "ABCDEF22-2222-4222-8222-222222222222"
+	small := strings.ToLower(w.who.WorkspaceID)
+	_, p := w.gets(newDoor(), nil)
+	if err := store.NewPostgres(w.pool, time.Now).Close(t.Context(), small); err != nil {
+		t.Fatal(err)
+	}
+	w.refuses(w.ask(newDoor(), nil), http.StatusServiceUnavailable, "model_not_ready")
+	if err := w.table.EndWorkspace(t.Context(), small); !errors.Is(err, errNotSettled) || !w.row(p.JTI).Ended || len(w.ledger.begun) != 1 {
+		t.Errorf("%v, %+v, the ledger was asked %d times", err, w.row(p.JTI), len(w.ledger.begun))
 	}
 }
 
@@ -420,8 +544,8 @@ func TestACloseWhilePassesArrive(t *testing.T) {
 	for i := range 20 {
 		id := fmt.Sprintf("44444444-4444-4444-8444-4444444444%02d", i)
 		all.Go(func() {
-			g := given{jti: newJTI(), workspace: id, key: "ci", run: "r", provider: "p", owner: "o", kind: "ai", most: 1, signs: [32]byte(bytes.Repeat([]byte{1}, 32)), issued: time.Now(), expires: time.Now().Add(time.Minute)}
-			if err := w.table.insert(t.Context(), g); err != nil && !errors.Is(err, builds.ErrWorkspaceClosed) {
+			g := given{jti: newJTI(), workspace: id, key: "ci", run: "r", provider: "p", owner: "o", kind: "ai", signs: [32]byte(bytes.Repeat([]byte{1}, 32)), issued: time.Now().Add(-2 * unanswered), expires: time.Now().Add(time.Minute)}
+			if _, err := w.table.insert(t.Context(), g); err != nil && !errors.Is(err, builds.ErrWorkspaceClosed) {
 				t.Error(err)
 			}
 		})

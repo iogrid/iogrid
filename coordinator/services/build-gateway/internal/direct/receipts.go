@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -29,6 +30,7 @@ type Accounts struct {
 	Log       *slog.Logger
 
 	ended chan struct{}
+	since time.Time // from when on the computers could hand in their receipts
 }
 
 func NewAccounts(t *Table, l Ledger, computers providerauth.KeyFunc, log *slog.Logger) *Accounts {
@@ -85,6 +87,9 @@ func (a *Accounts) take(ctx context.Context, provider string, all []handedIn) er
 				jti = ""
 			}
 			all[i].JTI = jti
+		}
+		if !jtiRe.MatchString(all[i].JTI) { // the database would refuse the whole list for some of them
+			all[i].JTI = ""
 		}
 		jtis = append(jtis, all[i].JTI)
 	}

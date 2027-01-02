@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -29,12 +31,18 @@ const (
 
 	mostUnits  = 1000 // of a pass
 	leastUnits = 20   // for less nobody opens a way
+	share      = 4    // one part of so many of the free credit at most: the next pass and another order find something
 
 	mostNot    = 8
 	largestAsk = 4 << 10
 
-	// settling is what a pass may take that is begun in the ledger, also when its customer has gone.
-	settling = 15 * time.Second
+	// settling is what a pass may take that is begun in the ledger, also when its customer has gone. givingBack comes
+	// after it.
+	settling   = 15 * time.Second
+	givingBack = 5 * time.Second
+
+	// namedAgain is how often the log names a computer that misses the receipts of many.
+	namedAgain = time.Hour
 )
 
 var jtiRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -59,6 +67,9 @@ type Passes struct {
 	STUN    []string // two, with which a door finds out how it looks from outside
 	Through bool     // the same call can still be made over our server
 	Log     *slog.Logger
+
+	mu    sync.Mutex
+	named map[string]time.Time // when the log named a computer, see namedAgain
 }
 
 // Mount attaches the routes of the doors.
@@ -161,19 +172,22 @@ type pass struct {
 	Most     int64     `json:"most"`
 }
 
-var noAnswer = ai.Refused(http.StatusServiceUnavailable, "try_again_later", "ioGrid cannot give out a pass at the moment. Please try again in 10 seconds.", 10*time.Second)
+var (
+	noAnswer = ai.Refused(http.StatusServiceUnavailable, "try_again_later", "ioGrid cannot give out a pass at the moment. Please try again in 10 seconds.", 10*time.Second)
+	notReady = ai.Refused(http.StatusServiceUnavailable, "model_not_ready", "No computer with this model is there at the moment. Please try again in 30 seconds.", 30*time.Second)
+)
 
-// give asks the ledger before it writes the row, and writes the row before it signs. So no pass is out that nobody would
-// settle: dies this service after the first step, the ledger gives its hold back by itself, and after the second one the
-// row does it.
+// give writes the row before it asks the ledger, and signs after both. So no pass is out that nobody would settle, and
+// nothing is held that no row gives back, wherever this service dies. The limits are asked with the row: who is above them
+// costs the ledger nothing.
 func (p *Passes) give(ctx context.Context, who auth.Identity, q question, from, signs [32]byte) (pass, *ai.No) {
-	switch missing, err := p.Table.missing(ctx, who.WorkspaceID); {
+	switch missing, err := p.Table.missing(ctx, who.WorkspaceID, who.UserID); {
 	case err != nil:
 		return pass{}, p.fault(ctx, err)
 	case missing:
 		p.Log.WarnContext(ctx, "a workspace gets no pass: receipts of its doors are missing", "workspace_id", who.WorkspaceID)
 		return pass{}, ai.Refused(http.StatusForbidden, "receipts_missing",
-			"Your door has used computers and not said how much, three times in 24 hours. Please look whether it was stopped while it was at work, or write to us.", 0)
+			"Your door has used computers of three owners in 24 hours and not said how much. Please look whether it was stopped while it was at work, or write to us.", 0)
 	}
 	places, no := p.Door.Places(ctx, who, q.Model, p.Table.doors)
 	if no != nil {
@@ -192,31 +206,37 @@ func (p *Passes) give(ctx context.Context, who auth.Identity, q question, from, 
 		jti: newJTI(), workspace: who.WorkspaceID, key: who.KeyName, orderedBy: who.UserID, run: place.Run, provider: place.Provider,
 		owner: place.Owner, kind: q.Kind, signs: signs, issued: issued, expires: issued.Add(shared.Longest),
 	}
-	if g.most, g.own, no = p.begin(ctx, g); no != nil {
+	more, err := p.Table.insert(ctx, g)
+	switch {
+	case errors.Is(err, errTooMany):
+		return pass{}, ai.Refused(http.StatusTooManyRequests, "too_many_passes",
+			fmt.Sprintf("At most %d ways to computers can be open for one API key at the same time. An unused one ends after 10 minutes.", perKey), time.Minute)
+	case errors.Is(err, errOwes):
+		return pass{}, p.noWay()
+	case errors.Is(err, builds.ErrWorkspaceClosed):
+		return pass{}, notReady
+	case err != nil:
+		return pass{}, p.fault(ctx, err)
+	}
+	if g.most, g.own, no = p.begin(ctx, g, more); no != nil {
 		return pass{}, no
 	}
-	if err := p.Table.insert(ctx, g); err != nil {
+	stands, err := p.Table.stands(ctx, g)
+	text := ""
+	if err == nil && stands {
+		text, err = p.Signer.Sign(shared.Pass{
+			JTI: g.jti, From: from, Signs: signs, To: here.key, Kind: g.kind, Run: g.run, For: place.For, Most: g.most, Own: g.own, Issued: issued, Expires: g.expires,
+		})
+	}
+	if err != nil || !stands || gone.Err() != nil { // or nobody is there any more to take it
 		p.back(ctx, g)
 		switch {
-		case errors.Is(err, errTooMany):
-			return pass{}, ai.Refused(http.StatusTooManyRequests, "too_many_passes",
-				fmt.Sprintf("At most %d ways to computers can be open for one API key at the same time. An unused one ends after 10 minutes.", perKey), time.Minute)
-		case errors.Is(err, builds.ErrWorkspaceClosed):
-			return pass{}, ai.Refused(http.StatusServiceUnavailable, "model_not_ready", "No computer with this model is there at the moment. Please try again in 30 seconds.", 30*time.Second)
+		case err != nil:
+			return pass{}, p.fault(ctx, err)
+		case !stands:
+			return pass{}, notReady
 		}
-		return pass{}, p.fault(ctx, err)
-	}
-	text, err := p.Signer.Sign(shared.Pass{
-		JTI: g.jti, From: from, Signs: signs, To: here.key, Kind: g.kind, Run: g.run, For: place.For, Most: g.most, Own: g.own, Issued: issued, Expires: g.expires,
-	})
-	if err != nil || gone.Err() != nil { // or nobody is there any more to take it
-		if end := p.Table.end(ctx, g.jti); end != nil {
-			p.Log.WarnContext(ctx, "a pass that nobody got is settled only after its time", "pass", g.jti, "error", end.Error())
-		}
-		if err == nil {
-			return pass{}, noAnswer
-		}
-		return pass{}, p.fault(ctx, err)
+		return pass{}, noAnswer
 	}
 	p.Log.InfoContext(ctx, "a pass", "pass", g.jti, "model", q.Model, "most", g.most, "free", g.own, "passed_on", here.how == over)
 	return pass{text, base64.RawURLEncoding.EncodeToString(here.key[:]), p.Way, g.run, g.expires, g.most}, nil
@@ -234,23 +254,25 @@ type found struct {
 }
 
 // choose takes the best place that the door can reach: one of those that it has a pass to before all others, so that a
-// tunnel stays where it is; then one that it reaches directly; then the order of the places.
+// tunnel stays where it is; then one that it reaches directly; then the order of the places. A computer that misses
+// receipts comes after all that do not, and one where this workspace or this door has too many open is left out.
 func (p *Passes) choose(ctx context.Context, who auth.Identity, q question, signs [32]byte, places []ai.Place) (ai.Place, found, *ai.No) {
-	without, has, err := p.Table.before(ctx, who.WorkspaceID, who.KeyName, q.Kind, q.Not, signs)
+	without, has, owes, err := p.Table.before(ctx, who.WorkspaceID, who.KeyName, q.Kind, q.Not, signs)
 	if err != nil {
 		return ai.Place{}, found{}, p.fault(ctx, err)
 	}
-	places = slices.DeleteFunc(places, func(at ai.Place) bool { return without[at.Provider] })
+	misses, err := p.Table.misses(ctx, who.WorkspaceID, providers(places))
+	if err != nil {
+		return ai.Place{}, found{}, p.fault(ctx, err)
+	}
+	p.name(ctx, misses)
+	places = slices.DeleteFunc(places, func(at ai.Place) bool {
+		return without[at.Provider] || misses[at.Provider].here >= missingHere || owes[at.Run] > mostOwed
+	})
 	if len(places) == 0 {
 		return ai.Place{}, found{}, p.noWay()
 	}
-	var ids []string
-	for _, at := range places {
-		if !slices.Contains(ids, at.Provider) {
-			ids = append(ids, at.Provider)
-		}
-	}
-	all, err := p.Ways.Computers(ctx, ids)
+	all, err := p.Ways.Computers(ctx, providers(places))
 	if err != nil {
 		p.Log.ErrorContext(ctx, "nobody knows which computers can be reached directly", "error", err.Error())
 		return ai.Place{}, found{}, p.noWay()
@@ -281,18 +303,51 @@ func (p *Passes) choose(ctx context.Context, who auth.Identity, q question, sign
 		return ai.Place{}, found{}, p.noWay()
 	}
 	place := slices.MinFunc(places, func(a, b ai.Place) int {
-		return slices.Compare(order(a, has, here), order(b, has, here))
+		return slices.Compare(order(a, has, here, misses), order(b, has, here, misses))
 	})
 	return place, here[place.Provider], nil
 }
 
 // order is smaller for a better place. Of two with the same the first one is taken.
-func order(at ai.Place, has []string, here map[string]found) []int {
+func order(at ai.Place, has []string, here map[string]found, misses map[string]misses) []int {
+	last := 0
+	if misses[at.Provider].allOver >= missingAllOver {
+		last = 1
+	}
 	before := slices.Index(has, at.Run)
 	if before < 0 {
 		before = len(has)
 	}
-	return []int{before, int(straight - here[at.Provider].how)}
+	return []int{last, misses[at.Provider].here, before, int(straight - here[at.Provider].how)}
+}
+
+// providers are the computers of these places, each once.
+func providers(places []ai.Place) (ids []string) {
+	for _, at := range places {
+		if !slices.Contains(ids, at.Provider) {
+			ids = append(ids, at.Provider)
+		}
+	}
+	return ids
+}
+
+// name writes down which computers miss the receipts of many workspaces, each once in an hour. This service runs once, so
+// its memory is enough for that.
+func (p *Passes) name(ctx context.Context, all map[string]misses) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.Table.now()
+	maps.DeleteFunc(p.named, func(_ string, at time.Time) bool { return now.Sub(at) >= namedAgain })
+	for provider, m := range all {
+		if _, lately := p.named[provider]; lately || m.allOver < missingAllOver {
+			continue
+		}
+		if p.named == nil {
+			p.named = map[string]time.Time{}
+		}
+		p.named[provider] = now
+		p.Log.WarnContext(ctx, "a computer says of many workspaces that they used it and did not sign, so it is chosen last", "provider_id", provider, "workspaces", m.allOver)
+	}
 }
 
 func (p *Passes) noWay() *ai.No {
@@ -304,12 +359,13 @@ func (p *Passes) noWay() *ai.No {
 }
 
 // begin holds as much as a pass may have and the customer can pay. A call that the ledger refuses is not written there, so
-// the next, smaller question has the same number.
-func (p *Passes) begin(ctx context.Context, g given) (most int64, own bool, no *ai.No) {
+// the next, smaller question has the same number. more: see insert.
+func (p *Passes) begin(ctx context.Context, g given, more int) (most int64, own bool, no *ai.No) {
 	units := mostUnits
 	for {
 		free, err := p.Ledger.Begin(ctx, ai.Charge{
-			Call: g.jti, Workspace: g.workspace, Key: g.key, OrderedBy: g.orderedBy, Run: g.run, Provider: g.provider, Owner: g.owner, Units: units,
+			Call: g.jti, Workspace: g.workspace, Key: g.key, OrderedBy: g.orderedBy, Run: g.run, Provider: g.provider, Owner: g.owner,
+			Units: units, Leave: leaves(units, more), Hold: givenUp,
 		})
 		if err == nil {
 			return int64(units), free, nil
@@ -320,15 +376,27 @@ func (p *Passes) begin(ctx context.Context, g given) (most int64, own bool, no *
 			p.back(ctx, g) // it may have heard the question
 			return 0, false, ai.RefusedBy(err)
 		}
-		if units = less(units, refused); units == 0 {
+		if units = less(units, more, refused); units == 0 {
+			if err := p.Table.forget(ctx, g.jti); err != nil {
+				p.Log.WarnContext(ctx, "the row of a pass that the ledger refuses stays for a minute", "pass", g.jti, "error", err.Error())
+			}
 			return 0, false, ai.RefusedBy(err)
 		}
 	}
 }
 
-// less is what to ask for when units were too many: what the customer has is enough for, when the ledger says it, else
-// half. 0: nothing smaller helps.
-func less(units int, no *credit.Refusal) int {
+// leaves is what has to stay free beside a pass of so many units: the other parts of the credit, and the least for each
+// door that may still come. The smallest pass takes also the last of it.
+func leaves(units, more int) int {
+	if units <= leastUnits {
+		return 0
+	}
+	return max((share-1)*units, more*leastUnits)
+}
+
+// less is what to ask for when units were too many: what fits into the free credit, when the ledger says how much that
+// is, else half. 0: nothing smaller helps.
+func less(units, more int, no *credit.Refusal) int {
 	switch no.Code {
 	case credit.Insufficient, credit.TryLater, credit.DailyLimit:
 	default:
@@ -338,20 +406,27 @@ func less(units int, no *credit.Refusal) int {
 		return 0
 	}
 	next := units / 2
-	if price := no.Needed / credit.Amount(units); no.Code == credit.Insufficient && price > 0 {
-		next = int(min(no.Available/price, credit.Amount(units-1)))
+	if price := no.Needed / credit.Amount(units); no.Code != credit.DailyLimit && price > 0 {
+		free := int(min(no.Available/price, share*mostUnits))
+		next = min(free/share, free-more*leastUnits, units-1)
 	}
 	return max(next, leastUnits)
 }
 
-// back gives back what begin holds. When that fails, the ledger does it by itself after half an hour.
+// back gives back what is held for a pass that nobody got. The row goes only when the ledger has taken that: it may also
+// hear of the pass only after this, and then the row says it again, in a later round.
 func (p *Passes) back(ctx context.Context, g given) {
-	if g.own {
-		return
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), givingBack)
+	defer cancel()
+	var err error
+	if !g.own {
+		err = p.Ledger.End(ctx, g.jti, g.workspace, 0)
 	}
-	err := p.Ledger.End(ctx, g.jti, g.workspace, 0)
-	if no := (*credit.Refusal)(nil); err != nil && !errors.As(err, &no) { // a no says that it holds nothing
-		p.Log.WarnContext(ctx, "the ledger holds credit for a pass that nobody got, for half an hour at most", "pass", g.jti, "error", err.Error())
+	if err == nil {
+		err = p.Table.forget(ctx, g.jti)
+	}
+	if err != nil {
+		p.Log.WarnContext(ctx, "what is held for a pass that nobody got goes back a little later", "pass", g.jti, "error", errors.Join(err, p.Table.end(ctx, g.jti)).Error())
 	}
 }
 

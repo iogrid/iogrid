@@ -4,6 +4,7 @@ package direct
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -43,7 +44,8 @@ const (
 	mark1            = "c0000000000000000000000000000001"
 )
 
-// ledger is billing-svc: it holds what a call can cost, and the first end of a call counts.
+// ledger is billing-svc: what it holds for a call is not free, the first end of a call counts, and one that nobody ends is
+// given up after its time.
 type ledger struct {
 	mu     sync.Mutex
 	has    credit.Amount
@@ -54,6 +56,8 @@ type ledger struct {
 	hears  func(call string) error
 	late   func(call string) error // the answer to an end does not come back
 	held   map[string]ai.Charge
+	at     map[string]time.Time
+	now    func() time.Time
 	paid   map[string]int
 	begun  []int // the units that were asked for
 	ends   int
@@ -81,11 +85,29 @@ func (l *ledger) Begin(_ context.Context, c ai.Charge) (bool, error) {
 	if l.free {
 		return true, nil
 	}
-	if needs := price * credit.Amount(c.Units); needs > l.has {
-		return false, &credit.Refusal{Code: credit.Insufficient, Needed: needs, Available: l.has}
+	available, held := l.stands()
+	switch needs := price * credit.Amount(c.Units); {
+	case available >= needs+price*credit.Amount(c.Leave):
+	case available+held < needs:
+		return false, &credit.Refusal{Code: credit.Insufficient, Needed: needs, Available: available}
+	default:
+		return false, &credit.Refusal{Code: credit.TryLater, Reason: "credit", Needed: needs, Available: available}
 	}
-	l.held[c.Call] = c
+	l.held[c.Call], l.at[c.Call] = c, l.now()
 	return false, l.lost
+}
+
+// stands is what is free, and what is held for the calls that have not ended.
+func (l *ledger) stands() (available, held credit.Amount) {
+	available = l.has
+	for call, c := range l.held {
+		if units, over := l.paid[call]; over {
+			available -= price * credit.Amount(units)
+		} else {
+			available, held = available-price*credit.Amount(c.Units), held+price*credit.Amount(c.Units)
+		}
+	}
+	return available, held
 }
 
 func (l *ledger) End(ctx context.Context, call, ws string, units int) error {
@@ -103,6 +125,9 @@ func (l *ledger) End(ctx context.Context, call, ws string, units int) error {
 	c, ok := l.held[call]
 	if !ok || c.Workspace != ws {
 		return &credit.Refusal{Code: "unknown_call"}
+	}
+	if l.now().Sub(l.at[call]) > cmp.Or(c.Hold, 30*time.Minute) {
+		units = 0
 	}
 	if _, twice := l.paid[call]; !twice {
 		l.paid[call] = min(units, c.Units)
@@ -193,9 +218,10 @@ func newWorld(t *testing.T) *world {
 	}
 	t.Cleanup(pool.Close)
 	w := &world{t: t, pool: pool, who: auth.Identity{WorkspaceID: workspace, UserID: person, KeyName: "ci"},
-		ledger: &ledger{has: 100 * credit.Grid, held: map[string]ai.Charge{}, paid: map[string]int{}}}
+		ledger: &ledger{has: 1e6 * price, held: map[string]ai.Charge{}, at: map[string]time.Time{}, paid: map[string]int{}}}
 	w.table = NewTable(pool)
 	w.table.now = func() time.Time { return time.Now().Add(w.later) }
+	w.ledger.now = w.table.now
 	if err := errors.Join(w.table.EnsureSchema(t.Context()), store.NewPostgres(pool, time.Now).EnsureSchema(t.Context())); err != nil {
 		t.Fatal(err)
 	}
@@ -310,6 +336,14 @@ func (w *world) gets(d *door, more map[string]any) (said, shared.Pass) {
 	return s, s.read(w)
 }
 
+// goes is gets for a new door that has to come to this copy.
+func (w *world) goes(want string) {
+	w.t.Helper()
+	if _, p := w.gets(newDoor(), nil); p.Run != want {
+		w.t.Errorf("it goes to %s, want %s", p.Run, want)
+	}
+}
+
 func (w *world) refuses(s said, status int, code string) {
 	w.t.Helper()
 	if s.status != status || s.Error.Code != code || s.Error.Message == "" || s.Pass != "" {
@@ -317,6 +351,16 @@ func (w *world) refuses(s said, status int, code string) {
 	}
 	if wait := status == http.StatusServiceUnavailable || status == http.StatusTooManyRequests; wait != (s.header.Get("Retry-After") != "") {
 		w.t.Errorf("%d with Retry-After %q", status, s.header.Get("Retry-After"))
+	}
+}
+
+// leftWith is how many units are free in the ledger, and how many are held.
+func (w *world) leftWith(free, held int) {
+	w.t.Helper()
+	w.ledger.mu.Lock()
+	defer w.ledger.mu.Unlock()
+	if a, h := w.ledger.stands(); a != price*credit.Amount(free) || h != price*credit.Amount(held) {
+		w.t.Errorf("%d units are free and %d are held, want %d and %d", a/price, h/price, free, held)
 	}
 }
 

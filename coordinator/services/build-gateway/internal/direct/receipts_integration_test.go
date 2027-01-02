@@ -77,6 +77,9 @@ func TestReceipts(t *testing.T) {
 			w.kept("x", entry{"receipt": 7}, entry{}, entry{"jti": "'"}, nil, entry{"receipt": "v1..."}, entry{"jti": jti, "counted": -1, "ended": true},
 				entry{"receipt": me.signsFor(jti, 7) + "x", "counted": 500, "ended": true}, entry{"receipt": me.signsFor(jti, 7), "counted": 7})
 		}, 7},
+		"beside a number that no database takes": {func(w *world, me *door, jti string) {
+			w.kept(entry{"jti": "\x00", "counted": 1}, entry{"receipt": me.signsFor(jti, 7), "counted": 7}, entry{"jti": strings.Repeat("\x00", 32)})
+		}, 7},
 		"the end comes before its last receipt": {func(w *world, me *door, jti string) {
 			w.kept(entry{"receipt": me.signsFor(jti, 40), "counted": 40, "ended": true}, entry{"receipt": me.signsFor(jti, 90), "counted": 90})
 		}, 90},
@@ -146,51 +149,41 @@ func TestTheEndIsSettledAtOnce(t *testing.T) {
 		}
 	}
 	w.costs(p.JTI, 40)
+	w.leftWith(1e6-40, 0) // the rest is free again, whatever the ledger would have waited for
 }
 
-// Without receipts the customer pays nothing, and after the third time he gets no pass for a day.
-func TestNoReceipts(t *testing.T) {
-	w := newWorld(t)
-	use := func(counted, signed int64) {
-		t.Helper()
-		me := newDoor()
-		_, p := w.gets(me, nil)
-		e := entry{"jti": p.JTI, "counted": counted}
-		if signed > 0 {
-			e = entry{"receipt": me.signsFor(p.JTI, signed), "counted": counted}
-		}
-		w.kept(e)
-		w.later += shared.Longest + waitsFor
-		w.round()
-		w.costs(p.JTI, int(signed))
+// This service is away for hours, and its computers hand in what was signed when it is back. So it waits for them anew,
+// and the ledger still holds what the pass may cost.
+func TestAStopOfHours(t *testing.T) {
+	for name, away := range map[string]func(w *world){
+		"the service": func(w *world) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			w.accounts.Run(ctx) // its first round is at once
+		},
+		"the database": func(w *world) {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if err := w.accounts.Round(ctx); err == nil {
+				t.Error("it works without a database")
+			}
+			w.round()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, me := newWorld(t), newDoor()
+			_, p := w.gets(me, nil)
+			w.later += 5 * time.Hour
+			away(w)
+			w.kept(entry{"receipt": me.signsFor(p.JTI, 700), "counted": 700})
+			if r := w.row(p.JTI); r.Signed != 700 || r.Ended {
+				t.Errorf("%+v", r)
+			}
+			w.later += waitsFor
+			w.round()
+			w.costs(p.JTI, 700)
+		})
 	}
-	// Who has used nothing owes nothing, and one answer whose receipt was lost is no fault.
-	for range missingAllowed {
-		use(0, 0)
-		use(40, 20)
-	}
-	use(40, 0)
-	use(40, 19)
-	use(40, 0)
-	w.refuses(w.ask(newDoor(), nil), http.StatusForbidden, "receipts_missing")
-	w.who.WorkspaceID = "33333333-3333-4333-8333-333333333333"
-	w.gets(newDoor(), nil) // nobody else pays for that
-	w.who.WorkspaceID = workspace
-	w.later += missingFor
-	w.gets(newDoor(), nil)
-}
-
-// A computer that counts more than the pass allows makes nobody guilty.
-func TestACountAboveThePass(t *testing.T) {
-	w := newWorld(t)
-	for range missingAllowed {
-		me := newDoor()
-		_, p := w.gets(me, nil)
-		w.kept(entry{"receipt": me.signsFor(p.JTI, 1000), "counted": 1_000_000, "ended": true})
-		w.round()
-		w.costs(p.JTI, 1000)
-	}
-	w.gets(newDoor(), nil)
 }
 
 // Whatever this service does last, the sum is right and taken once.
@@ -247,28 +240,59 @@ func TestAStopBetweenTwoSteps(t *testing.T) {
 		w.round()
 		w.costs(p.JTI, 40)
 	})
-	t.Run("the ledger holds, and there is no row", func(t *testing.T) {
-		w := newWorld(t)
-		if _, _, no := w.passes.begin(t.Context(), given{jti: newJTI(), workspace: workspace}); no != nil {
-			t.Fatal("the ledger refuses")
-		}
-		w.later += time.Hour
-		w.round()
-		if w.rows() != 0 || w.ledger.ends != 0 {
-			t.Error("there is no pass, and so nothing to settle: the ledger gives up what it holds by itself")
-		}
-	})
-	t.Run("the row is there, and the pass is not signed", func(t *testing.T) {
+	for name, asked := range map[string]bool{"the row is there, and the ledger was not asked": false, "the ledger holds, and the row does not know it": true} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			g := given{jti: newJTI(), workspace: workspace, key: "ci", run: run1, provider: pc1, kind: shared.AI, issued: w.table.now(), expires: w.table.now().Add(shared.Longest)}
+			if _, err := w.table.insert(t.Context(), g); err != nil {
+				t.Fatal(err)
+			}
+			if asked {
+				if _, _, no := w.passes.begin(t.Context(), g, 0); no != nil {
+					t.Fatal("the ledger refuses")
+				}
+			}
+			w.round()
+			if r := w.row(g.jti); r.Ended || w.ledger.ends != 0 {
+				t.Errorf("somebody may still be at it: %+v", r)
+			}
+			w.later += unanswered + time.Second
+			w.round()
+			if r := w.row(g.jti); !r.Closed || w.ledger.ends != 1 || strings.Contains(w.log.String(), "ERROR") {
+				t.Errorf("%+v, %d ends\n%s", r, w.ledger.ends, w.log.String())
+			}
+			w.leftWith(1e6, 0)
+		})
+	}
+	t.Run("the pass is not signed", func(t *testing.T) {
 		w := newWorld(t)
 		w.passes.Signer = &signer{broken: stopped}
 		w.refuses(w.ask(newDoor(), nil), http.StatusServiceUnavailable, "try_again_later")
-		if len(w.ledger.held) != 1 || w.rows() != 1 {
+		if len(w.ledger.held) != 1 || w.rows() != 0 {
 			t.Fatalf("%d, %d", len(w.ledger.held), w.rows())
 		}
-		w.round() // without waiting for its time
-		for jti := range w.ledger.held {
-			w.costs(jti, 0)
+		w.leftWith(1e6, 0)
+		w.ledger.hears = func(string) error { return stopped } // and now the ledger is away too
+		w.refuses(w.ask(newDoor(), nil), http.StatusServiceUnavailable, "try_again_later")
+		if w.rows() != 1 {
+			t.Fatal("nobody knows that something is held")
 		}
+		w.ledger.hears = nil
+		w.round() // without waiting for its time
+		w.leftWith(1e6, 0)
+	})
+	t.Run("the workspace is closed while the ledger answers", func(t *testing.T) {
+		w := newWorld(t)
+		w.ledger.asked = func() {
+			if err := w.table.EndWorkspace(t.Context(), workspace); !errors.Is(err, errNotSettled) {
+				t.Errorf("a pass that is being made holds nobody back: %v", err)
+			}
+		}
+		w.refuses(w.ask(newDoor(), nil), http.StatusServiceUnavailable, "model_not_ready")
+		if len(w.ledger.held) != 1 || w.rows() != 0 {
+			t.Errorf("%d, %d", len(w.ledger.held), w.rows())
+		}
+		w.leftWith(1e6, 0)
 	})
 	t.Run("the customer goes away in the middle", func(t *testing.T) {
 		w := newWorld(t)
@@ -278,13 +302,10 @@ func TestAStopBetweenTwoSteps(t *testing.T) {
 		if got, no := w.passes.give(ctx, w.who, question{Kind: "ai"}, key, key); no == nil {
 			t.Fatalf("%+v", got)
 		}
-		w.round()
-		if len(w.ledger.held) != 1 {
-			t.Fatal("the ledger was not asked")
+		if len(w.ledger.held) != 1 || w.rows() != 0 {
+			t.Fatalf("%d, %d", len(w.ledger.held), w.rows())
 		}
-		for jti := range w.ledger.held {
-			w.costs(jti, 0)
-		}
+		w.leftWith(1e6, 0)
 	})
 	t.Run("the ledger holds, and its answer is lost", func(t *testing.T) {
 		w := newWorld(t)
@@ -293,9 +314,19 @@ func TestAStopBetweenTwoSteps(t *testing.T) {
 		if len(w.ledger.held) != 1 || w.rows() != 0 {
 			t.Fatalf("%d, %d", len(w.ledger.held), w.rows())
 		}
-		for jti := range w.ledger.held {
-			w.costs(jti, 0)
-		}
+		w.leftWith(1e6, 0)
+	})
+	t.Run("the ledger hears of the pass only after its end", func(t *testing.T) {
+		w := newWorld(t)
+		w.ledger.lost = stopped
+		w.ledger.hears = func(string) error { return &credit.Refusal{Code: "unknown_call"} }
+		w.refuses(w.ask(newDoor(), nil), http.StatusServiceUnavailable, "try_again_later")
+		w.ledger.hears = nil
+		w.round()
+		w.leftWith(1e6-1000, 1000) // not yet: it may be on its way
+		w.later += unanswered + time.Second
+		w.round()
+		w.leftWith(1e6, 0)
 	})
 }
 
@@ -365,11 +396,11 @@ func TestEverybodyTakesThemInTheSameOrder(t *testing.T) {
 			w := newWorld(t)
 			for i, jti := range []string{second, first} { // the second one lies before the first one, and is older
 				at := w.table.now().Add(time.Duration(i) * time.Second)
-				if err := w.table.insert(t.Context(), given{jti: jti, workspace: workspace, key: "ci", run: run1, provider: pc1, kind: shared.AI, most: 9, issued: at, expires: at.Add(shared.Longest)}); err != nil {
+				if _, err := w.table.insert(t.Context(), given{jti: jti, workspace: workspace, key: "ci", run: run1, provider: pc1, kind: shared.AI, issued: at, expires: at.Add(shared.Longest)}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if _, err := w.pool.Exec(t.Context(), `UPDATE build_gateway_direct_passes SET `+c.before); err != nil {
+			if _, err := w.pool.Exec(t.Context(), `UPDATE build_gateway_direct_passes SET most = 9, `+c.before); err != nil {
 				t.Fatal(err)
 			}
 			w.later = c.later + time.Minute
@@ -451,7 +482,7 @@ func TestALedgerThatIsSilent(t *testing.T) {
 func TestTheOwnComputer(t *testing.T) {
 	w, me := newWorld(t), newDoor()
 	w.ledger.free = true
-	for range missingAllowed {
+	for range 4 {
 		s, p := w.gets(me, nil)
 		if !p.Own || p.Most != mostUnits || s.Most != mostUnits {
 			t.Errorf("%+v", p)
@@ -469,7 +500,9 @@ func TestTheOwnComputer(t *testing.T) {
 	if len(w.ledger.held) != 0 || w.ledger.ends != 0 {
 		t.Errorf("%d held, %d ends", len(w.ledger.held), w.ledger.ends)
 	}
-	w.gets(me, nil)
+	if _, p := w.gets(me, nil); p.Run != run1 {
+		t.Errorf("it goes to %s", p.Run)
+	}
 }
 
 // A month later nothing says any more who was where.

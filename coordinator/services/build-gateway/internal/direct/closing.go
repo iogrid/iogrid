@@ -16,9 +16,11 @@ import (
 const (
 	// waitsFor is how long after a pass its receipts are waited for.
 	waitsFor = 15 * time.Minute
-	// givenUp is when billing-svc gives up a call that nobody ends, for nothing (aiLost there). A pass lives 10 minutes, so
-	// this service has 5 minutes to come back when it is away at the wrong moment.
-	givenUp = 30 * time.Minute
+	// givenUp is when billing-svc gives up a pass that nobody settles, for nothing. It is the most that it takes (MostAILost
+	// there), so that this service can be away for hours and every owner of a computer still gets what was signed.
+	givenUp = 6 * time.Hour
+	// unanswered is how old a row is of which nobody can still be asking the ledger: give has settling for that.
+	unanswered = time.Minute
 
 	everyRound = 30 * time.Second
 	atOnce     = 200
@@ -35,6 +37,7 @@ type Ledger interface {
 
 // Run settles what has ended, now, twice a minute, and when a computer says that a pass is over, until ctx is done.
 func (a *Accounts) Run(ctx context.Context) {
+	a.since = a.Table.now()
 	tick := time.NewTicker(everyRound)
 	defer tick.Stop()
 	for {
@@ -50,11 +53,18 @@ func (a *Accounts) Run(ctx context.Context) {
 	}
 }
 
-// Round ends the passes whose receipts nobody waits for any more, and settles all that have ended.
+// Round ends the passes whose receipts nobody waits for any more, and those of which nobody knows whether the ledger has
+// heard of them, and settles all that have ended.
 func (a *Accounts) Round(ctx context.Context) error {
 	t := a.Table
-	if _, err := t.pool.Exec(ctx, `UPDATE build_gateway_direct_passes SET ended_at = $1`+these(`ended_at IS NULL AND expires_at <= $2`),
-		t.now(), t.now().Add(-waitsFor)); err != nil {
+	now := t.now()
+	over := now.Add(-waitsFor)
+	if a.since.After(over) { // the computers could not hand in their receipts before, and do it now
+		over = time.Time{}
+	}
+	if _, err := t.pool.Exec(ctx, `UPDATE build_gateway_direct_passes SET ended_at = $1`+these(`ended_at IS NULL AND (expires_at <= $2 OR most IS NULL AND issued_at < $3)`),
+		now, over, now.Add(-unanswered)); err != nil {
+		a.since = now // without the database no receipt was taken either
 		return fmt.Errorf("direct: end old passes: %w", err)
 	}
 	for more := true; more; {
@@ -83,7 +93,8 @@ func (a *Accounts) settle(ctx context.Context) (more bool, err error) {
 		return false, err
 	}
 	rows, err := tx.Query(ctx, `SELECT jti, workspace_id, signed, counted, own, issued_at FROM build_gateway_direct_passes
- WHERE ended_at IS NOT NULL AND closed_at IS NULL ORDER BY issued_at, jti LIMIT $1`, atOnce)
+ WHERE ended_at IS NOT NULL AND closed_at IS NULL AND (most IS NOT NULL OR issued_at < $2) ORDER BY issued_at, jti LIMIT $1`,
+		atOnce, a.Table.now().Add(-unanswered)) // else the ledger may hear of its end first
 	if err != nil {
 		return false, fmt.Errorf("direct: settle: %w", err)
 	}
@@ -105,7 +116,9 @@ func (a *Accounts) settle(ctx context.Context) (more bool, err error) {
 			err := a.Ledger.End(ctx, p.JTI, p.Workspace, int(p.Signed))
 			if no := (*credit.Refusal)(nil); errors.As(err, &no) {
 				// It will say the same tomorrow.
-				a.Log.ErrorContext(ctx, "the ledger does not know a pass, so it is not charged", "pass", p.JTI, "units", p.Signed, "error", err.Error())
+				if p.Signed > 0 {
+					a.Log.ErrorContext(ctx, "the ledger does not know a pass, so it is not charged", "pass", p.JTI, "units", p.Signed, "error", err.Error())
+				}
 			} else if err != nil {
 				silent = fmt.Errorf("direct: settle %s: %w", p.JTI, err)
 				if failed++; failed == failures {
