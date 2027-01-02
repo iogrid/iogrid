@@ -204,6 +204,20 @@ spec:
     services:
     - name: vpn-svc
       port: 8080
+  # Somebody has the number of his device deleted, from a page of the website (/vpn/delete). No Method() here: the browser
+  # asks with OPTIONS first. And nothing written down, or it would say from where.
+  - kind: Rule
+    match: Host(`api.iogrid.org`) && Path(`/v1/vpn/forget`)
+    middlewares:
+    - name: from-outside
+    - name: cors-website-forget
+    observability:
+      accessLogs: false
+      tracing: false
+    priority: 110
+    services:
+    - name: vpn-svc
+      port: 8080
   # The direct way of the VPN (ADR 0024): a device joins with a code, and each end keeps one WebSocket open. No
   # web page calls them, so no CORS. Both are 404 while VPN_DIRECT is off.
   - kind: Rule

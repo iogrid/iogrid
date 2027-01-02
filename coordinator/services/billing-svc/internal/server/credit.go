@@ -100,6 +100,7 @@ func mountCredit(r chi.Router, d *CreditDeps, callers *workload.Receiver) {
 		operators.Post("/v1/credit/vpn-months", d.payVPNMonth)
 		operators.Post("/v1/credit/vpn-months/paid", d.vpnMonthPaid)
 		r.Post("/v1/credit/vpn-months/claim", d.claimVPNMonth) // vpn-svc shows no token of its own yet
+		r.Post("/v1/credit/vpn-numbers/delete", d.deleteVPNNumber)
 
 		r.Post("/v1/alarms", d.raise) // moves no credit, and is also called by hand
 	})

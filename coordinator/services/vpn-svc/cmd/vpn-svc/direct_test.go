@@ -164,8 +164,8 @@ func TestTheDirectWayIsOffUntilItIsSwitchedOn(t *testing.T) {
 	}
 	t.Setenv("VPN_HOMES", "on")
 	prometheus.DefaultRegisterer = prometheus.NewRegistry()
-	if _, homes, err := buildDirect(pool, token, nil, slog.Default()); homes == nil || err != nil {
-		t.Errorf("the homes of others are on: %v", err)
+	if _, homes, err := buildDirect(pool, token, nil, slog.Default()); homes == nil || homes.Pick == nil || homes.Add == nil || homes.Over == nil || err != nil {
+		t.Errorf("the homes of others are on: %+v, %v", homes, err)
 	}
 	if got := code("DELETE", noGuests); got != http.StatusUnauthorized {
 		t.Errorf("the homes of others are on: %d", got)

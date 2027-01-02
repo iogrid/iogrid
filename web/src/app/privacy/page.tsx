@@ -13,11 +13,11 @@ export const metadata: Metadata = {
 // /privacy (Closes #462). Plain-language privacy notice describing
 // each data flow + the GDPR / CCPA / Turkish KVKK obligations attached.
 
+const LAST_UPDATED = "2027-01-02";
+
 /** What holds of a home beside the sentence that exitsAre() has for all. */
 const HIDDEN =
   " The iPhone app keeps your address from a home: what you send goes there by way of our server, which has no key to open it.";
-
-const lastUpdated = (homes: boolean) => (homes ? "2027-01-02" : "2027-01-01");
 
 const sections = (homes: boolean) => [
   {
@@ -46,7 +46,7 @@ const sections = (homes: boolean) => [
   },
   {
     h: "7. Retention",
-    body: "Your account: until you delete it, on the page about you or by asking us. You have seven days to change your mind. Then this goes from all of our services, within hours: every key, your address, your name, your phones, your builds with their files, your programs with their settings and what they wrote, the links that you made, and the names and fingerprints of your computers. What stays has a number and no name: what was charged, earned and paid with the wallets that it went to, how long something ran, and that this number is used up. For 30 days we also keep a fingerprint of the address you gave up, made by a one-way formula, so that every part of ioGrid forgets it. A mail that we wrote to you: 90 days, without the address once it has left. The address with which you asked for an invitation, or to hear when something opens: until you ask us to delete it. That somebody asked for a sign-in code for an address: one day. A device that goes through your own computer: until you end it, and how much it used until that day is over. The files of a build: 3 days after its end, and an app to which you have made a link as long as the link is good. The key of your Apple account: until you delete it or give another one. That you have sent an app to TestFlight: 90 days after Apple has answered. The app of a phone, and what is saved of what you do in it: as long as the phone, and 7 days after you delete it. Whose a connection of the VPN was, and at what time of the day: about a month after its end, and 34 days at the most. The day, the computer and how much it was stay. The public address of a computer in ioGrid: as long as it has it, and 31 days longer, so that we can find out which computer it was when somebody reports a misuse. Such a report, with the address of whoever told us: until 90 days after we have decided on it, or until they ask us to forget them. That there was one, and what we did, stays. A program: 30 days after its end. The values of its settings go when it ends, and what it wrote 7 days later. A sound or a text for one of our AI models, which are not open to everybody yet, and the answer: only while it takes, on a computer that ioGrid has checked. What stays is when it was and for whom, which model and which computer answered, how much it was and what it cost. Records of checked and refused connections: 90 days. Copies of our databases, made to repair them after a failure: up to 37 days, and what you delete is in the older ones until then. Records of payments stay as long as the law asks for.",
+    body: "Your account: until you delete it, on the page about you or by asking us. You have seven days to change your mind. Then this goes from all of our services, within hours: every key, your address, your name, your phones, your builds with their files, your programs with their settings and what they wrote, the links that you made, and the names and fingerprints of your computers. What stays has a number and no name: what was charged, earned and paid with the wallets that it went to, how long something ran, and that this number is used up. For 30 days we also keep a fingerprint of the address you gave up, made by a one-way formula, so that every part of ioGrid forgets it. A mail that we wrote to you: 90 days, without the address once it has left. The address with which you asked for an invitation, or to hear when something opens: until you ask us to delete it. That somebody asked for a sign-in code for an address: one day. A device that goes through your own computer: until you end it, and how much it used until that day is over. The files of a build: 3 days after its end, and an app to which you have made a link as long as the link is good. The key of your Apple account: until you delete it or give another one. That you have sent an app to TestFlight: 90 days after Apple has answered. The app of a phone, and what is saved of what you do in it: as long as the phone, and 7 days after you delete it. Whose a connection of the VPN was: about a month after its end, and 34 days at the most, or until you have the number of your device deleted, at iogrid.org/vpn/delete. At what time of the day it was: the same month. The day, the computer and how much it was stay. The public address of a computer in ioGrid: as long as it has it, and 31 days longer, so that we can find out which computer it was when somebody reports a misuse. Such a report, with the address of whoever told us: until 90 days after we have decided on it, or until they ask us to forget them. That there was one, and what we did, stays, and for a year also the number of the customer whom we stopped because of it. What the people who look after ioGrid do there, and whose account or connections they look at: one year, with numbers and no names. A program: 30 days after its end. The values of its settings go when it ends, and what it wrote 7 days later. A sound or a text for one of our AI models, which are not open to everybody yet, and the answer: only while it takes, on a computer that ioGrid has checked. What stays is when it was and for whom, which model and which computer answered, how much it was and what it cost. Records of checked and refused connections: 90 days. Copies of our databases, made to repair them after a failure: up to 37 days, and what you delete is in the older ones until then. Records of payments stay as long as the law asks for.",
   },
   {
     h: "8. Your rights (GDPR / CCPA / KVKK)",
@@ -58,7 +58,7 @@ const sections = (homes: boolean) => [
   },
   {
     h: "10. Changes",
-    body: `This notice was last updated on ${lastUpdated(homes)}. All earlier versions are in the public history of our source code.`,
+    body: `This notice was last updated on ${LAST_UPDATED}. All earlier versions are in the public history of our source code.`,
   },
 ];
 
@@ -68,7 +68,7 @@ export default function PrivacyPage() {
     <Outside>
       <Head
         title="Privacy notice"
-        lead={`What data iogrid collects, why, where it goes, how long we keep it, and how to exercise your GDPR / CCPA / KVKK rights. Last updated ${lastUpdated(homes)}.`}
+        lead={`What data iogrid collects, why, where it goes, how long we keep it, and how to exercise your GDPR / CCPA / KVKK rights. Last updated ${LAST_UPDATED}.`}
       />
       <section className="border-b border-border">
         <div className="mx-auto max-w-3xl px-6 py-16">
