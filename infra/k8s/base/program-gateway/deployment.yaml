@@ -36,7 +36,7 @@ spec:
         # image digest is cache-identical. Treated as an opaque
         # ISO-8601 string by the deploy-bot — do not hand-edit
         # unless you intend to roll the pods. Refs #335.
-        kubectl.kubernetes.io/restartedAt: "2027-01-01T23:24:00Z"
+        kubectl.kubernetes.io/restartedAt: "2027-01-02T15:33:51Z"
         prometheus.io/port: "8080"
         prometheus.io/path: "/metrics"
     spec:
@@ -56,7 +56,7 @@ spec:
         - name: program-gateway
           # The image of build-gateway, which has both programs (docs/adr/0015-the-line.md): a new one is
           # written into both files by .github/workflows/coordinator-ci.yml.
-          image: harbor.openova.io/iogrid/build-gateway@sha256:a48e3d463817dfefe8d3749ec4b6dd29a8f31efea07094a59dfc9dff32feae07
+          image: harbor.openova.io/iogrid/build-gateway@sha256:3922e5665f690e1515352fe4a467a9cc7a14d8b863696df6b601caeeec2dd1a2
           command: ["/usr/local/bin/program-gateway"]
           imagePullPolicy: IfNotPresent
           ports:
