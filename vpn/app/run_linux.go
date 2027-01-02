@@ -53,6 +53,7 @@ type agent struct {
 	silent  time.Time        // since when nobody answers
 	last    []string         // places
 	waiting int              // the order from the menu whose end nobody has seen yet
+	others  others           // what ioGrid's own program does here
 }
 
 // Run shows the sign and the panel until the person quits or signs out. With onlySign the panel stays closed at first.
@@ -95,6 +96,7 @@ func Run(onlySign bool) error {
 	}
 	go a.watchCards(ctx.Done())
 	go a.run(ctx)
+	go a.watchOthers(ctx)
 	minute := time.NewTicker(time.Minute)
 	defer minute.Stop()
 	for {
@@ -116,7 +118,8 @@ func Run(onlySign bool) error {
 }
 
 func newAgent(c Computer, memory string) *agent {
-	a := &agent{c: c, memory: memory, last: recall(memory), poke: make(chan struct{}, 1), stop: func() {},
+	a := &agent{c: c, memory: memory, last: recall(memory), others: newOthers(filepath.Join(filepath.Dir(memory), "others")),
+		poke: make(chan struct{}, 1), stop: func() {},
 		show: func(string) error { return nil }, tell: func(_, words string) { log.Print(words) }}
 	// What the page hears, the sign knows at once.
 	a.door = newDoor(Panel(Computer{Here: c.Here, Ask: func(ctx context.Context, line []byte) ([]byte, error) {
@@ -148,7 +151,7 @@ func (a *agent) begin(bus *dbus.Conn, onlySign bool) (isFirst bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	t.opened, t.looks, t.changed = func() { _ = a.open("") }, a.look, a.look
+	t.opened, t.looks, t.changed = func() { _ = a.open("") }, a.opens, a.look
 	a.tray = t
 	a.tell = func(title, words string) {
 		const notes = "org.freedesktop.Notifications"
@@ -415,7 +418,9 @@ func (a *agent) menu() []entry {
 	}
 	all = append(all,
 		entry{id: "places", words: "Choose a place…", do: func() { _ = a.open("#places") }},
-		entry{id: "line 2"},
+		entry{id: "line 2"})
+	all = append(all, a.others.entries()...)
+	all = append(all,
 		entry{id: "panel", words: "Show ioGrid VPN", do: func() { _ = a.open("") }},
 		entry{id: "earn", words: "Earn with this computer", do: func() { _ = browse(earnPage) }})
 	if a.isOn {

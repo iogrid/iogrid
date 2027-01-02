@@ -28,6 +28,8 @@ pub mod connect;
 pub mod container;
 #[cfg(unix)]
 pub mod control;
+#[cfg(unix)]
+mod does;
 pub mod host;
 pub mod ios_image;
 #[cfg(unix)]
@@ -877,6 +879,11 @@ impl Supervisor {
             self.bridge.update = Some(Arc::new(move || program.press()));
             let program = self.program.clone();
             self.bridge.free = Some(Arc::new(move || program.make_free()));
+        }
+        // On a Mac the control socket says it.
+        #[cfg(target_os = "linux")]
+        {
+            self.bridge.does = Some(does::whenever_asked(&self.config.state_dir));
         }
         #[cfg(any(target_os = "linux", windows))]
         match answer::Door::open(&self.config.state_dir) {
@@ -1810,6 +1817,38 @@ mod tests {
             .contains("you have paused"));
         again.scheduler().set_manual_pause(false);
         assert_eq!(why_paused(start().scheduler()), None);
+    }
+
+    // The sign beside the clock runs in the account of the person, and the program often in one of its own.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn everybody_on_this_computer_may_read_what_it_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = BridgeState {
+            does: Some(does::whenever_asked(dir.path())),
+            ..BridgeState::default()
+        };
+        bridge.set_bearer_token(Some("only for the owner".into()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/does", listener.local_addr().unwrap());
+        tokio::spawn(iogrid_ui_bridge::serve(listener, bridge));
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let ask = || async {
+            let answer = http.get(&url).send().await.unwrap();
+            answer.json::<serde_json::Value>().await.unwrap()
+        };
+        let nothing = ask().await;
+        assert!(nothing
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|it| *it == serde_json::json!(false)));
+        // It looks each time.
+        std::fs::write(dir.path().join("share-my-internet"), "router").unwrap();
+        assert_eq!(ask().await["share_internet"], true);
+        // A page of the internet that has given its name this address reads nothing.
+        let other = http.get(&url).header("host", "example.com:7777");
+        assert_eq!(other.send().await.unwrap().status(), 404);
     }
 
     // The service of a Mac is asked through its socket, which knows who asks.

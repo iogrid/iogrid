@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -334,6 +336,83 @@ func TestSignBesideTheClock(t *testing.T) {
 	if again := next(t, b.signs); again != sign {
 		t.Error(again)
 	}
+}
+
+// ioGrid's own program on this computer: what it does for others stands in the menu, and a change is said. With strangers on
+// the line of this home it must not say "nothing".
+func TestForOthers(t *testing.T) {
+	connect, s := newBus(t), &service{status: computer.Status{State: computer.Off}}
+	b := newBar(t, connect())
+	a := begun(t, s, connect(), make(chan string, 9))
+	var mu sync.Mutex
+	answer := ""
+	says := func(text string) {
+		mu.Lock()
+		answer = text
+		mu.Unlock()
+		a.others.poke <- struct{}{}
+	}
+	program := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if answer == "" {
+			w.WriteHeader(http.StatusNotFound)
+		}
+		_, _ = w.Write([]byte(answer))
+	}))
+	t.Cleanup(program.Close)
+	a.others.at, a.others.toRead = program.URL+"/does", 300*time.Millisecond
+	sign := next(t, b.signs)
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	go a.watchOthers(ctx)
+	lines := func(want ...string) {
+		t.Helper()
+		until(t, strings.Join(want, ", "), func() bool {
+			all, _ := b.lines(t, sign)
+			return slices.Equal(slices.DeleteFunc(all, func(l string) bool { return !strings.Contains(l, "others") && !strings.Contains(l, "Changed") }), want)
+		})
+	}
+
+	// An older program does not know the question. The first answer has nothing to be compared with.
+	lines()
+	says(`{"programs":true,"share_internet":false}`)
+	lines("(For others: voice and other AI)")
+	if len(b.notes) != 0 {
+		t.Error("it warns of what was always so: ", <-b.notes)
+	}
+
+	says(`{"programs":true,"share_internet":true,"own_devices":false}`)
+	const shares = "For others: your internet for people at our VPN, voice and other AI"
+	lines("(Changed since you last looked here:)", "("+shares+")")
+	if note := next(t, b.notes); note != "What this computer does for others has changed | "+shares+". Was it not you? Look at iogrid.org/macs" {
+		t.Error(note)
+	}
+	// The same once more is nothing new, also when the program has started again.
+	says("")
+	lines()
+	says(`{"programs":true,"share_internet":true}`)
+	lines("(Changed since you last looked here:)", "("+shares+")")
+	// Who starts the sign again has still not looked.
+	if again := newAgent(s.computer(), a.memory); !slices.Equal(again.others.seen, []string{"programs"}) {
+		t.Error(again.others.seen)
+	}
+
+	// Somebody opens the menu, and has read it.
+	if err := b.bus.Object(sign, menuPath).Call(menuName+".AboutToShow", 0, int32(0)).Err; err != nil {
+		t.Fatal(err)
+	}
+	lines("(" + shares + ")")
+	if again := newAgent(s.computer(), a.memory); !slices.Equal(again.others.seen, []string{"programs", "share_internet"}) {
+		t.Error(again.others.seen)
+	}
+	if len(b.notes) != 0 {
+		t.Error("it says it twice: ", <-b.notes)
+	}
+
+	// A service that this sign has no word for yet is a change too.
+	says(`{"programs":true,"share_internet":true,"cinema":true}`)
+	lines("(Changed since you last looked here:)", "("+shares+", something new)")
 }
 
 // What goes wrong after a click in the menu would otherwise be seen by nobody.

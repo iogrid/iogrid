@@ -209,6 +209,9 @@ pub struct Free {
     pub here: String,
 }
 
+/// Names of services, and whether each of them is on.
+pub type DoesFn = Arc<dyn Fn() -> serde_json::Value + Send + Sync>;
+
 /// Shared bridge state.
 #[derive(Clone)]
 pub struct BridgeState {
@@ -236,6 +239,8 @@ pub struct BridgeState {
     pub here: Option<Arc<dyn Fn() -> String + Send + Sync>>,
     /// Nobody new comes for some minutes. When `None`, POST /free returns 503.
     pub free: Option<Arc<dyn Fn() -> Free + Send + Sync>>,
+    /// What this machine does for others, for everybody who works at it. When `None`, there is no such address.
+    pub does: Option<DoesFn>,
     /// Pairing-derived bearer token (#438). When `Some(token)`, every
     /// protected route (`/state`, `/config`, `/earnings`, `/audit/*`)
     /// requires `Authorization: Bearer <token>` and
@@ -270,6 +275,7 @@ impl Default for BridgeState {
             update: None,
             here: None,
             free: None,
+            does: None,
             bearer_token: Arc::new(Mutex::new(None)),
         }
     }
@@ -447,9 +453,22 @@ pub async fn serve(listener: tokio::net::TcpListener, state: BridgeState) -> std
     if let Some(services) = state.services {
         routes = routes.merge(services::router(services, &address.to_string()));
     }
+    if let Some(does) = state.does {
+        let own = address.to_string();
+        let say = move |headers: HeaderMap| std::future::ready(get_does(&headers, &own, &does));
+        routes = routes.route("/does", get(say));
+    }
     axum::serve(listener, routes)
         .await
         .map_err(std::io::Error::other)
+}
+
+/// For programs of this machine. A page of the internet that lets its name lead here reads nothing.
+fn get_does(headers: &HeaderMap, address: &str, does: &DoesFn) -> Response {
+    if !door::is(headers, axum::http::header::HOST, address) {
+        return door::nothing();
+    }
+    door::answer(StatusCode::OK, "application/json", does().to_string())
 }
 
 async fn get_healthz() -> Json<serde_json::Value> {

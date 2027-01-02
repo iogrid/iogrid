@@ -28,9 +28,9 @@ use tokio::sync::{mpsc, Notify, OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
 
 use iogrid_sign_in_help::Seen;
-use iogrid_workload_ios::RunnerChoice;
 
 use crate::connect::Connector;
+use crate::does::Does;
 use crate::ios_image::{self, ImageCmd};
 use crate::program::{Itself, Program};
 use crate::services::{Secret, Services, Window, PUT_READER};
@@ -116,36 +116,20 @@ pub(crate) struct Line {
 #[derive(Debug, Serialize, Deserialize)]
 struct Machine {
     account: String,
-    iphone: bool,
-    android: bool,
-    connection: bool,
-    /// ioGrid's AI models.
-    #[serde(default)]
-    programs: bool,
-    /// Customers' programs beside them.
-    #[serde(default)]
-    programs_of_others: bool,
-    /// Help with signing in, and whether for other people too.
-    #[serde(default)]
-    help: bool,
-    #[serde(default)]
-    help_others: bool,
+    #[serde(flatten)]
+    does: Does,
     #[serde(flatten)]
     program: Itself,
 }
 
 impl Machine {
     fn new(config: &DaemonConfig, help: &Seen, program: Itself) -> Self {
+        let mut does = Does::of(config);
+        (does.help, does.help_others) = (help.on, help.others);
         Self {
             program,
             account: config.account.clone(),
-            iphone: config.ios_runner != RunnerChoice::Off,
-            android: config.android_builds,
-            connection: config.share_connection,
-            programs: config.programs,
-            programs_of_others: config.programs && config.programs_of_others,
-            help: help.on,
-            help_others: help.others,
+            does,
         }
     }
 }
@@ -662,8 +646,16 @@ pub(crate) mod tests {
         assert!(said[0].contains("does not run"), "{said:?}");
         // The menu bar app reads this too.
         let answer = service.raw("{\"cmd\":\"status\"}\n").await;
-        let machine = r#""code":3,"machine":{"account":"al…@example.com","iphone":false,"android":true,"connection":false,"programs":false,"programs_of_others":false,"help":false,"help_others":false,"#;
+        let machine = r#""code":3,"machine":{"account":"al…@example.com","iphone":false,"android":true,"connection":false,"programs":false,"programs_of_others":false,"help":false,"help_others":false,"share_internet":false,"own_devices":false,"#;
         assert!(answer.contains(machine), "{answer}");
+        // Its warning is silent about a service that it does not hear of here.
+        std::fs::write(service.dir.path().join("share-my-internet"), "router").unwrap();
+        iogrid_line::own_devices::choose(service.dir.path(), true).unwrap();
+        let shares = service.raw("{\"cmd\":\"status\"}\n").await;
+        assert!(
+            shares.contains(r#""share_internet":true,"own_devices":true,"#),
+            "{shares}"
+        );
         // So does the job of root that has put this version here, and it may be an older one: these
         // names stay for ever (docs/adr/0012).
         let last: serde_json::Value = serde_json::from_str(answer.lines().last().unwrap()).unwrap();
