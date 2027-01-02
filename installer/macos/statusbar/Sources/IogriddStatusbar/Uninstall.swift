@@ -50,7 +50,7 @@ final class Removal: ObservableObject {
         (isLooking, wrong) = (true, "")
         defer { isLooking = false }
         guard case .said(let fields) = await helper.run(["parts", "sizes"]), let all = fields["kept_can"] as? [[String: Any]] else {
-            wrong = "That did not work. Try again."
+            wrong = account.isVPNOld ? Self.updateFirst : "That did not work. Try again."
             return
         }
         func bytes(_ of: Any?) -> Int64 { max(0, (of as? NSNumber)?.int64Value ?? 0) }
@@ -68,6 +68,10 @@ final class Removal: ObservableObject {
         (isKeeping, kept) = (!found.isEmpty, Set(found.map(\.id)))
         if found.isEmpty { step = .confirm }
     }
+
+    /// Only the VPN of this version knows what can stay. One from before 0.1.25 stands beside this app until it is updated.
+    private static let updateFirst = "Update the VPN first."
+    var needsUpdate: Bool { wrong == Self.updateFirst }
 
     /// There is something to choose.
     var hasChoice: Bool { !all.isEmpty }
@@ -208,7 +212,9 @@ struct Wizard: View {
             case .choose:
                 Spacer()
                 Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-                if removal.items == nil, !removal.wrong.isEmpty {
+                if removal.needsUpdate {
+                    Button("Update the VPN") { NSWorkspace.shared.open(URL(string: "https://iogrid.org/vpn")!) }.keyboardShortcut(.defaultAction)
+                } else if removal.items == nil, !removal.wrong.isEmpty {
                     Button("Try again") { Task { await removal.look() } }.keyboardShortcut(.defaultAction)
                 } else {
                     Button("Continue") { removal.goOn() }.keyboardShortcut(.defaultAction).disabled(removal.items == nil)

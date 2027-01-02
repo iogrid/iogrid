@@ -128,6 +128,8 @@ final class Account: ObservableObject {
 
     let name: String
     private let vpn: VPN
+    /// The VPN on this Mac is from before there were accounts.
+    var isVPNOld: Bool { vpn.isOld }
     private let server: Server
     private let keeper: Keeper
     private var session: Session?

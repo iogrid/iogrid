@@ -406,6 +406,21 @@ final class PartsTests: Trial {
         XCTAssertEqual(removed(), "remove")
     }
 
+    /// Beside a VPN from before 0.1.25 nobody can say what may stay. The person hears what helps, and can do it there.
+    @MainActor
+    func testBesideAnOlderVPNItAsksForTheUpdate() throws {
+        guard let program = ProcessInfo.processInfo.environment["STAND_IN"] else { throw XCTSkip("no stand-in") }
+        for (word, needsUpdate) in [(NSNull(), true), (false, false)] as [(Any, Bool)] {
+            let vpn = VPN(here: athens, places: places, status: status(["signed_in": word]))
+            let removal = Removal(helper: Helper(program: program), account: Account(vpn: vpn, name: "Mac", step: .address))
+            done { await removal.look() }
+            XCTAssertNil(removal.items)
+            XCTAssertEqual(removal.needsUpdate, needsUpdate, removal.wrong)
+            removal.goOn()
+            XCTAssertEqual(removal.step, .choose, "nothing goes that nobody has seen")
+        }
+    }
+
     @MainActor
     func testTheWizardIsInTheWindow() throws {
         let helper = try begin(["whole": true]), account = try person(), vpn = VPN(here: athens, places: places, status: status())
