@@ -96,7 +96,7 @@ export const ADDRESSES_OPEN = "price" in (PRODUCTS.proxy as Product);
 
 /**
  * The VPN is a thing of its own: an app for the iPhone, for invited people, a command for Linux from our signed
- * repositories (outside/linux-steps.tsx), and a package for the Mac and one for Windows, each once there is an
+ * repositories (outside/linux-steps.tsx), and a package each for the Mac, for Windows and for Android, once there is an
  * address for it (lib/hosts.ts). Nobody earns with it:
  * the places are computers of ours. When people share their own line, it becomes one of the products above.
  */
@@ -105,6 +105,8 @@ export const VPN = {
   /** As installer/macos/vpn/distribution.xml asks for it. */
   macNeeds: "macOS 13 or later, with an Apple or an Intel chip.",
   linuxNeeds: "For Debian, Ubuntu, Fedora, and Red Hat with its family.",
+  /** As mobile/android/app/build.gradle.kts asks for it. */
+  androidNeeds: "Android 10 or later.",
   /** As installer/windows/vpn asks for it. */
   windowsNeeds: "Windows 10 or 11, with a processor of Intel or AMD.",
   /** What everybody has in a month without paying (vpn-svc has it). */
@@ -169,9 +171,8 @@ export const MY_PHONES = "/phones";
  */
 export const SOON = {
   vpn: {
-    // The Mac is not named: whether it has the VPN is a setting, and /soon/vpn says it. So it is with Windows (lib/soon.ts).
+    // What is missing is a setting: lib/soon.ts says it.
     name: "VPN for more devices",
-    what: "Go online from another country on Windows and Android too.",
     closed: "The VPN for more devices is not open yet.",
     opens: "the VPN opens for more devices",
     more: [

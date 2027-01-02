@@ -106,7 +106,7 @@ const REPORTS: Report[] = [
   },
   {
     name: "What administrators did",
-    about: "Each act and each look at people or computers: who, when, what, on whom, and how it stood before and after. The database refuses to change or delete a line.",
+    about: "Each act and each look at people or computers: who, when, what, on whom, and how it stood before and after. The database refuses to change a line, and to delete one before it is a year old.",
     file: "administrators",
     heads: ["Line", "When", "Who", "What", "On whom", "With", "Before and after", "The call", "Answer"],
     rows: async (time) =>

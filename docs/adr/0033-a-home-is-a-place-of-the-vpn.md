@@ -148,6 +148,8 @@ A letter about a line comes to its owner. Who was it?
   is written down. With several guests at once it is all of them and not the one.
 - **For how long: 31 days,** the time after which the link between number and connection is cut today. The rows are needed for so long
   to count a month's free share, and a letter mostly comes within that time. Longer would need a reason of its own.
+  A guest who has the number deleted ([ADR 0004](0004-paying-for-builds.md), section 10) cuts it earlier: their connections end at once,
+  and the rows then say only that somebody was there.
 - **What we do:** the number is stopped, for all places. The owner gets in writing that the address was used by others through us at that time.
 - **What we cannot say:** what was visited. Nobody writes it down, neither here nor at the computer.
 

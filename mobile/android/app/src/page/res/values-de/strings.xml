@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="newer_here">Version %1$s ist da</string>
+    <string name="newer_install">Installieren</string>
+</resources>

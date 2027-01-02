@@ -12,6 +12,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.text.TextLayoutResult
+import io.iogrid.vpn.core.Kind
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Plan
@@ -37,6 +38,7 @@ class ReadableTest(private val setting: String) {
     private val choices get() = Choices.of(RuntimeEnvironment.getApplication())
     private val chosen get() = choices.chosen.value
     private val places = listOf("jp-tokyo", "gb-london", "us-virginia", "ae-dubai").map(::Place)
+    private val kinds = mapOf(places[0] to Kind.HOME, places[1] to Kind.DATACENTER, places[2] to Kind.BOTH)
     private val on = Report(Phase.ON, "jp-tokyo", hasSecondKey = true, isDisguised = true, arrivals = 1)
     private val japan = Seen("203.0.113.9", "JP", 212)
     private val ireland = Seen("203.0.113.9", "IE", 2)
@@ -50,7 +52,7 @@ class ReadableTest(private val setting: String) {
     @Test fun noCountry() = readable(atLeast = 10, report = on, seen = nowhere)
     @Test fun noCountryProof() = readable(atLeast = 8) { ProofPage(on, nowhere) {} }
     @Test fun trouble() = readable(atLeast = 8, report = Report(problem = Problem.NOBODY_THERE, place = "jp-tokyo"))
-    @Test fun places() = readable(atLeast = 6) { PlacesPage(choices, places, chosen, on, false, {}) {} }
+    @Test fun places() = readable(atLeast = 6) { PlacesPage(choices, places, kinds, chosen, on, false, {}) {} }
     @Test fun protection() = readable(atLeast = 15) { ProtectionPage(choices, chosen) {} }
     @Test fun share() = readable(atLeast = 3) { SharePage(Plan(734_000_000, 2_147_483_648), {}) {} }
     @Test fun month() = readable(atLeast = 4) { MonthPage(Pass.of(RuntimeEnvironment.getApplication())) {} }
@@ -59,7 +61,7 @@ class ReadableTest(private val setting: String) {
 
     private fun readable(atLeast: Int, begun: Boolean = true, report: Report = Report(), seen: Seen? = null, page: (@Composable () -> Unit)? = null) {
         RuntimeEnvironment.setQualifiers("+w411dp-h915dp-$setting")
-        choices.found(places)
+        choices.found(places.associateWith(kinds::get))
         choices.change { it.copy(hasBegun = begun, place = "jp-tokyo", favourites = setOf("gb-london")) }
         Vpn.told.value = report
         Vpn.toldSeen.value = seen
