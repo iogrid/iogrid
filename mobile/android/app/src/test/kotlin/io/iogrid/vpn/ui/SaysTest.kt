@@ -8,17 +8,23 @@ import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Problem
 import io.iogrid.vpn.core.Report
 import io.iogrid.vpn.core.Seen
+import io.iogrid.vpn.tunnel.Account
 import io.iogrid.vpn.tunnel.Choices
 import io.iogrid.vpn.tunnel.Notice
+import io.iogrid.vpn.tunnel.Safe
+import io.iogrid.vpn.tunnel.SafeProvider
+import io.iogrid.vpn.tunnel.Server
 import io.iogrid.vpn.tunnel.Vpn
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Test
+import org.junit.Before
 import org.junit.Rule
+import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import java.security.Security
 
 /** "Protected" is on the page and in the notification with a proof, and never without one. */
 @RunWith(RobolectricTestRunner::class)
@@ -29,7 +35,15 @@ class SaysTest {
     private val on = Report(Phase.ON, "jp-tokyo", goal = "jp-tokyo", holds = true, arrivals = 1)
     private val japan = Seen("203.0.113.9", "JP", 212)
 
+    @Before fun begin() {
+        Security.addProvider(SafeProvider())
+        Account.one = Server(app).signedIn()
+    }
+
     @After fun clean() {
+        Security.removeProvider("AndroidKeyStore")
+        Safe.keys.clear()
+        Account.one = null
         Vpn.told.value = Report()
         Vpn.toldSeen.value = null
     }
@@ -45,23 +59,10 @@ class SaysTest {
     /** Android puts one tunnel in the place of another for it, and the phone is open for a moment. */
     @Test fun somethingElseIsBlocked() = says(on.copy(phase = Phase.MOVING, isAsked = true, opens = true), japan, "Moving to Tokyo", "Not protected for a moment", brief = "Not protected for a moment")
 
-    @Test fun usedUp() {
-        says(on.copy(phase = Phase.MOVING, problem = Problem.SHARE_USED), null, "Your internet is on hold", "Nothing leaves your phone until you disconnect", brief = "Your internet is on hold")
-        assertEquals(1, count("Your free 2 GB are used up"))
-        assertEquals("Your free 2 GB are used up", Notice.of(app, Vpn.report.value).extras.getCharSequence("android.text").toString())
-    }
-
-    /** So it stands after a fall too, when there has been no way yet. */
-    @Test fun usedUpFromTheStart() {
-        says(on.copy(phase = Phase.CONNECTING, problem = Problem.SHARE_USED), null, "Your internet is on hold", "Nothing leaves your phone until you disconnect", brief = "Your internet is on hold")
-        assertEquals(1, count("Disconnect"))
-        assertEquals(0, count("Cancel"))
-    }
-
     @Test fun offline() = says(on.copy(problem = Problem.OFFLINE), japan, "You are offline", "The VPN goes on as soon as the internet is back", brief = "You are offline")
 
     private fun says(report: Report, seen: Seen?, title: String, line: String, brief: String) {
-        Choices.of(app).change { it.copy(hasBegun = true, place = "jp-tokyo") }
+        Choices.of(app).change { it.copy(place = "jp-tokyo") }
         Vpn.told.value = report
         Vpn.toldSeen.value = seen
         rule.mainClock.autoAdvance = false

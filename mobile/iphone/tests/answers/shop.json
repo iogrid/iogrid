@@ -7,12 +7,12 @@
   "unit_minutes": 2,
   "min_units": 10,
   "max_units": 1000,
-  "label": "ioGrid balance 721B-0950",
+  "label": "ioGrid balance 2660-1C9D",
   "test": true,
   "vpn_month": "60000000000",
   "topups": [
     {
-      "id": "f5a2536a-5a0c-4e5e-a261-fd157612834a",
+      "id": "a7c8c3b0-bb52-464d-94b2-a98aa07790d3",
       "units": 100,
       "amount": "100000000000",
       "price": 800,
@@ -22,8 +22,8 @@
       "taken_back": "0",
       "test": true,
       "receipt": "https://pay.example/1",
-      "expires_at": "2026-12-31T17:11:41.274239Z",
-      "created_at": "2026-12-31T16:11:41.151843Z"
+      "expires_at": "2027-01-02T11:30:53.415876Z",
+      "created_at": "2027-01-02T10:30:53.300034Z"
     }
   ]
 }

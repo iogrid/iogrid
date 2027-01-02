@@ -1,7 +1,7 @@
 /**
- * The wallet of the iPhone app, without an iPhone: the calls that mobile/iphone/App/Wallet.swift and Pass.swift make, as
- * they make them, through the public rules of api.iogrid.org to the real services, with a stand-in for Ping. The steps
- * build on each other.
+ * The sign-in, the VPN and the wallet of the iPhone app, without an iPhone: the calls that App/Account.swift,
+ * App/Wallet.swift and Shared/Coordinator.swift in mobile/iphone make, as they make them, through the public rules of
+ * api.iogrid.org to the real services, with a stand-in for Ping. Nothing connects here. The steps build on each other.
  *
  * What the services answer is kept in mobile/iphone/tests/answers, where the app's own test reads it. Here every answer
  * must still have the shape of the kept one. To write them again: IPHONE_ANSWERS=write.
@@ -25,20 +25,24 @@ const [ANN, BEN, CAT, EVE] = ["ann", "ben", "cat", "eve"].map((name) => `${name}
 const POD = "the.token-of.this_pod";
 const APP = path.resolve(__dirname, "../../../mobile/iphone");
 const TOPUPS = "/api/v1/customer/billing/topups";
-const MONTHS = "/api/v1/customer/billing/vpn-months";
+const DEVICES = "/api/v1/vpn/devices";
 
 type Answer = { status: number; answer: any };
 type Session = { access_token: string; refresh_token: string; user: { id: string } };
+/** Who connects: with the key of a device, or with the number of version 2.5. */
+type Phone = { key: string; customer_id: string };
 
 const tmp = mkdtempSync(path.join(tmpdir(), "iphone-"));
 const codes = { IOGRID_PRIVATE_BETA: "true", IOGRID_NOTICE_URL: "", IOGRID_NOTICE_TOKEN_PATH: path.join(tmp, "token") };
-const sold = { IOGRID_VPN_MONTH_SOLD: "true" };
 const called = new Set<string>();
+/** What the sign-in and the wallet hear, and what the VPN hears. */
 const refusals: Record<string, Answer> = {};
+const ofVPN: Record<string, Answer> = {};
 let grid: Installation;
 let mails: Awaited<ReturnType<typeof startNotices>>;
 let ann: Session;
 let home: string;
+let phone: Phone & { id: string };
 
 test.beforeAll(async () => {
   test.setTimeout(300_000);
@@ -48,6 +52,11 @@ test.beforeAll(async () => {
   grid = await startInstallation([]);
   await grid.identity.stop();
   await grid.identity.start(codes);
+  // The month is only for an old number: the app sells none.
+  for (const service of [grid.billing, grid.vpn]) {
+    await service.stop();
+    await service.start({ IOGRID_VPN_MONTH_SOLD: "true", VPN_DIRECT: "on", VPN_HOMES: "on" });
+  }
   invited("add", ANN, BEN, CAT);
 });
 test.afterEach(async ({}, info) => {
@@ -91,10 +100,10 @@ const wallet = (method: string, url: string, body?: object, token?: string) =>
 
 const writes = process.env.IPHONE_ANSWERS === "write";
 
-/** Without what belongs to somebody: an address, a token, the page where one pays. */
+/** Without what belongs to somebody: an address, a token, a key, the page where one pays. */
 const clean = (answer: unknown) =>
   JSON.parse(JSON.stringify(answer).replace(/(ann|ben|cat|eve)\.[0-9a-z]+(@example\.org)?/g, (_, __, at = "") => `you${at}`), (key, value) =>
-    typeof value !== "string" ? value : /_token$/.test(key) ? "a.token" : ["pay_at", "receipt"].includes(key) ? value.replace(/^.*\/pay\/.*$/, "https://pay.example/1") : value,
+    typeof value !== "string" ? value : /_token$|^key$/.test(key) ? "a.token" : ["pay_at", "receipt"].includes(key) ? value.replace(/^.*\/pay\/.*$/, "https://pay.example/1") : value,
   );
 
 /** What an answer is made of. A word of ours (a kind, a state) counts as it is, and of a list each sort of entry once. */
@@ -119,9 +128,9 @@ function kept(name: string, answer: unknown) {
 }
 
 /** Our server says no, and the app has words for it. */
-function refused(name: string, said: Answer, status: number, code: string) {
+function refused(name: string, said: Answer, status: number, code: string, to = refusals) {
   expect({ status: said.status, code: said.answer.code }, name).toEqual({ status, code });
-  refusals[name] = said;
+  to[name] = said;
 }
 
 // ── what the app does ───────────────────────────────────────
@@ -156,41 +165,64 @@ async function homeOf(session: Session): Promise<string> {
 const balance = (of = home, token = ann.access_token) => wallet("GET", `/api/v1/customer/billing/balance?workspace_id=${of}`, undefined, token);
 const shop = (of = home, returned = "", token = ann.access_token) => wallet("GET", `${TOPUPS}?workspace_id=${of}${returned && `&returned=${returned}`}`, undefined, token);
 const buy = (id: string, units: number, of = home, token = ann.access_token) => wallet("POST", TOPUPS, { id, workspace_id: of, units }, token);
-const buyMonth = (paid: string, most: string, of = home, token = ann.access_token) => wallet("POST", MONTHS, { workspace_id: of, paid, most }, token);
+/** Coordinator.session(for:) and plan(of:). The place has no computer here. */
+const connect = (by: Phone, to = "ch-zurich", at = "mobile") =>
+  call("POST", `/v1/vpn/sessions/${at}`, { api_key: by.key, customer_id: by.customer_id, region: to, client_public_key: secret() });
+const plan = (of: Phone) => call("GET", `/v1/vpn/customers/${of.customer_id}/plan`, undefined, { "X-API-Key": of.key });
 
-/** Month.paid: a fingerprint of a fingerprint. */
-const print = (what: string, of: string) => createHash("sha256").update(`ioGrid VPN month, ${what}\n${of}`).digest("hex");
-const paid = (month: string) => print("paid", print("open", month));
-/** MonthCode.month(1), and the one after it. */
-const month = print("code", Array.from(randomBytes(20), (byte) => "0123456789ABCDEFGHJKMNPQRSTVWXYZ"[byte % 32]).join(""));
-const nextMonth = print("next", month);
-
-/** An iPhone, as the VPN knows it: Identity.customer, in the name space that the app has. */
-function iPhone() {
+/** An iPhone with version 2.5: Identity.customer, in the name space that the app has. */
+function oldPhone(): Phone {
   const number = String(Math.floor(1e15 + Math.random() * 9e15));
   const space = readFileSync(path.join(APP, "App/Identity.swift"), "utf8").match(/UUID\(uuidString: "([^"]+)"\)/)![1]!;
   const b = createHash("sha1").update(Buffer.from(space.replaceAll("-", ""), "hex")).update(number).digest().subarray(0, 16);
   b[6] = (b[6]! & 0x0f) | 0x50;
   b[8] = (b[8]! & 0x3f) | 0x80;
-  return { number, customer: b.toString("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5") };
+  return { key: number, customer_id: b.toString("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5") };
 }
-const mine = iPhone();
-const plan = (of = mine) => call("GET", `/v1/vpn/customers/${of.customer}/plan`, undefined, { "X-API-Key": of.number });
-const useMonth = (by = mine, more: { back?: boolean } = {}) => call("POST", "/v1/vpn/months", { api_key: by.number, secret: month, kind: "iphone", ...more });
-const others = Array.from({ length: 10 }, iPhone);
-const takeOff = (by: typeof mine, device: string) => call("POST", "/v1/vpn/months/take-off", { api_key: by.number, secret: month, device });
+
+/** What version 2.6 does not do: it stands here beside the calls of the app. */
+async function beside(service: Service, url: string, body: object, token = "") {
+  const answer = await fetch(service.url + url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Iogrid-From-Outside": "1", ...(token && { Authorization: `Bearer ${token}` }) },
+    body: JSON.stringify(body),
+  });
+  expect(answer.status, url).toBe(200);
+}
+
+/** A month from her balance for an old number (docs/contracts/vpn-month-v1.md). */
+async function buyMonth(of: Phone) {
+  const print = (what: string, it: string) => createHash("sha256").update(`ioGrid VPN month, ${what}\n${it}`).digest("hex");
+  const month = randomBytes(32).toString("hex");
+  const most = (await shop()).answer.vpn_month;
+  await beside(grid.gateway, "/api/v1/customer/billing/vpn-months", { workspace_id: home, paid: print("paid", print("open", month)), most }, ann.access_token);
+  await beside(grid.vpn, "/v1/vpn/months", { api_key: of.key, secret: month, kind: "iphone" });
+}
+
+/** What vpn-svc tells billing-svc of a connection, once a minute while it is on. */
+async function uses(gigabytes: number) {
+  const answer = await fetch(`${grid.billing.url}/v1/credit/vpn-use`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${grid.token}` },
+    body: JSON.stringify({ connection: randomUUID(), workspace_id: home, key_id: phone.id, bytes: gigabytes * 2 ** 30, counted: 0 }),
+  });
+  expect(answer.status).toBe(200);
+}
 
 /** What a buyer does on the page of Ping, and what happens to a payment without him. */
 const payment = (order: { pay_at: string }) => order.pay_at.split("/").pop()!;
-const pays = (order: { pay_at: string }) =>
-  fetch(`${grid.ping.url}/pay/${payment(order)}`, { method: "POST", body: new URLSearchParams({ how: "played" }), redirect: "manual" });
+const pays = async (order: { id: string; pay_at: string }) => {
+  const { status } = await fetch(`${grid.ping.url}/pay/${payment(order)}`, { method: "POST", body: new URLSearchParams({ how: "played" }), redirect: "manual" });
+  expect(status).toBeLessThan(400);
+  await expect.poll(async () => (await shop(home, order.id)).answer.topups.find((one: { id: string }) => one.id === order.id)?.state).toBe("added");
+};
 const at = (order: { pay_at: string }, what: string) => fetch(`${grid.ping.url}/do/${payment(order)}/${what}`, { method: "POST" });
 
-const price = (item: string, by: number) => inside("billing", (sql) => sql`UPDATE price SET amount = amount + ${by} WHERE item = ${item}`);
+const dearer = (by: number) => inside("billing", (sql) => sql`UPDATE price SET amount = amount + ${by} WHERE item = 'grid'`);
 
 // ── the way of a customer ───────────────────────────────────
 
-test("the code from the mail opens the wallet, and nothing else does", async () => {
+test("the digits from the mail open it, and nothing else does", async () => {
   refused("no_address", await ask("not an address", secret()), 400, "invalid_argument");
 
   const { browser, code } = await mailed(ANN);
@@ -233,20 +265,11 @@ test("the wallet is her own and empty, and nobody else's", async () => {
   home = await homeOf(ann);
   expect((await balance()).answer).toMatchObject({ available: "0", frozen: false, lines: [] });
 
-  const before = (await shop()).answer;
-  expect(before).toMatchObject({ sells: true, broken: false, topups: [] });
-  expect(before).not.toHaveProperty("vpn_month");
-  refused("not_sold", await buyMonth(paid(month), "60000000000"), 404, "not_offered");
-  for (const service of [grid.billing, grid.vpn]) {
-    await service.stop();
-    await service.start(sold);
-  }
-  const { vpn_month } = (await shop()).answer;
-  refused("not_enough", await buyMonth(paid(month), vpn_month), 402, "insufficient_credit");
+  expect((await shop()).answer).toMatchObject({ sells: true, broken: false, topups: [] });
   refused("not_that_many", await buy(randomUUID(), 5), 400, "amount_not_sold");
 
   const other = await homeOf(await signIn(BEN));
-  for (const said of [await balance(other), await shop(other), await buy(randomUUID(), 50, other), await buyMonth(paid(month), vpn_month, other)]) {
+  for (const said of [await balance(other), await shop(other), await buy(randomUUID(), 50, other)]) {
     refused("not_hers", said, 403, "workspace_forbidden");
   }
 });
@@ -264,21 +287,16 @@ test("she buys GRID: one press is one purchase, and what is paid arrives", async
   expect((await buy(id, 100)).answer).toEqual(order);
   expect((await shop()).answer.topups).toHaveLength(1);
 
-  expect((await pays(order)).status).toBeLessThan(400);
-  await expect.poll(async () => (await shop(home, id)).answer.topups.find((one: { id: string }) => one.id === id)?.state).toBe("added");
+  await pays(order);
   expect((await balance()).answer).toMatchObject({ available: "100000000000", lines: [{ kind: "topup", amount: "100000000000" }] });
   kept("shop", (await shop()).answer);
 });
 
 test("a new price is no surprise, and an order that nobody can pay any more has no page", async () => {
   const seen = (await shop()).answer;
-  await price("grid", 1);
-  await price("vpn_month", 1);
-  const dearer = (await buy(randomUUID(), 50)).answer;
-  expect(dearer.price).toBeGreaterThan(50 * seen.unit_price); // the app opens no page for it
-  refused("new_price", await buyMonth(paid(month), seen.vpn_month), 409, "price_changed");
-  await price("grid", -1);
-  await price("vpn_month", -1);
+  await dearer(1);
+  expect((await buy(randomUUID(), 50)).answer.price).toBeGreaterThan(50 * seen.unit_price); // the app opens no page for it
+  await dearer(-1);
 
   // The answer to this press was lost on the way, and she presses again much later.
   const id = randomUUID();
@@ -292,76 +310,61 @@ test("a new price is no surprise, and an order that nobody can pay any more has 
   expect((await balance()).answer.available).toBe("100000000000");
 });
 
-test("a month of the VPN from the balance, paid once", async () => {
-  expect((await plan()).status).toBe(401); // never here: the app shows Plan.unused
-  refused("no_month", await useMonth(), 404, "not_found"); // and the iPhone is known from now on
-  const free = await plan();
-  expect(free).toEqual({ status: 200, answer: { used_bytes: 0, free_bytes: 2_147_483_648 } });
-  kept("plan-free", free.answer);
+test("a month that was paid for the number of version 2.5 goes on without a sign-in", async () => {
+  const [paid, other] = [oldPhone(), oldPhone()];
+  expect((await plan(paid)).status).toBe(401); // never here
+  await buyMonth(paid);
+  const { status, answer } = await plan(paid);
+  expect(status).toBe(200);
+  kept("plan-paid", answer);
+  expect(Date.parse(answer.paid_until)).toBeGreaterThan(Date.now());
+  refused("no_computer", await connect(paid), 503, "no_provider", ofVPN);
 
-  const { vpn_month } = (await shop()).answer;
-  for (let i = 0; i < 2; i++) expect(await buyMonth(paid(month), vpn_month)).toEqual({ status: 200, answer: { charged: vpn_month } });
+  // Without a month the app asks for the sign-in: this is how the number looks when it is over.
+  await connect(other);
+  expect((await plan(other)).answer).not.toHaveProperty("paid_until");
+});
+
+test("her iPhone gets a key of its own and the first GRID, and pays from the balance", async () => {
+  const made = await wallet("POST", DEVICES, { name: "iPhone" }, ann.access_token);
+  expect(made.status).toBe(201);
+  kept("device", made.answer);
+  phone = made.answer;
+  expect(phone.customer_id).toBe(home);
+
+  const purse = (await wallet("GET", "/api/v1/vpn/balance", undefined, ann.access_token)).answer;
+  expect(purse).toEqual({ available: "42000000000", price_per_gb: "1000000000", gift: "given" });
+  kept("purse", purse);
+  const told = (await plan(phone)).answer;
+  expect(told.balance).toEqual({ available: purse.available, price_per_gb: purse.price_per_gb });
+  expect(told).not.toHaveProperty("paid_until");
+  kept("plan", told);
+
+  // The places, and a computer or a home in one of them: nobody is there.
+  expect((await call("GET", "/v1/vpn/regions")).status).toBe(200);
+  refused("no_computer", await connect(phone), 503, "no_provider", ofVPN);
+  refused("no_computer", await connect(phone, "DE", "home"), 503, "no_provider", ofVPN);
+
+  await uses(2.5);
   const after = (await balance()).answer;
-  expect(after.available).toBe(String(100_000_000_000n - BigInt(vpn_month)));
-  expect(after.lines[0]).toMatchObject({ kind: "vpn", amount: `-${vpn_month}` });
+  expect(after).toMatchObject({ available: "39500000000", lines: [{ kind: "vpn_gb", amount: "-2500000000" }, { kind: "grant" }, { kind: "vpn" }, { kind: "topup" }] });
   kept("balance", after);
-
-  const used = await useMonth();
-  expect(used.status).toBe(200);
-  kept("plan-paid", used.answer);
-  expect((await useMonth()).answer).toEqual(used.answer); // the answer was lost: still one month
-  const { months, complete, devices, ...paidPlan } = used.answer;
-  expect({ months, devices }).toEqual({ months: 1, devices: [{ device: expect.stringMatching(/^[0-9a-f]{16}$/), kind: "iphone", this: true }] });
-  expect((await plan()).answer).toEqual(paidPlan);
 });
 
-test("the month is for five iPhones, and one that is taken off makes room", async () => {
-  for (const [i, one] of others.slice(0, 4).entries()) {
-    const { status, answer } = await useMonth(one);
-    expect({ status, months: answer.months, on: answer.devices.length }).toEqual({ status: 200, months: 1, on: i + 2 });
-    expect((await plan(one)).answer.paid_until).toBe((await plan()).answer.paid_until);
-  }
-  const sixth = await useMonth(others[4], { back: true });
-  refused("month_full", sixth, 409, "month_full");
-  expect((await plan(others[4])).answer).not.toHaveProperty("paid_until");
+test("her GRID is used up: the VPN goes off and says why, and more GRID brings it back", async () => {
+  await uses(1000);
+  refused("used_up", await connect(phone), 402, "balance_empty", ofVPN);
+  const session = randomUUID();
+  await inside("vpn", (sql) => sql`
+    INSERT INTO vpn_sessions (id, customer_id, region, primary_provider_id, current_provider_id, key_id, terminated_at, exit_reason)
+    VALUES (${session}, ${home}, 'ch-zurich', ${randomUUID()}, ${randomUUID()}, ${phone.id}, now(), 'balance_empty')`);
+  const state = await call("GET", `/v1/vpn/sessions/${session}`, undefined, { "X-API-Key": phone.key });
+  expect(state).toMatchObject({ status: 200, answer: { ended: "balance_empty", balance: { available: "0" } } });
+  kept("state", state.answer);
 
-  // A person with the code makes room, also from an iPhone that is not on the month.
-  const first = (await useMonth(others[0])).answer.devices.find((one: { this: boolean }) => one.this).device;
-  expect(sixth.answer.devices.map((one: { device: string }) => one.device)).toContain(first);
-  expect((await takeOff(others[4]!, first)).status).toBe(204);
-  expect((await takeOff(others[4]!, first)).status).toBe(204); // the answer was lost
-  expect((await takeOff(others[4]!, "0".repeat(16))).status).toBe(404);
-  expect((await useMonth(others[4], { back: true })).status).toBe(200);
-  expect((await plan(others[0])).answer).not.toHaveProperty("paid_until");
-  refused("taken_off", await useMonth(others[0]), 409, "taken_off");
-
-  // One after the other, a month goes to ten, and the first one is among them.
-  for (const one of others.slice(5)) {
-    const last = (await useMonth()).answer.devices.findLast((it: { this: boolean }) => !it.this).device;
-    expect((await takeOff(mine, last)).status).toBe(204);
-    const said = await useMonth(one);
-    if (said.status !== 200) refused("month_worn_out", said, 409, "month_worn_out");
-  }
-  expect(refusals).toHaveProperty("month_worn_out");
-  expect((await useMonth()).status).toBe(200);
-});
-
-test("the next month that one of them buys is there for all of them", async () => {
-  const { vpn_month } = (await shop()).answer;
-  const order = (await buy(randomUUID(), 50)).answer;
-  await pays(order);
-  await expect.poll(async () => (await shop(home, order.id)).answer.topups.find((one: { id: string }) => one.id === order.id)?.state).toBe("added");
-
-  const before = (await useMonth()).answer;
-  expect((await buyMonth(paid(nextMonth), vpn_month)).status).toBe(200);
-  const on = [];
-  for (const one of others) if ((await useMonth(one)).status === 200) on.push(one);
-  expect(on).toHaveLength(before.devices.length - 1);
-  for (const one of [mine, ...on]) {
-    const now = (await useMonth(one)).answer;
-    expect(now.months).toBe(2);
-    expect(Date.parse(now.paid_until) - Date.parse(before.paid_until)).toBe(30 * 86_400_000);
-  }
+  await pays((await buy(randomUUID(), 25)).answer);
+  expect((await plan(phone)).answer.balance.available).toBe("25000000000");
+  refused("no_computer", await connect(phone), 503, "no_provider", ofVPN);
 });
 
 test("ten purchases that nobody pays are enough, and a balance that is stopped buys nothing", async () => {
@@ -373,10 +376,17 @@ test("ten purchases that nobody pays are enough, and a balance that is stopped b
   await inside("billing", (sql) => sql`UPDATE credit_account SET frozen_at = now(), frozen_why = 'a test' WHERE workspace_id = ${home}`);
   expect((await balance()).answer.frozen).toBe(true);
   refused("frozen", await buy(randomUUID(), 25), 403, "account_frozen");
-  refused("frozen", await buyMonth(paid(randomBytes(32).toString("hex")), (await shop()).answer.vpn_month), 403, "account_frozen");
+  expect((await wallet("GET", "/api/v1/vpn/balance", undefined, ann.access_token)).answer.frozen).toBe(true);
+  refused("account_stopped", await connect(phone), 403, "account_frozen", ofVPN);
 });
 
-test("she signs out, and nothing answers any more", async () => {
+test("she signs out: first the key of her iPhone ends, then the sign-in, and nothing answers any more", async () => {
+  const off = () => wallet("DELETE", `${DEVICES}/${phone.id}`, undefined, ann.access_token);
+  expect(await off()).toEqual({ status: 204, answer: "" });
+  expect((await off()).status).toBe(404); // the answer was lost
+  refused("key_ended", await connect(phone), 401, "unauthenticated", ofVPN);
+  expect((await plan(phone)).status).toBe(401);
+
   await grid.identity.stop();
   await grid.identity.start({ ...codes, ACCESS_TOKEN_TTL: "3s" });
   ann = (await renew(ann)).answer;
@@ -391,23 +401,26 @@ test("she signs out, and nothing answers any more", async () => {
     await balance(),
     await shop(),
     await buy(randomUUID(), 25),
-    await buyMonth(paid(month), "60000000000"),
+    await wallet("POST", DEVICES, { name: "iPhone" }, ann.access_token),
   ]) {
     expect(said.status).toBe(401);
   }
 });
 
 test("these are the calls of the app, and its words for a no", async () => {
-  const [purse, pass] = ["Wallet", "Pass"].map((name) => readFileSync(path.join(APP, `App/${name}.swift`), "utf8")) as [string, string];
+  const read = (...files: string[]) => files.map((file) => readFileSync(path.join(APP, file), "utf8")).join("\n");
+  const [app, vpn] = [read("App/Account.swift", "App/Wallet.swift"), read("Shared/Coordinator.swift")];
   const makes = [
-    ...[...purse.matchAll(/"(GET|POST)", "(\/[^"]+)"/g)].map(([, method, url]) => `${method} ${url}`),
-    ...[...purse.matchAll(/\bget\("(\/[^"]+)"/g)].map(([, url]) => `GET ${url}`),
-    ...[...pass.matchAll(/ask\("(GET|POST)", "([^"]+)"/g)].map(([, method, url]) => `${method} /v1/vpn/${url}`),
+    ...[...app.matchAll(/"(GET|POST|DELETE)", "(\/[^"]+)"/g)].map(([, method, url]) => `${method} ${url}`),
+    ...[...app.matchAll(/\bget\("(\/[^"]+)"/g)].map(([, url]) => `GET ${url}`),
+    ...[...vpn.matchAll(/(from: |get\(|path: )"(v1\/[^"]+)"/g)].map(([, how, url]) => `${how === "from: " ? "POST" : "GET"} /${url}`),
   ].map((one) => one.split("?")[0]!.replace(/\\\([^)]*\)/g, "*"));
   expect([...called].sort()).toEqual([...new Set(makes)].sort());
 
-  if (writes) return kept("refusals", refusals);
-  const told = JSON.parse(readFileSync(path.join(APP, "tests/answers/refusals.json"), "utf8")) as Record<string, Answer>;
   const word = ([name, { status, answer }]: [string, Answer]) => [name, status, answer.code];
-  expect(Object.entries(refusals).map(word)).toEqual(Object.entries(told).map(word));
+  for (const [file, said] of Object.entries({ refusals, "refusals-vpn": ofVPN })) {
+    if (writes) kept(file, said);
+    const told = JSON.parse(readFileSync(path.join(APP, "tests/answers", `${file}.json`), "utf8")) as Record<string, Answer>;
+    expect(Object.entries(said).map(word), file).toEqual(Object.entries(told).map(word));
+  }
 });

@@ -143,7 +143,7 @@ test("somebody shows his app to a friend, pays for his minutes, and ends it", as
   await expect(page.getByRole("radio", { name: /As long as they like/ })).toBeChecked();
   await expect(page.getByText("You pay 0.5 GRID for each minute that they have it open")).toBeVisible();
   await looksRight(page, "1-make");
-  await page.getByRole("radio", { name: /With a limit/ }).check({ force: true });
+  await expect(() => page.getByRole("radio", { name: /With a limit/ }).check({ force: true, timeout: 2_000 })).toPass();
   await expect(page.getByText("You pay at most 25 GRID")).toBeVisible();
   await looksRight(page, "2-limits");
   await page.getByRole("radio", { name: /As long as they like/ }).check({ force: true });

@@ -3,13 +3,15 @@ package io.iogrid.vpn.core
 import java.util.Base64
 
 /** A pair of keys of WireGuard, in base64. */
-data class Keys(val privateKey: String, val publicKey: String)
+data class Keys(val privateKey: String, val publicKey: String) {
+    override fun toString() = "Keys"
+}
 
 /** What the tunnel is to do. It may have to do it without the app, so it holds everything. */
 data class Order(
     val place: String,
     val shield: Shield,
-    /** The number that stands for this customer. There is no name and no mail behind it. */
+    /** The key of this phone at our server. The sign-in of the person is not in here. */
     val account: String,
     val customer: String,
     val keys: Keys,
@@ -26,6 +28,9 @@ data class Order(
 
     /** The order for the first computer on the way. */
     fun into(place: String, by: Entry) = copy(place = place, keys = by.keys, entry = null)
+
+    /** Its keys belong into no log and no text of an error. */
+    override fun toString() = "Order($place)"
 }
 
 /** The way through one computer of the network, for one phone, as our server has named it. */
@@ -39,6 +44,8 @@ data class Session(
     val secondKey: String,
     /** The address that our server sees beside the tunnel. Empty: it has not said it. */
     val origin: String = "",
+    /** Its name at our server. */
+    val id: String = "",
 )
 
 /** One computer on the way. */

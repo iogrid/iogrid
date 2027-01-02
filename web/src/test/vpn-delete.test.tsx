@@ -98,12 +98,12 @@ it("is where the stores and the pages about privacy look for it", () => {
   expect(screen.getByRole("link", { name: "iogrid.org/vpn/delete" })).toHaveAttribute("href", "/vpn/delete");
   for (const fact of [
     "ioGrid VPN for iPhone and Android",
-    "On an iPhone they are kept in its keychain.",
-    "no backup has them",
+    "On an iPhone both are kept in its keychain.",
+    "No backup has them.",
+    "the key ends at our server too",
     "every quarter of an hour",
-    "The VPN does not write it down. It only counts how many new numbers come from one address, so that no program can make them without end. We look at an address only when very many come from it, and the count forgets it about a day after the last one.",
-    "So long, and an hour longer at the most, we keep that address.",
-    "The app for Android has no sign-in and no balance.",
+    "The VPN does not write it down.",
+    "Our books keep one sum for each day, without the place.",
     "it looks there once a day, when you open it, whether there is a newer one.",
   ]) expect(container).toHaveTextContent(fact);
   cleanup();

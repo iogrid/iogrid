@@ -14,7 +14,7 @@ final class HomeLine: @unchecked Sendable {
     /// Only on the queue of the monitor.
     private var network: Surroundings?
 
-    /// Every home gives its guest the same address.
+    /// Every home gives its guest the same address. The widgets know it (Shared/Sight.swift).
     private static let phone = "198.18.111.2"
 
     init(to home: Coordinator.Home, with key: PrivateKey, shield: Shield, by addresses: [String], through provider: NEPacketTunnelProvider) async throws {

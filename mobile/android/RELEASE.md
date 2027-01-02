@@ -1,6 +1,6 @@
 # Before people get the Android app
 
-No package has gone out yet. What Google asks was read on its help pages on 1 January 2027.
+Version 1.0 was put on our page on 2 January 2027, before the website led anybody there. What Google asks was read on its help pages on 1 January 2027.
 
 ## The keys
 
@@ -27,8 +27,7 @@ who he has named.
 before the first open test). With ours, a phone can go from one place to the other.
 
 **On our own machines nothing is signed.** `./gradlew assemblePageRelease` gives a package that no phone installs. `-Ptrial` signs it with the
-trial key of the machine: for our own phones only. Who has such a package takes it off first, and the phone then gets another number; a
-paid month comes back with its code.
+trial key of the machine: for our own phones only. Who has such a package takes it off first, and signs in again after it.
 
 ## A new version: one press
 
@@ -70,16 +69,16 @@ whether this app may install apps. The VPN goes on by itself after it.
 | Encrypted as far as the end of the tunnel? | Yes, WireGuard, from the phone to the computer it goes out at. With "Extra privacy" through two |
 | Is the traffic of other apps used to earn money? | No advertisement, nothing read, changed or sold. But the owner of a computer is paid for what it carries. Say so there, before somebody asks |
 | The service that goes on (`systemExempted`) | It holds the tunnel. The person switches it on, and the notification has "Disconnect" |
-| Data safety: collected | The number that the app makes up (an identifier), and for each connection the computer, the time and the amount. For the app to work, encrypted on the way. The phone's address is seen and not written down; the server counts in its memory how many new numbers come from one, and forgets it about a day after the last one. The page before the first connection says the same |
-| Data safety: deletion | `https://iogrid.org/vpn/delete`. It asks for the number that the app shows, needs no account, and says what goes, what stays and how long |
+| Data safety: collected | The email of the person, the name of the phone as its owner calls it, and for each connection the computer, the time and the amount, tied to the person. For the app to work, encrypted on the way. The phone's address is seen and not written down |
+| Data safety: deletion | `https://iogrid.org/you/leave`, for the whole account. "Protection" leads there |
 | The privacy page | `https://iogrid.org/legal/mobile-privacy`, for both phones. Every sentence on it has to hold for what runs: who changes what the app keeps or sends changes it too |
 | Data safety: shared | Nothing with advertisers or anybody who measures. The computer sees the phone's address and which servers it reaches. Cloudflare, AdGuard or Quad9 see names that are looked up, from the address of that computer |
-| Sign-in for the people who check it | None. Each phone has 2 GB a month |
-| Buying | Nothing in the app. It takes the code of a month from another device and does not say where to buy one |
-| Two films of at most 90 seconds | The VPN in use; the page before the first connection, as far as Android's own question |
+| Sign-in for the people who check it | Needed since 1.1, and still to be made: they cannot read a mail with six digits. An address of ours whose digits stay the same, with GRID in its balance |
+| Buying | Nothing in the app. "Get more GRID" opens `https://iogrid.org/balance` in the browser. Whether Google's store allows that link is to be read before the app goes there |
+| Two films of at most 90 seconds | The VPN in use; the sign-in, as far as Android's own question |
 
-The first page of the app and "Protection" lead to both addresses. They have to answer before the app goes to anybody: the deletion needs
-the new billing and VPN services and the new way in at the edge, and then the website.
+The sign-in leads to the privacy page, "Protection" to both addresses. What the privacy page says about the Android app has to be true for
+1.1 before 1.1 goes out.
 
 ## What has to be tried first
 
@@ -92,28 +91,27 @@ So far it ran on one kind of phone only: Android 14 on a computer of ours.
 - **A day in a pocket:** asleep overnight, little memory, a restart with the lock not opened yet, an update while it is on, each with and
   without "Always-on VPN" and "Block connections without VPN".
 - **The home network:** whether a printer can be reached while it is on. What the newest Android asks of an app for that, we do not know.
-- **The Keystore:** a restart, a changed lock, an update of Android. The number has to be the same afterwards.
+- **The Keystore:** a restart, a changed lock, an update of Android. The phone has to be signed in afterwards.
 
 ### Five steps for somebody with a phone
 
 For a person who has never seen us, as it is. It takes ten minutes today and two tomorrow.
 
-> Thank you for trying ioGrid VPN. It lets your phone go online from another country. You need a phone with Android 10 or newer, and no
-> account. Nothing that you do with it can break your phone, and you can remove it like any other app. When something looks wrong, take a
+> Thank you for trying ioGrid VPN. It lets your phone go online from another country. You need a phone with Android 10 or newer, and
+> an email. Nothing that you do with it can break your phone, and you can remove it like any other app. When something looks wrong, take a
 > picture of the screen: that is what helps us most.
 >
 > 1. **Get it.** Open `https://releases.iogrid.org/latest/iogrid-vpn.apk` in the browser of your phone and say yes to the download. Tap
 >    the file when it is there. Your phone asks whether your browser may install apps: tap Settings, switch it on, go back, tap Install.
 >    If your phone refuses, do not change anything else. Send us a picture, and you are done.
-> 2. **Switch it on.** Open "ioGrid VPN", read the first page, tap Start and then Connect. Your phone asks whether the app may set up
->    a VPN: say OK. Wait until the app says "Protected".
+> 2. **Switch it on.** Open "ioGrid VPN", type your email, and then the six digits from the mail. Tap Connect. Your phone asks whether the
+>    app may set up a VPN: say OK. Wait until the app says "Protected".
 > 3. **Look whether it is true.** Search the web for "what is my IP". The country there has to be the one that the app shows. Open two or
 >    three apps that you use every day, and watch a film for a minute.
 > 4. **Live with it until tomorrow.** Restart the phone once. The app is off after that: tap Connect again. Leave your Wi-Fi and come back,
 >    switch flight mode on and off, and let the phone lie overnight. In the morning open the app before anything else. Does it still say
 >    "Protected"?
-> 5. **Take the new version.** The app says "Version 1.1 is here": tap Install, and say yes when your phone asks. Then write to
+> 5. **Take the new version.** The app says "Version 1.2 is here": tap Install, and say yes when your phone asks. Then write to
 >    support@iogrid.org: the name of your phone, its Android version (Settings, About phone), and what was not as written here.
 
-For the last step a version 1.1 goes out after the person has begun. Who wants to know it exactly looks first at "Your number" under
-Protection, before and after the update: it has to be the same.
+For the last step a version 1.2 goes out after the person has begun. The phone has to be signed in after it as before.

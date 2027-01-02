@@ -35,8 +35,11 @@ class NewerTest {
     private val asked = mutableListOf<String>()
     private val now = 1_900_000_000_000
 
-    @Before fun thisAppIsSignedByUs() {
-        shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).signingInfo = signedBy("0a")
+    @Before fun thisAppIsTheFirstOneAndSignedByUs() {
+        shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).apply {
+            longVersionCode = 1
+            signingInfo = signedBy("0a")
+        }
     }
 
     @Test fun aNewerOneOfOursIsOffered() {

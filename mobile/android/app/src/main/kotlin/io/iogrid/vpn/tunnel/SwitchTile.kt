@@ -48,8 +48,8 @@ class SwitchTile : TileService() {
         when {
             // Whoever finds a locked phone does not take its protection away.
             Vpn.report.value.phase != Phase.OFF -> if (isSecure) unlockAndRun { Vpn.leave(this) } else Vpn.leave(this)
-            // Only a window can ask for the permission.
-            Vpn.permission(this) != null -> openApp()
+            // Only a window can ask for the permission, and for the sign-in.
+            !Account.of(this).isIn || Vpn.permission(this) != null -> openApp()
             else -> Vpn.go(this)
         }
     }
