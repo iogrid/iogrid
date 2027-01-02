@@ -70,7 +70,7 @@ func mountMobile(t *testing.T, st store.Store, v APIKeyValidator) *httptest.Serv
 	t.Helper()
 	r := chi.NewRouter()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := Mount(r, st, logger, v, nil, nil); err != nil {
+	if err := Mount(r, st, logger, v, nil, nil, false); err != nil {
 		t.Fatalf("mount: %v", err)
 	}
 	srv := httptest.NewServer(r)
