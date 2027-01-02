@@ -7,6 +7,7 @@ import { Button, ButtonLink, Choice, Choices, CodeLine, Details, Head, HomeDrawi
 import { browserApi } from "@/lib/api";
 import { formatWhen } from "@/lib/format";
 import { why } from "@/lib/phones";
+import { useAfter } from "@/lib/use-after";
 import { useFresh } from "@/lib/use-while-seen";
 import { amountOf, isWhereNotOffered, thisDevice, VPN_HOME, whyNoFile, type Kind, type VpnComputer, type VpnDevice, type VpnHome } from "@/lib/vpn";
 import { mainDevice, newDay, TAKE_AWAY, wayOf, wordsOf } from "@/lib/vpn-ways";
@@ -186,6 +187,7 @@ function Add({ computers: ready, kind, most, again }: { computers: VpnComputer[]
   const [mistake, setMistake] = React.useState<string>();
   const [got, setGot] = React.useState(false);
   const [another, setAnother] = React.useState(false);
+  const after = useAfter();
   const maybeThis = kind === "Mac" ? ready.filter((c) => c.system === "mac" || c.system === "") : [];
   const itself = maybeThis.map((c) => c.name).join(" or ");
   const computers = another ? ready : ready.filter((c) => !maybeThis.includes(c));
@@ -238,7 +240,7 @@ function Add({ computers: ready, kind, most, again }: { computers: VpnComputer[]
           }
           setMistake(undefined);
           setGot(true);
-          setTimeout(again, ASK_AGAIN_MS);
+          after(ASK_AGAIN_MS, again);
         }}
       >
         <Input label="What is it called?" name="name" value={name} maxLength={60} autoComplete="off" mistake={mistake} onChange={(e) => setName(e.target.value)} />

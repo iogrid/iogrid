@@ -15,6 +15,7 @@ what is sent and what stops it, secrets, limits, cost, a lost connection. The co
 
 ## 1. Build
 
+You make the key on the page [Builds and keys](https://iogrid.org/builds): choose "Order builds". It is shown once.
 The tool has to know `--platform`: `iogrid build --help` says so. Say nothing about a signature in your Gradle files.
 
 ```bash

@@ -85,11 +85,14 @@ const isPhone = () => {
 const size = (innerWidth: number, innerHeight: number) => Object.assign(window, { innerWidth, innerHeight });
 
 beforeEach(() => {
+  // The made-up relay says nothing between two words of a test, and after six such seconds the page opens a second connection
+  // (lib/demo/connection.ts). So this clock stands until a test moves it.
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
   sessionStorage.clear();
   localStorage.clear();
   size(1024, 768);
   Socket.all = [];
-  fetched.mockClear();
+  fetched.mockReset(); // also of an answer that a test which was cut has not used
   answer = () => json(201, started);
   vi.stubGlobal("fetch", fetched);
   vi.stubGlobal("WebSocket", Socket);
@@ -338,9 +341,11 @@ describe("on a phone the app has the whole screen", () => {
   const sheet = () => screen.getByRole("button", { hidden: true, name: "Close the menu" }).closest("dialog")!;
   const sent = () => Socket.all.at(-1)!.sent;
   const later = (ms = 30) => act(() => new Promise((done) => setTimeout(done, ms)));
-  const back = async () => {
+  const stepped = () => new Promise<void>((done) => window.addEventListener("popstate", () => done(), { once: true }));
+  const back = () => {
+    const there = stepped();
     window.history.back();
-    await later();
+    return act(() => there);
   };
   const ask = vi.fn(async () => {});
   const leave = vi.fn(async () => {});
@@ -362,10 +367,14 @@ describe("on a phone the app has the whole screen", () => {
     Object.assign(document.documentElement, { requestFullscreen: ask });
   });
   afterEach(async () => {
+    vi.useRealTimers();
+    const there = (window.history.state as { demo?: boolean } | null)?.demo;
+    const gone = stepped();
     cleanup();
-    await later(); // the entry in the history goes too
     for (const name of ["fullscreenEnabled", "fullscreenElement", "exitFullscreen"]) Reflect.deleteProperty(document, name);
     Reflect.deleteProperty(document.documentElement, "requestFullscreen");
+    // The entry in the history goes too. After a test that was cut it can stay: that holds up nobody, and never the clean-up of the whole file.
+    if (there) await Promise.race([gone, new Promise((done) => setTimeout(done, 1_000))]);
   });
   const begin = async (more: object = {}) => {
     open(`#${REFERENCE}`);
@@ -1691,7 +1700,7 @@ describe("an app that starts again", () => {
     lose();
     expect(says(), "a short break").toEqual(both(OPENS));
     lose();
-    await waitFor(() => expect(says()).toEqual([[LOST], LOST]), { timeout: 2000 });
+    await waitFor(() => expect(says()).toEqual([[LOST], LOST]));
     const back = (state: string) => {
       say({ t: "demo", ...demo, state: "running" });
       is(state);

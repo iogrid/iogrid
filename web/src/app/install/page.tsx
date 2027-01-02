@@ -162,7 +162,7 @@ function InAContainer({ folder, installation }: { folder: string; installation: 
       <Details title="Or in Docker or Podman">
         <p>
           It shares the internet of your home, and nothing else yet. Without <code className="break-words">IOGRID_SHARE_CONNECTION=yes</code> in the command it
-          shares nothing. With Podman, write podman for docker.
+          shares nothing. New versions come by themselves. With Podman, write podman for docker.
         </p>
         <ol className="ol mt-4">
           <li>
