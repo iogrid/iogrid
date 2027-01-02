@@ -138,6 +138,8 @@ pub struct Pretend {
     pub through: Vec<SocketAddr>,
     /// The addresses that this computer seems to have; the first one of each kind is the one that packets leave from.
     pub addresses: watch::Receiver<Vec<IpAddr>>,
+    /// How long the home goes on without our server, so that a test need not wait for 15 minutes.
+    pub alone: Duration,
 }
 
 /// Networks inside one computer, of containers and of virtual machines, and other tunnels: nobody outside reaches it
@@ -173,6 +175,15 @@ impl Config {
         // Many homes have IPv6, and with it there is mostly no router that hides anything.
         all.extend(Socket::open(true, port));
         Ok(all)
+    }
+
+    /// Without our server the direct way goes on for so long; then a device that has been removed is out as well.
+    fn alone(&self) -> Duration {
+        #[cfg(feature = "pretend")]
+        if let Some(pretend) = &self.pretend {
+            return pretend.alone;
+        }
+        Duration::from_secs(15 * 60)
     }
 
     /// One more, for behind a router that gives each other end a new port.

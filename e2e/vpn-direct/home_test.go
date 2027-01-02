@@ -343,7 +343,7 @@ func setUp(t testing.TB, w *world, home *network, toServer time.Duration, change
 
 	s.toHome = newFar(t, srv.Listener.Addr().String(), toServer)
 	settings := map[string]any{"credential": "pc-1", "state": filepath.Join(t.TempDir(), "vpn.json"), "internet": internet(t),
-		"server": s.toHome.at}
+		"server": s.toHome.at, "alone": homeAlone / time.Second}
 	if home != nil {
 		through, end := home.entrance()
 		t.Cleanup(end)
