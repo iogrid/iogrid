@@ -49,8 +49,8 @@ func run(args []string) error {
 	} {
 		web.HandleFunc("/trial/"+what, func(http.ResponseWriter, *http.Request) { ours.Set(change) })
 	}
-	web.HandleFunc("/trial/devices", func(w http.ResponseWriter, _ *http.Request) { // how many there are
-		ours.Set(func(o *standin.Server) { _, _ = fmt.Fprint(w, len(o.Devices)) })
+	web.HandleFunc("/trial/devices", func(w http.ResponseWriter, _ *http.Request) { // how many are still in the account
+		ours.Set(func(o *standin.Server) { _, _ = fmt.Fprint(w, o.Left()) })
 	})
 	s := &http.Server{Addr: args[0], Handler: web, ReadHeaderTimeout: 10 * time.Second}
 	return s.ListenAndServe()

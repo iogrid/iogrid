@@ -85,8 +85,8 @@ function StandIns {
     if ($env:SIGN_IN) { & curl.exe -s -m 5 -o NUL $global:real; Check 'and there is a test account' ($LASTEXITCODE -eq 0) }
 }
 function Happens($what) { & curl.exe -s -f -m 5 -o NUL "$played/trial/$what"; $LASTEXITCODE -eq 0 }
-# How many devices are in the account there.
-function Devices($server) { "$(& curl.exe -s -f -m 5 "$server/trial/devices")" }
+# How many keys of this computer are still in the account there. Where SIGN_IN gives everybody the same one, each counts.
+function Devices($server) { [int]"$(& curl.exe -s -f -m 5 "$server/trial/devices")" }
 # Whom the command and the window of everybody ask from now on.
 function AskAt($server) { [Environment]::SetEnvironmentVariable('IOGRID_VPN_SERVER', $server, 'Machine'); $env:IOGRID_VPN_SERVER = $server }
 # Whom the service asks. Without a name it is our real server, as after every installation.

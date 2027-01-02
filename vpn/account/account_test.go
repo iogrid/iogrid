@@ -526,6 +526,40 @@ func TestTheVPNIsTakenOff(t *testing.T) {
 	}
 }
 
+// The trials on a real Windows ask how many keys are left, also where everybody gets the same one.
+func TestTheRealKeyIsCounted(t *testing.T) {
+	a, ours, v := world(t)
+	ours.Real = standin.Device{ID: "0b9c0000-0000-4000-8000-00000000000e", Customer: standin.Customer, Key: "iog_real"}
+	left := func(want int) {
+		t.Helper()
+		ours.Set(func(s *standin.Server) {
+			if n := s.Left(); n != want {
+				t.Errorf("%d are left, not %d", n, want)
+			}
+		})
+	}
+	left(0)
+	in := func() {
+		t.Helper()
+		if err := errors.Join(a.SendCode(t.Context(), somebody), a.UseCode(t.Context(), standin.Digits)); err != nil || !v.now.SignedIn {
+			t.Fatal(err, v.now)
+		}
+	}
+	in()
+	left(1)
+	v.now.SignedIn, v.now.Device = false, "" // the service was installed again: a new key, and the one before is ended
+	if err := a.Settle(t.Context()); err != nil {
+		t.Error(err)
+	}
+	left(1)
+	if err := a.TakeOut(t.Context(), ""); err != nil {
+		t.Error(err)
+	}
+	left(0)
+	in()
+	left(1)
+}
+
 // On Windows nobody replaces a file while somebody reads it, so it is tried again for a moment.
 func TestPatiently(t *testing.T) {
 	busy, other := errors.New("busy"), errors.New("no such folder")

@@ -251,9 +251,9 @@ AsBefore 'nothing of the network has changed by that'
 Part 'the real VPN'
 if (-not $env:SIGN_IN) {
     Say 'NOT RUN everything that needs the tunnel: SIGN_IN is not set'
-    $r = Typed $email, '123456'; Show $r; Check 'signed in once more' ($LASTEXITCODE -eq 0 -and (Devices $played) -eq '1')
+    $r = Typed $email, '123456'; Show $r; Check 'signed in once more' ($LASTEXITCODE -eq 0 -and (Devices $played) -eq 1)
     Show (& $vpn uninstall --forget 2>&1); Check 'nothing is left' ($LASTEXITCODE -eq 0 -and -not (Service_) -and -not (Test-Path $data))
-    Check 'nor in the account' ((Devices $played) -eq '0' -and -not (Test-Path $session))
+    Check 'nor in the account' ((Devices $played) -eq 0 -and -not (Test-Path $session))
     Write-Output 'ENDED'; return
 }
 Turn ''
@@ -591,12 +591,13 @@ function Number { (Get-Content "$data\state.json" | ConvertFrom-Json).number }
 $r = Typed $email, '123456'; Show $r; Check 'nobody sits there any more: whoever asks signs in for themselves' ($LASTEXITCODE -eq 0 -and (Status).signed_in)
 Show (& $vpn on $First 2>&1); Check 'on' ($LASTEXITCODE -eq 0)
 Copy-Item "$data\service.log" "$dir\service.log"
+$keys = Devices $real # one of the person is there as well: nobody else can end that
 $began = Get-Date; Show (& $vpn uninstall 2>&1); Check 'uninstalled' ($LASTEXITCODE -eq 0); Say "after $(Since $began)"
 Check 'the own address' ((Seen).ip -eq $own)
 AsBefore
 Check 'no card is left' (-not (HasCard))
 Check 'nothing is left of who was signed in, and no number' (-not (Test-Path $data) -and -not (Test-Path $session))
-Check 'nor in the account' ((Devices $real) -eq '0')
+Check "nor in the account: $keys, then $(Devices $real)" ($keys -and (Devices $real) -eq $keys - 1)
 Show (& $new install 2>&1); Start-Sleep 1
 Check 'installed again: nobody is signed in, and it is off' (-not (Status).signed_in -and (State) -eq 'off')
 $was = Number

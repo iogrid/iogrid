@@ -204,10 +204,11 @@ On_
 $place = (Status).place
 Stage 'msi-update' 300 $newer
 Check "the newer one, and the VPN is $goes again at the same place" ((Version_) -eq '0.0.2' -and (Until $goes 60) -and (Status).place -eq $place)
+$keys = Devices $env:IOGRID_VPN_SERVER
 Stage 'msi-away' 400 $newer
 Check 'nothing is left' (NothingLeft)
 Check 'nothing is left in the home of the person' (-not (Test-Path "$env:SystemDrive\Users\person\AppData\Local\ioGrid VPN"))
-Check 'nor in the account' ((Devices $env:IOGRID_VPN_SERVER) -eq '0')
+if ($goes -eq 'on') { Check "nor in the account: $keys, then $(Devices $env:IOGRID_VPN_SERVER)" ((Devices $env:IOGRID_VPN_SERVER) -lt $keys) }
 Check 'the older one once more' ((Msi /i $old) -eq 0)
 On_
 Stage 'line' 300

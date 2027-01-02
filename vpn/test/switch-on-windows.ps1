@@ -123,12 +123,12 @@ Part 'taken away'
 Stage 'again' 150
 $kept = "$env:SystemDrive\Users\person\AppData\Local\ioGrid VPN"
 Check 'it keeps something of its own in the home of the person' (Test-Path $kept)
-Check 'this computer is in their account' ((Devices $real) -eq '1')
+$keys = Devices $real; Check "this computer is in their account: $keys" ($keys -gt 0)
 $began = Get-Date
 $r = RunAs $system $app 'leave' '' 150
 Check "it leaves: $(Since $began)" ($r.code -eq 0 -and (Gone)); Show $r.lines
 Check 'nothing is left in the home' (-not (Test-Path $kept))
-Check 'nor in the account' ((Devices $real) -eq '0')
+Check "nor in the account: $(Devices $real)" ((Devices $real) -lt $keys)
 Check 'no browser of ours is left' (-not (Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -like '*iogrid-vpn-app*' }))
 Remove-Item $app -ErrorAction SilentlyContinue
 Show (& $vpn uninstall --forget 2>&1); Check 'the service is uninstalled' ($LASTEXITCODE -eq 0)

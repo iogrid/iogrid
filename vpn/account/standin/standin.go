@@ -33,7 +33,8 @@ type Server struct {
 	// Names are what the devices are called.
 	Names map[string]string
 	// Real, when it is there, is the device that everybody gets and nobody ends: its key is good at our real server.
-	Real Device
+	Real  Device
+	reals int // how many still have it
 
 	mails  map[string]string // the address by the secret of the program that has asked
 	opens  map[string]bool
@@ -67,6 +68,14 @@ func (s *Server) Asked(what string) (n int) {
 		}
 	}
 	return n
+}
+
+// Left is how many keys have been made and not ended. Of the real one each counts. It needs Mu, as in Set.
+func (s *Server) Left() int {
+	if _, isThere := s.Devices[s.Real.ID]; isThere {
+		return len(s.Devices) - 1 + s.reals
+	}
+	return len(s.Devices)
 }
 
 // Set changes something while it runs.
@@ -155,6 +164,10 @@ func (s *Server) answer(r *http.Request, what string) (status int, answer any) {
 		d := Device{fmt.Sprintf("0b9c0000-0000-4000-8000-%012d", s.n), Customer, fmt.Sprintf("iog_stand_in_%020d", s.n)}
 		if s.Real.Key != "" {
 			d = s.Real
+			if _, isThere := s.Devices[d.ID]; !isThere {
+				s.reals = 0
+			}
+			s.reals++
 		}
 		s.Devices[d.ID], s.Names[d.ID] = d.Key, asks.Name
 		return http.StatusCreated, map[string]string{"id": d.ID, "name": asks.Name, "created_at": "2027-01-01T10:00:00Z", "key": d.Key, "customer_id": d.Customer}
@@ -165,6 +178,8 @@ func (s *Server) answer(r *http.Request, what string) (status int, answer any) {
 		}
 		if id != s.Real.ID {
 			delete(s.Devices, id)
+		} else if s.reals > 0 {
+			s.reals--
 		}
 		return http.StatusNoContent, nil
 	}
