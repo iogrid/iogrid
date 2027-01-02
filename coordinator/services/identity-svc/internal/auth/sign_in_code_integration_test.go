@@ -379,7 +379,7 @@ func TestCode_FiveAtOnce(t *testing.T) {
 	}
 }
 
-func TestCode_AHundredOfAll(t *testing.T) {
+func TestCode_SoManyOfAll(t *testing.T) {
 	c := newCodes(t)
 	fill := func(n int, hash string) {
 		t.Helper()
@@ -388,17 +388,17 @@ func TestCode_AHundredOfAll(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	fill(500, "") // of people who get none: they keep nobody out
-	fill(99, "x")
+	fill(codesAnHour.InAll+1, "") // of people who get none: they keep nobody out
+	fill(codesAnHour.InAll-1, "x")
 	if c.ask(ann, laptop) == "" {
-		t.Fatal("the hundredth code is not made")
+		t.Fatal("the last code of the hour is not made")
 	}
 	c.refused("the next one", "bob@example.org", store.ErrTooManyCodes)
 	c.ago(time.Hour)
 	c.ask("bob@example.org", laptop)
 
 	// Two are asked for when one is left.
-	fill(98, "x")
+	fill(codesAnHour.InAll-2, "x")
 	id := func() int64 {
 		t.Helper()
 		id, err := c.svc.Store.CountCodeQuestion(context.Background(), store.CodeQuestion{Address: ann, Mailbox: ann, Browser: laptop}, codesAnHour)
@@ -412,7 +412,7 @@ func TestCode_AHundredOfAll(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := c.svc.Store.SetCode(context.Background(), second, "x", codesAnHour.InAll); !errors.Is(err, store.ErrTooManyCodes) {
-		t.Errorf("the hundred and first: %v", err)
+		t.Errorf("one more than the hour has: %v", err)
 	}
 }
 
