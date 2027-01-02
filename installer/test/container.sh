@@ -64,7 +64,7 @@ read -r api accounts vpn web tls <<<"$(python3 -c "import socket; all = [socket.
 LISTEN_ADDR=$host:$api IOGRID_SERVICE_TOKEN=$service_token PROGRAM_RELEASES=http://$host:$web/v "$kit/providers-svc" >providers.log 2>&1 &
 "$kit/stand-in" account "$host:$accounts" >accounts.log 2>&1 &
 LISTEN_ADDR=$host:$vpn STUN_LISTEN_ADDR=127.0.0.1:0 PROVIDERS_SVC_URL=http://$host:$api IOGRID_SERVICE_TOKEN=$service_token \
-    BILLING_SVC_URL=http://$host:$accounts "$kit/vpn-svc" >vpn.log 2>&1 &
+    VPN_EXITS_OF=all BILLING_SVC_URL=http://$host:$accounts "$kit/vpn-svc" >vpn.log 2>&1 &
 python3 -m http.server "$web" --bind "$host" --directory "$kit/www" >web.log 2>&1 &
 printf '[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=%s\n' "$name" >tls.conf
 sign() { openssl req -x509 -config tls.conf -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 "$@" 2>openssl.log; }
