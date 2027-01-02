@@ -3,6 +3,8 @@ package server
 import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
+
+	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
 )
 
 // Metrics exposes counters + histograms for vpn-svc operations.
@@ -66,6 +68,14 @@ var (
 		Help:      "Bytes that computers have counted and that were not taken, because no line of 1 Gbit/s carries them in the time",
 	})
 
+	// AddressesLeft is 0 when an exit is full, and who asks gets another one then. See store.AddressesLeft.
+	AddressesLeft = promauto.NewGaugeVec(prometheus.GaugeOpts{
+		Namespace: "iogrid",
+		Subsystem: "vpn_svc",
+		Name:      "addresses_left",
+		Help:      "How many more connections an exit that is there can take, once a minute: its free addresses, and those of dead connections",
+	}, []string{"provider_id", "region"})
+
 	ICECandidatesRegistered = promauto.NewCounter(prometheus.CounterOpts{
 		Namespace: "iogrid",
 		Subsystem: "vpn_svc",
@@ -91,7 +101,7 @@ var (
 	// outcome. Splits the new mobile bring-up flow from the legacy
 	// daemon-driven /sessions counter so dashboards + alerts can
 	// observe mobile separately. Labels:
-	//   outcome ∈ {created, no_peer, no_kind, share_used, balance_empty, account_frozen, stopped, too_many_new, network_stopped, bad_request, unauthorized, internal_error}
+	//   outcome ∈ {created, no_peer, no_kind, all_addresses_used, share_used, balance_empty, account_frozen, stopped, too_many_new, network_stopped, bad_request, unauthorized, internal_error}
 	// — matches the handler's response paths in
 	// internal/server/handlers.go::RequestMobileSession.Handle.
 	MobileSessionRequests = promauto.NewCounterVec(prometheus.CounterOpts{
@@ -101,3 +111,11 @@ var (
 		Help:      "Total POST /v1/vpn/sessions/mobile requests, labeled by outcome",
 	}, []string{"outcome"})
 )
+
+// NoteAddressesLeft sets AddressesLeft. An exit that is not there any more has no number.
+func NoteAddressesLeft(all []store.Left) {
+	AddressesLeft.Reset()
+	for _, one := range all {
+		AddressesLeft.WithLabelValues(one.ID.String(), one.Region).Set(float64(one.Addresses))
+	}
+}

@@ -47,16 +47,25 @@ func NewPicker(st store.Store) *Picker {
 // used by the cross-region path to bias toward geo-nearest. When
 // empty (e.g. direct-from-tests), the picker degenerates to
 // "least-loaded across all regions" — correct, just less locality-aware.
-func (p *Picker) Pick(ctx context.Context, region, kind, clientIPHint string) (uuid.UUID, string, error) {
+//
+// full are peers that have turned out to have no address left: none of them
+// is chosen again.
+func (p *Picker) Pick(ctx context.Context, region, kind, clientIPHint string, full ...uuid.UUID) (uuid.UUID, string, error) {
 	if region == "" || region == "auto" {
-		id, chosenRegion, err := p.st.SelectProviderAcrossRegions(ctx, kind, clientIPHint)
+		id, chosenRegion, err := p.st.SelectProviderAcrossRegions(ctx, kind, clientIPHint, full...)
 		if err != nil {
 			return uuid.Nil, "", noPeer(err)
 		}
 		return id, chosenRegion, nil
 	}
 
-	id, err := p.st.SelectProviderForSession(ctx, region, kind)
+	var id uuid.UUID
+	var err error
+	if len(full) == 0 {
+		id, err = p.st.SelectProviderForSession(ctx, region, kind)
+	} else {
+		id, err = p.st.SelectAlternateProvider(ctx, region, kind, full)
+	}
 	if err != nil {
 		return uuid.Nil, "", noPeer(err)
 	}

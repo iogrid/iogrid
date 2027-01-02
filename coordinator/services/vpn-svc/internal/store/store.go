@@ -31,8 +31,9 @@ const AssignedSessionMaxAge = 15 * time.Minute
 const ProviderStaleAfter = 5 * time.Minute
 
 // InnerIPReclaimAfter is how long after its ExpiresAt a session keeps its
-// inner address when its provider has no free one left. Nothing ends a tunnel
-// at ExpiresAt, hence the margin.
+// inner address when its provider has no free one left and does not tell
+// whether the session is still in its tunnel (addresses.go). Nothing ends a
+// tunnel at ExpiresAt, hence the margin.
 const InnerIPReclaimAfter = 7 * 24 * time.Hour
 
 // Exit reasons of the sessions CreateMobileSession ends.
@@ -46,6 +47,9 @@ var ErrNotFound = errors.New("not found")
 
 // ErrNoProvider is returned by the calls that select a provider when none is healthy.
 var ErrNoProvider = errors.New("no healthy provider")
+
+// ErrFull is returned by CreateMobileSession when every address of the provider belongs to a connection that is in use.
+var ErrFull = errors.New("inner-ip space exhausted")
 
 // ErrSessionNotLive is returned by the calls that hand a session to a
 // provider daemon when there is no live session to act on (see Session.Live),
@@ -264,8 +268,9 @@ type Store interface {
 	// X-Forwarded-For header. When clientIPHint is empty (e.g. dev mode
 	// behind no proxy), the scorer degenerates to "least-loaded across
 	// all regions", which is still correct — just less locality-aware.
-	// Returns the chosen provider's UUID + the region it lives in.
-	SelectProviderAcrossRegions(ctx context.Context, kind, clientIPHint string) (uuid.UUID, string, error)
+	// Returns the chosen provider's UUID + the region it lives in, and never
+	// one of exclude.
+	SelectProviderAcrossRegions(ctx context.Context, kind, clientIPHint string, exclude ...uuid.UUID) (uuid.UUID, string, error)
 
 	// --- Earnings batch (#547) ---
 
@@ -358,9 +363,12 @@ type Store interface {
 	// (a session that failed over may come back). So the address of a
 	// terminated session goes to another device as late as possible.
 	//
-	// Only when no address is free, it ends the session that has been past
-	// its ExpiresAt the longest, if for more than InnerIPReclaimAfter, and
-	// takes its address.
+	// Only when no address is free, it ends the session that has been dead
+	// the longest and takes its address. Which are dead the provider says with
+	// its reports (addresses.go). Of a provider that does not report, and in
+	// Memory, which has no reports, it is the session that has been past its
+	// ExpiresAt the longest, if for more than InnerIPReclaimAfter. When there
+	// is none the error is ErrFull.
 	//
 	// Ended sessions go to the earnings batch like any other terminated one:
 	// once each, with their own bytes.
@@ -377,7 +385,7 @@ type Store interface {
 // EndedSessions counts the sessions CreateMobileSession ended.
 type EndedSessions struct {
 	Replaced  int // earlier sessions of the same device
-	Reclaimed int // expired session whose inner address was needed
+	Reclaimed int // dead session whose inner address was needed
 }
 
 // Range of the last octet CreateMobileSession hands out: .0, .1 (gateway), .254
