@@ -31,6 +31,10 @@ const (
 	MonthWornOut Problem = "month_worn_out"
 	MonthOver    Problem = "month_over"
 	TakenOff     Problem = "taken_off"
+	// These are about the account of the person, where the VPN asks for one (account.go).
+	SignedOut     Problem = "signed_out"
+	BalanceEmpty  Problem = "balance_empty"
+	AccountFrozen Problem = "account_frozen"
 	// These two are about what was asked.
 	NotAllowed    Problem = "not_allowed"
 	NotUnderstood Problem = "not_understood"
@@ -56,6 +60,9 @@ var words = map[Problem]string{
 	MonthWornOut:   "Ten different devices have used this month, and it takes no more. The next month does.",
 	MonthOver:      "The paid month is over. The next one counts here too, once it is paid. If it has a new code, enter that one.",
 	TakenOff:       "This computer was taken off the month. To bring it back, enter the code again.",
+	SignedOut:      "This Mac was signed out. Sign in again.",
+	BalanceEmpty:   "Your GRID is used up.",
+	AccountFrozen:  "We have stopped your account. Questions? Write to support@iogrid.org.",
 	NotAllowed:     "Only the person who sits at this computer can do that.",
 	NotUnderstood:  "The VPN does not know that.",
 }

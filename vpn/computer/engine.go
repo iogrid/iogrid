@@ -28,6 +28,11 @@ type Status struct {
 	Version     string  `json:"version"`
 	// Closed: without the VPN nothing gets out here, as in a container.
 	Closed bool `json:"closed"`
+	// These are about the account of the person who sits here, where there has to be one (account.go).
+	SignedIn  bool   `json:"signed_in"`
+	Device    string `json:"device"`
+	Available string `json:"available"` // thousand-millionths of a GRID
+	Price     string `json:"price_per_gb"`
 }
 
 // State is what the VPN is doing.
