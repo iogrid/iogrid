@@ -314,7 +314,7 @@ func TestLeaving_NothingStays(t *testing.T) {
 	}
 	erasetest.Forgotten(t, e.pool, map[string]string{
 		"users":         id.String() + " records of payments name it, and it must never be somebody else's",
-		"admin_acts":    id.String() + " who looked after ioGrid has to answer for it later too; it names people by number only",
+		"admin_acts":    id.String() + " who looked after ioGrid has to answer for it for a year; it names people by number only",
 		"workspaces":    id.String() + " the same, for what the workspace has paid",
 		"data_requests": id.String() + " it shows that she was erased, and when",
 	}, marks...)

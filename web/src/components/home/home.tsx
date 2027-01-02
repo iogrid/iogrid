@@ -46,13 +46,13 @@ export interface HomeProps {
   tellMe: TellMe;
   /** Where the places of the network are asked for, for the lights on the globe. */
   api?: string;
-  /** What the request said of the device in front of somebody, and for which computers the VPN is there. */
+  /** What the request said of the device in front of somebody, and for which devices the VPN is there. */
   device?: Here | null;
   packages?: Packages;
 }
 
 /** Home: what comes in, what I have, what goes out, and the five services between the two. */
-export function Home({ tellMe, api = "", device = null, packages = { mac: false, windows: false } }: HomeProps) {
+export function Home({ tellMe, api = "", device = null, packages = { mac: false, windows: false, android: false } }: HomeProps) {
   const { id, error } = useWorkspace();
   const chosen = useChosenWorkspace();
   if (!id && error) {

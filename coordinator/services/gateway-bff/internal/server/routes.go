@@ -372,6 +372,7 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/network/connections", api.Network("connections"))
 				r.Get("/network/traffic", api.Network("traffic"))
 				r.Get("/network/health", api.Network("health"))
+				r.Get("/network/used-up", api.Network("used-up"))
 				// Whether the VPN of a customer is stopped: he gets no connection until it is lifted.
 				r.Get("/vpn/customers/{id}/stop", api.StopVPN)
 				r.Put("/vpn/customers/{id}/stop", api.StopVPN)
