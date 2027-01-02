@@ -165,7 +165,7 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         };
-        let waits = || words.lock().contains("list of fraud sites") && !guard.lets_guests();
+        let waits = || words.lock().contains("lists of dangerous sites") && !guard.lets_guests();
 
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(service.asked.lock().is_empty(), "nobody shares");

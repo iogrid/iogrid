@@ -281,9 +281,9 @@ impl Waits {
                 "this computer is not in the network in which you have switched it on"
             }
             Self::MonthIsUsed => "what you allow for a month is used up",
-            Self::Lists => {
-                "ioGrid's list of fraud sites, which nobody may open from your home, is not there yet or too old"
-            }
+            // No more than that: a name on them is refused when the home is asked for it, and who asks encrypted, like
+            // our iPhone app, does not ask the home.
+            Self::Lists => "ioGrid's lists of dangerous sites are not there yet or too old",
         }
     }
 }

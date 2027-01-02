@@ -189,7 +189,7 @@ fn nobody_comes_without_the_lists_of_bad_hosts() {
         assert_eq!(w.lets(), may, "{age:?}");
         let waits = w.sharing.opens.borrow().waits;
         assert_eq!(waits, (!may).then_some("lists"));
-        assert_eq!(w.sharing.words().contains("list of fraud sites"), !may);
+        assert_eq!(w.sharing.words().contains("lists of dangerous sites"), !may);
     }
 }
 

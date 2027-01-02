@@ -693,7 +693,7 @@ describe("a home that people at our VPN go out through", () => {
     [{ state: "waits", waits: "battery" }, /It waits until it is on its charger\./],
     [{ state: "waits", waits: "elsewhere" }, /not in the network in which you said yes/],
     [{ state: "waits", waits: "month" }, /what you allow in one is used up/],
-    [{ state: "waits", waits: "lists" }, /our list of fraud sites, which nobody may open from your home, is not there yet/],
+    [{ state: "waits", waits: "lists" }, /It waits: our lists of dangerous sites are not there yet or too old\./],
     [{ state: "waits", waits: "paused" }, /because this computer is paused/],
     [{ state: "waits", waits: "program" }, /nobody comes yet: the ioGrid program there is too old for it/],
     [{ state: "waits", waits: "new word" }, /It is on, and waits for a moment\./],

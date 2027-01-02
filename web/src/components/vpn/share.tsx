@@ -111,7 +111,7 @@ const WAITS: Record<string, string> = {
   datacenter: "It is on, and nobody comes: the address of its internet counts as one of a data center, and people ask for a home.",
   battery: "It waits until it is on its charger.",
   elsewhere: "It waits: it is not in the network in which you said yes. To share there, switch it off and on again at the computer itself.",
-  lists: "It waits: our list of fraud sites, which nobody may open from your home, is not there yet or too old.",
+  lists: "It waits: our lists of dangerous sites are not there yet or too old.",
   looks: "It looks which network it is in.",
   month: "It waits for the next month: what you allow in one is used up.",
   paused: "It waits, because this computer is paused.",
