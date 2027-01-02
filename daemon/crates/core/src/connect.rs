@@ -775,6 +775,7 @@ mod tests {
     }
 
     /// The browser of the person is on its way to it already.
+    #[cfg(unix)] // as switch_programs is
     #[tokio::test(start_paused = true)]
     async fn a_yes_without_an_account_starts_nothing_again() {
         for (is_connected, dir) in [false, true].map(|is| (is, tempfile::tempdir().unwrap())) {
