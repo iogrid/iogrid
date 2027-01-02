@@ -32,6 +32,9 @@ pub mod ios_image;
 #[cfg(unix)]
 mod log_file;
 mod model;
+#[cfg(unix)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub mod modules;
 pub mod pair;
 pub mod program;
 #[cfg(unix)]
@@ -761,7 +764,7 @@ impl Supervisor {
     /// Everybody on the machine reaches the local web interface, and it cannot see who
     /// asks. Where the control socket does, only a program that may read the state folder
     /// gets in there, and a browser with the secret that the control socket has given out.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(windows, allow(dead_code))]
     fn close_the_local_port(&mut self) -> anyhow::Result<()> {
         self.bridge.pair_handler = None;
         self.bridge.door = Some(self.connector.clone());
@@ -845,7 +848,8 @@ impl Supervisor {
                     });
                     self.bridge.services = Some(services.clone());
                     let control = control::Control {
-                        services,
+                        services: Some(services),
+                        parts: None,
                         state_dir: self.config.state_dir.clone(),
                         scheduler: self.scheduler.clone(),
                         shutdown: self.shutdown.clone(),
@@ -853,7 +857,7 @@ impl Supervisor {
                         program: self.program.clone(),
                         people: control::People {
                             installed_by: service::installed_by(),
-                            admins: service::ADMINS,
+                            admins: Some(service::ADMINS),
                         },
                     };
                     tasks.spawn(async move {
@@ -864,6 +868,42 @@ impl Supervisor {
                 Err(e) => tracing::warn!(
                     error = %e,
                     "not the service of this Mac: nobody can pause this program"
+                ),
+            }
+        }
+
+        // The service of the package, which the application of the VPN has added (docs/adr/0036).
+        #[cfg(target_os = "linux")]
+        if let Some(socket) = iogrid_platform_linux::own_control_socket() {
+            match control::listen(&socket) {
+                Ok(listener) => {
+                    self.close_the_local_port()?;
+                    let parts = modules::Parts::new(
+                        &self.config,
+                        self.scheduler.clone(),
+                        self.bridge.view.clone(),
+                    );
+                    let control = control::Control {
+                        services: None,
+                        parts: Some(parts),
+                        state_dir: self.config.state_dir.clone(),
+                        scheduler: self.scheduler.clone(),
+                        shutdown: self.shutdown.clone(),
+                        connector: self.connector.clone(),
+                        program: self.program.clone(),
+                        people: control::People {
+                            installed_by: iogrid_platform_linux::INSTALLED_BY.into(),
+                            admins: None,
+                        },
+                    };
+                    tasks.spawn(async move {
+                        control::serve(listener, Arc::new(control)).await;
+                        Ok(())
+                    });
+                }
+                Err(e) => tracing::warn!(
+                    error = %e,
+                    "the application of the VPN cannot ask this program how it is"
                 ),
             }
         }

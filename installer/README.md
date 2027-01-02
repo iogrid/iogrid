@@ -187,9 +187,9 @@ Good to know:
   and containerd, fixed versions and checksums) are in `/usr/local/lib/iogrid-programs`, images and what
   programs write in `/var/lib/iogrid-programs`. An installation of Docker is neither used nor touched. A
   graphics card needs a driver of NVIDIA that this version of gVisor knows; `iogridd status` says in one
-  sentence when it does not. An update of the program ends what runs there. The `.deb` and `.rpm` do not
-  bring the tools: this option of the command does, also on a computer that has one of them.
-  `IOGRID_PROGRAMS=0` and `sudo iogridd uninstall` remove all of it.
+  sentence when it does not. An update of the program ends what runs there.
+  `IOGRID_PROGRAMS=0` and `sudo iogridd uninstall` remove all of it. With apt and dnf the tools are the package
+  `iogrid-programs`, made of the same files (`install.sh place-files`), with the version of gVisor and containerd.
 - **Linux needs systemd and glibc 2.34 or newer** (Ubuntu 22.04, Debian 12, Fedora 35, Red Hat 9
   and its family, Amazon Linux 2023), **or it is Alpine** (from 0.1.19). A new Alpine has no `curl`: put `wget -qO-` in the
   place of `curl -fsSL` in the command, as root. The installer then gets `curl` and `procps-ng` with `apk`. There the
@@ -222,6 +222,9 @@ Good to know:
   `sudo dnf install iogrid-vpn`. It needs no account and no pairing, and `iogrid` is not part of it. After the installation it is off;
   `iogrid-vpn on` switches it on. On a desktop "ioGrid VPN" in the list of programs does it too, and from the next sign-in on the sign beside the clock. Who removes it keeps the number of the computer, which a paid month belongs to (`/var/lib/iogrid-vpn`); `apt purge` takes
   that too. For a system without a package of ours the program itself is beside them, `iogrid-vpn-linux-amd64` and `-arm64`: `sudo ./iogrid-vpn-linux-amd64 install`. The switch for a desktop is `iogrid-vpn-app-linux-amd64` and `-arm64`: start it as yourself. These bare files have a checksum and no signature; what comes from the repositories for apt and dnf is signed.
+  **It can grow,** once a part is open: "Earn with this computer" in its window, or `sudo iogrid-vpn earn programs on`, lets apt or dnf add `iogrid` and
+  `iogrid-programs` from our repository and switches their services on; `sudo iogrid-vpn earn remove` takes away what it has added
+  ([ADR 0036](../docs/adr/0036-the-application-grows.md)). Without that, the services in `iogrid` are off.
   More: [`vpn/README.md`](../vpn/README.md).
 - **The VPN alone, for a whole Windows computer** (10 and 11, a processor of Intel or AMD), is a package of its own too:
   `iogrid-vpn-windows-x64.msi`. Open it and click "Agree and install", or in PowerShell:
@@ -346,11 +349,11 @@ Each container with `--network container:vpn --cap-drop NET_RAW` in its command 
 | `install.sh`, `install.ps1`, `install-vpn.ps1` | the installers. The website serves copies of them; `sync-web.sh` makes the copies and CI checks them |
 | `macos/` | the `.pkg`, one for every Mac, with a menu bar app (`Makefile`), and the checks around Apple's signature (`signed.sh`) |
 | `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests; in `windows/vpn/` the one of the VPN alone, with its programs from Linux (`programs.sh`); `resources.sh`, the version that Windows shows of a program |
-| `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm), and in `linux/vpn/` those of the VPN alone |
+| `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm), in `linux/vpn/` those of the VPN alone, and in `linux/programs/` those of what locks programs in |
 | `container/` | the images for Docker and Podman, of ioGrid and of the VPN alone, made without them (`build.sh`), the name (`name`), and an example for compose of each |
 | `list.sh` | the list of the programs of one version, which we sign |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `linux-vpn.sh`, the package of the VPN from its installation to "purge", `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `updates.ps1`, the same on Windows, where all of ours is ended in the middle, `install-with.ps1`, how both call the installer, `own-windows.ps1`, all of the Windows jobs on one small machine of our own, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too; `container-image.py`, what is in the image for Docker and Podman and what is not, and `container.sh`, all of its life in the real ones, with what `container-kit.sh` builds; `vpn-container.sh` and `vpn-container-kit.sh`, the same for the container of the VPN, against the live one |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `linux-vpn.sh`, the package of the VPN from its installation to "purge", `linux-earn.sh`, how it grows and gets small again, with the real programs, `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `updates.ps1`, the same on Windows, where all of ours is ended in the middle, `install-with.ps1`, how both call the installer, `own-windows.ps1`, all of the Windows jobs on one small machine of our own, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too; `container-image.py`, what is in the image for Docker and Podman and what is not, and `container.sh`, all of its life in the real ones, with what `container-kit.sh` builds; `vpn-container.sh` and `vpn-container-kit.sh`, the same for the container of the VPN, against the live one |
 | `auto-update/` | how a machine gets a new version without all this |
 | `install-cli.sh` | another program: the command-line tool `iogrid`, which orders builds and phones |
 
@@ -461,6 +464,7 @@ The packages for Linux are signed by the job `linux-repositories` with [`linux/r
 is in the environment `linux-packages` of the repository, which only a tag `provider-v*` reaches, and
 [`linux/iogrid.asc`](./linux/iogrid.asc) is its public half; a second copy of the key lies outside of GitHub. A pull request
 makes the same repositories with a key of its own, and `test/linux-repo.sh` installs and updates from them on ten Linux systems.
+`test/linux-earn.sh` needs a whole computer with systemd. The workflow runs it on Ubuntu; for the family of Red Hat start it in a machine.
 The key has no end. Before it is ever changed, a version of our packages has to bring the new one to the computers.
 
 `https://releases.iogrid.org/latest/<file>` leads to `provider-latest`, and

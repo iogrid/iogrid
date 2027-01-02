@@ -35,7 +35,9 @@ func Run(onlySign bool) error {
 	if err != nil {
 		return err
 	}
-	a := newAgent(This(), filepath.Join(homeOr("XDG_STATE_HOME", ".local/state"), "iogrid-vpn", "places"))
+	this := This()
+	this.Earn = earning()
+	a := newAgent(this, filepath.Join(homeOr("XDG_STATE_HOME", ".local/state"), "iogrid-vpn", "places"))
 	a.stop, a.show = stop, browseAlone
 
 	bus, err := session()
@@ -73,7 +75,7 @@ func Run(onlySign bool) error {
 			switch isNew, isGone := replaced(self); {
 			case isGone:
 				return nil
-			case isNew && !a.door.isOpen():
+			case isNew && !a.door.isOpen() && !this.Earn.IsBusy():
 				_ = bus.Close()
 				return syscall.Exec(self, []string{self, "--sign"}, os.Environ()) //nolint:gosec // this program itself, after an update
 			}

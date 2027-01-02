@@ -447,6 +447,7 @@ pub async fn serve(listener: tokio::net::TcpListener, state: BridgeState) -> std
     if let Some(services) = state.services {
         routes = routes.merge(services::router(services, &address.to_string()));
     }
+    let routes = routes.into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, routes)
         .await
         .map_err(std::io::Error::other)

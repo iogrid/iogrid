@@ -56,16 +56,18 @@ section { flex: 1; display: flex; flex-direction: column; }
 .state p svg { width: 11px; height: 11px; }
 h1 { font-size: 23px; line-height: 1.2; font-weight: 700; letter-spacing: .01em; }
 
-#switch { width: 96px; height: 52px; margin-top: 13px; border-radius: 26px; position: relative; background: rgb(var(--veil) / .16);
+.switch { --w: 46px; --h: 26px; --way: 20px; --gap: 3px; flex: none; width: var(--w); height: var(--h); border-radius: var(--h); position: relative; background: rgb(var(--veil) / .16);
   box-shadow: inset 0 0 0 1px rgb(var(--veil) / .4); transition: background-color .2s, box-shadow .2s; }
-#switch i { position: absolute; top: 4px; left: 4px; width: 44px; height: 44px; border-radius: 50%; background: #fff;
+#switch { --w: 96px; --h: 52px; --way: 44px; --gap: 4px; margin-top: 13px; }
+.switch i { position: absolute; inset: var(--gap) auto auto var(--gap); width: calc(var(--h) - 2 * var(--gap)); aspect-ratio: 1; border-radius: 50%; background: #fff;
   box-shadow: 0 1px 4px rgb(0 0 0 / .32); transition: transform .25s cubic-bezier(.3, 1.3, .6, 1); }
-#switch[aria-checked=true] { background: linear-gradient(var(--sun-light), var(--sun)); box-shadow: 0 4px 22px color-mix(in srgb, var(--sun) 45%, transparent); }
-#switch[aria-checked=true] i { transform: translateX(44px); }
-#switch[aria-disabled=true] { cursor: default; }
-#switch.none { opacity: .5; }
-#switch:focus-visible { outline-offset: 3px; }
-#switch.going i::after { content: ""; position: absolute; inset: 11px; border-radius: 50%; border: 3px solid #0b63c8; border-right-color: transparent; animation: turn .9s linear infinite; }
+.switch[aria-checked=true]:not(.half) { background: linear-gradient(var(--sun-light), var(--sun)); box-shadow: 0 4px 22px color-mix(in srgb, var(--sun) 45%, transparent); }
+.switch[aria-checked=true] i { transform: translateX(var(--way)); }
+.switch.half i { transform: translateX(calc(var(--way) / 2)); }
+.switch[aria-disabled=true] { cursor: default; }
+.switch.none { opacity: .5; }
+.switch:focus-visible { outline-offset: 3px; }
+.switch.going i::after { content: ""; position: absolute; inset: 25%; border-radius: 50%; border: calc(var(--way) / 15) solid #0b63c8; border-right-color: transparent; animation: turn .9s linear infinite; }
 @keyframes turn { to { transform: rotate(1turn); } }
 
 .below { display: flex; flex-direction: column; gap: 12px; padding: 0 16px; }
@@ -90,8 +92,8 @@ h1 { font-size: 23px; line-height: 1.2; font-weight: 700; letter-spacing: .01em;
 .bar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--lamp), var(--lamp-light)); }
 #closed { padding: 0 2px; }
 #closed .plain { padding: 2px 0; }
-#earn { align-self: center; color: var(--soft); font-size: 12px; padding: 4px 10px; margin: 11px 0; border-radius: 6px; }
-#earn:hover, .plain:hover { text-decoration: underline; }
+#to-earning { align-self: center; color: var(--soft); font-size: 12px; padding: 4px 10px; margin: 11px 0; border-radius: 6px; }
+#to-earning:hover, .plain:hover { text-decoration: underline; }
 
 .page { padding: 14px 14px 0; gap: 12px; flex: 0 0 min(100vh, 620px); min-height: 0; }
 .page header { display: flex; align-items: center; gap: 6px; }
@@ -124,16 +126,32 @@ h1 { font-size: 23px; line-height: 1.2; font-weight: 700; letter-spacing: .01em;
 #devices svg { color: var(--sun); }
 #devices .mark { flex: 1; font: 11px ui-monospace, Consolas, monospace; color: var(--soft); }
 .plain { width: fit-content; padding: 2px; border-radius: 4px; }
-#leaving .plain { margin: 10px 16px 0 0; }
+.all { flex: 1; overflow-y: auto; margin: 0 -14px; padding: 0 14px 14px; display: flex; flex-direction: column; gap: 14px; scrollbar-width: thin; scrollbar-color: rgb(var(--veil) / .25) transparent; }
+.all > * { flex: none; }
+.part { padding: 12px 14px; border-radius: 14px; background: rgb(var(--veil) / .07); box-shadow: inset 0 0 0 1px rgb(var(--veil) / .1); }
+.head { display: flex; align-items: center; gap: 12px; }
+.head .two > * { white-space: normal; }
+.part b { font-size: 14px; }
+.part dl { display: grid; gap: 6px; margin-top: 10px; }
+.part dl > div { display: flex; gap: 8px; }
+.part dt { flex: 0 0 36px; }
+.part dd { margin: 0; color: var(--ink); min-width: 0; }
+.part dd a { color: var(--sun); font-weight: 600; }
+.head .red { color: var(--trouble); }
+#adding, #one-step { display: flex; flex-direction: column; gap: 10px; }
+#add-no { align-self: center; }
+#whose > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#whose > :first-child { flex: none; }
+#leaving .plain, #taking .plain { margin: 10px 16px 0 0; }
 .asking { opacity: .6; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
-  #switch.going i::after { animation-duration: 4s; }
+  .switch.going i::after { animation-duration: 4s; }
 }
 /* Somebody who has set colours of their own sees them, and the switch needs an edge then. */
 @media (forced-colors: active) {
-  #switch, .card, .field, .main { border: 1px solid; }
-  #switch i { background: ButtonText; forced-color-adjust: none; }
+  .switch, .card, .part, .field, .main { border: 1px solid; }
+  .switch i { background: ButtonText; forced-color-adjust: none; }
   .bar i { background: Highlight; forced-color-adjust: none; }
 }

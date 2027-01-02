@@ -4,7 +4,7 @@ import path from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 
 import { Machine, PROVIDERS } from "../machine";
-import { onAMac, signIn } from "../session";
+import { onA, onAMac, signIn } from "../session";
 
 /**
  * E2E — a Mac joins without the Terminal (docs/adr/0011-a-mac-joins-without-the-terminal.md).
@@ -148,4 +148,43 @@ test("the page fits a small screen", async ({ page, context }) => {
   await page.getByRole("switch", { name: "iPhones and builds" }).click();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow, "the page is wider than the screen").toBeLessThanOrEqual(0);
+});
+
+test("a person connects his computer with Linux from the application on it", async ({ page, context, baseURL }, info) => {
+  test.skip(!PROVIDERS, "needs the services of with-backend.sh");
+  await onA(context, "Linux x86_64");
+  await signIn(context, { id: randomUUID(), email: "bob@example.com" });
+  const machine = new Machine(page.request, "laptop", info.outputPath("machine.key"));
+  const orders: Order[] = [];
+  await aMac(page, async (order) => {
+    orders.push(order);
+    expect(await machine.pair(order.token)).toBe(200);
+    return { ok: true, words: "", next: `${baseURL}/connect#connected` };
+  });
+
+  await page.goto(`/connect#v=1&s=${SECRET}&system=linux&name=laptop&memory=16&cpus=8&programs=on`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Connect this computer?");
+  await expect(page.getByText("to the account bob@example.com")).toBeVisible();
+  await page.getByRole("button", { name: "Connect it" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("laptop is connected", { timeout: 10_000 });
+  // Nothing of a Mac: the program would refuse the whole order.
+  expect(orders).toEqual([{ secret: SECRET, token: expect.any(String) }]);
+  await machine.reportIn();
+  await expect(page.getByTestId("machine-status")).toHaveText("laptop has given its first sign.", { timeout: 15_000 });
+});
+
+test("a code connects a computer without a browser", async ({ page, context }, info) => {
+  test.skip(!PROVIDERS, "needs the services of with-backend.sh");
+  await page.goto("/connect?code");
+  await page.getByRole("link", { name: "Sign in" }).click();
+  await page.waitForURL("**/in?to=*");
+  await signIn(context, { id: randomUUID(), email: "carol@example.com" });
+  await page.goto(new URL(page.url()).searchParams.get("to")!);
+  await page.getByRole("button", { name: "Show the code" }).click();
+  const code = (await page.getByTestId("install-command").textContent())!;
+  const machine = new Machine(page.request, "server", info.outputPath("machine.key"));
+  expect(await machine.pair(code)).toBe(200);
+  await expect(page.getByTestId("machine-status")).toHaveText("server is in your account now. Go on at the computer.", { timeout: 15_000 });
+  // It counts once.
+  expect(await new Machine(page.request, "another", info.outputPath("another.key")).pair(code)).not.toBe(200);
 });

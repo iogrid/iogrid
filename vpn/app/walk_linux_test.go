@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/iogrid/iogrid/vpn/computer"
+	"github.com/iogrid/iogrid/vpn/earn"
 )
 
 // TestInABrowser walks through the panel in a real browser, with the keys alone too, and lets a hostile website try what
@@ -53,6 +54,8 @@ func TestInABrowser(t *testing.T) {
 // What a service says that knows of the months too.
 const isOn = `{"state":"on","place":"gb-london","since":"2027-01-01T12:00:00Z","devices":0}`
 
+const isEarning = `{"can":true,"there":true,"offers":["programs"],"ready":["programs"],"modules":{"mine":true,"connected":true,"parts":[{"id":"programs","state":"on"}]}}`
+
 // stranger is a program of somebody else. It says that the VPN is on, and takes a proof along that it has seen once.
 type stranger struct {
 	isMute bool
@@ -72,6 +75,10 @@ func (s *stranger) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Iogrid-Proof", proof)
+	if r.URL.Path == "/earn" {
+		_, _ = io.WriteString(w, isEarning)
+		return
+	}
 	_, _ = io.WriteString(w, isOn)
 }
 
@@ -81,13 +88,15 @@ func TestSomebodyElseHasThePort(t *testing.T) {
 	if folder == "" {
 		t.Skip("PANEL_WALK is not set")
 	}
-	for name, wait := range map[string]time.Duration{"at-once": 0, "late": 8 * time.Second, "month": 0, "under-way": 0, "hidden": 0, "mute": 0} {
+	for name, wait := range map[string]time.Duration{"at-once": 0, "late": 8 * time.Second, "month": 0, "under-way": 0, "earning": 0, "hidden": 0, "mute": 0} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			other := &stranger{isMute: name == "mute"}
 			var end func()
 			var isTaken atomic.Bool
-			panel := Panel(Computer{Here: pretend().Here, Ask: func(ctx context.Context, line []byte) ([]byte, error) {
+			no := func() bool { return false }
+			nothing := &Earning{Daemon: earn.Daemon{Socket: "/nobody"}, Here: func() earn.Problem { return "" }, Open: func(context.Context) []string { return nil }, Parts: earn.Parts, IsReady: func(string) bool { return false }, IsAwaited: no, IsRemovable: no}
+			panel := Panel(Computer{Here: pretend().Here, Earn: nothing, Ask: func(ctx context.Context, line []byte) ([]byte, error) {
 				if strings.Contains(string(line), `"code":"WALK-MONTH-CODE"`) {
 					isTaken.Store(true)
 					end()
