@@ -46,8 +46,8 @@ mend() { while iptables -D FORWARD -p udp -j DROP; do :; done; }
 clean() {
     jobs -p | xargs -r kill || true
     [ "$(id -u)" != 0 ] || mend || true
-    docker rm -f vpn-other vpn-watch vpn-tools || true
-    docker rm -f vpn || true
+    # One by one: Podman 4.9 takes none of them away when one is not there, and says nothing.
+    for it in vpn-other vpn-watch vpn-tools vpn; do docker rm -f "$it" || true; done
     docker volume rm iogrid-vpn || true
     docker network rm vpn-names || true
     docker rmi -f "$image" "$tools" || true
@@ -71,6 +71,10 @@ python3 -m http.server "$web" --bind "$host" --directory www >web.log 2>&1 &
 
 # ------------------------------------------------------------------ what each step asks
 the_command() { sed -n '/^docker run -d --name vpn /,/[^\\]$/p' "$installer/README.md"; }
+guide() { # <command>, as it stands there. my-app is each container that uses the network of the VPN
+    grep -F -- "\`$1\`" "$installer/README.md" >/dev/null || fail "the guide does not say: $1"
+    eval "${1//my-app/vpn-other vpn-watch}" || fail "this does not work: $1"
+}
 vpn() { docker exec -i vpn iogrid-vpn "$@"; }
 load() { (cd "$1" && sha256sum -c iogrid-vpn-container-*.tar.gz.sha256 && docker load -i iogrid-vpn-container-*.tar.gz); }
 well() { # <when>
@@ -90,22 +94,22 @@ asking='while :; do
     echo "$(date +%s) $(wget -T 5 -qO- "http://$3" 2>/dev/null | sed -n "s/^ip=//p; s/^loc=//p" | xargs)"
     sleep 0.5
 done'
-# What leaves the container beside the tunnel: the line has to be there before it can be seen.
-watching=(tcpdump -Z root -nn -l -i eth0 "host $elsewhere or port 53")
-alone() { docker rm -f vpn-other vpn-watch >/dev/null 2>&1 || true; }
-gone() { # Podman takes the VPN away only after those that use its network
-    alone
-    docker rm -f vpn
+# What leaves the container beside the tunnel, on its card, which Podman does not always call eth0. The line has to be there before
+# it can be seen.
+# shellcheck disable=SC2016 # that is for the container
+watching=(sh -c 'exec look -Z root -nn -l -i "$(awk "\$2 == 0 {print \$1; exit}" /proc/net/route)" "$1"' - "host $elsewhere or port 53")
+gone() {
+    guide 'docker rm -f my-app'
+    guide 'docker rm -f vpn'
 }
-with_it() { # the two beside the VPN, anew
-    alone
+with_it() { # the two beside the VPN
     command "$engine" run -d --name vpn-watch --network container:vpn --cap-add NET_RAW "$tools" "${watching[@]}" >/dev/null
     command "$engine" run -d --name vpn-other --network container:vpn --cap-drop NET_RAW "$tools" sh -c "$asking" - "$elsewhere" "$word" "$page" >/dev/null
 }
 nothing_past() { # <when>: also not in the moments before
     local said
     docker logs vpn-watch >seen.txt 2>&1
-    grep -F "listening on eth0" seen.txt >/dev/null || fail "$1 nobody has watched: $(cat seen.txt)"
+    grep -F "listening on" seen.txt | grep -v iogrid-vpn >/dev/null || fail "$1 nobody has watched: $(cat seen.txt)"
     if grep -E "$elsewhere|$word" seen.txt; then fail "$1 something has gone past the tunnel"; fi
     docker logs vpn-other >other.txt 2>&1
     if grep -F " $home" other.txt >/dev/null; then fail "$1 the container beside it has come out at home"; fi
@@ -162,19 +166,20 @@ ends_cleanly() {
     [ "$(docker inspect -f '{{.State.ExitCode}}' vpn)" = 0 ] || fail "it ends with an error"
 }
 away() {
-    alone
-    # shellcheck disable=SC2016 # these are the quotes of the README
-    eval "$(sed -n 's/^- \*\*Away again:\*\* `\(docker rm -f vpn [^`]*\)`.*/\1/p' "$installer/README.md")"
+    guide 'docker rm -f my-app'
+    guide 'docker rm -f vpn && docker volume rm iogrid-vpn && docker rmi localhost/iogrid-vpn'
     if { docker container ls -a && docker volume ls && docker image ls -a; } | grep iogrid; then fail "that is still there"; fi
 }
 
 step "A container beside it, and the look at what leaves"
-docker run --name vpn-tools docker.io/library/alpine:3.25 apk add -q tcpdump busybox-extras || fail "no container of $engine reaches the internet here"
+# tcpdump under another name: AppArmor on Ubuntu has rules for this one, and with them a person's Podman cannot end it.
+docker run --name vpn-tools docker.io/library/alpine:3.25 sh -c 'apk add -q tcpdump busybox-extras && mv /usr/bin/tcpdump /usr/bin/look' ||
+    fail "no container of $engine reaches the internet here"
 docker commit vpn-tools "$tools" >/dev/null
 docker rm vpn-tools >/dev/null
 docker run --rm --cap-add NET_RAW "$tools" sh -c '"$@" & sleep 5; '"nslookup -type=a $word-0.example.org $elsewhere >/dev/null; sleep 5; kill \$!" - \
     "${watching[@]}" >seen.txt 2>&1 || true
-grep "$word-0" seen.txt >/dev/null || fail "the look does not see what goes out: $(cat seen.txt)"
+grep "$word-0" seen.txt || fail "the look does not see what goes out: $(cat seen.txt)"
 if [ -n "${NAMES_LOG:-}" ]; then
     # In a network that somebody made, as Compose does, the engine itself asks for the containers.
     docker network create vpn-names >/dev/null
@@ -228,7 +233,7 @@ way() {
     if docker exec vpn-other wget -T 5 -qO- "http://[2606:4700:4700::1111]/"; then fail "IPv6 goes somewhere"; fi
 
     step "Another country"
-    vpn on gb
+    guide 'docker exec vpn iogrid-vpn on gb'
     comes_out_in GB "After another country"
     nothing_past "After another country"
 
@@ -238,7 +243,7 @@ way() {
     closed "After off"
     nothing_past "After off"
     docker restart vpn
-    with_it
+    guide 'docker restart my-app'
     sleep 15
     [ "$(field state)" = off ] || fail "after a new start it is $(field state)"
     closed "Off after a new start"
@@ -260,7 +265,7 @@ way() {
     sleep 5
     nothing_past "After the container was killed"
     docker start vpn
-    with_it
+    guide 'docker restart my-app'
     well "After the container was killed"
     comes_out_in GB "After the container was killed"
 
@@ -330,10 +335,20 @@ way() {
         vpn off
         closed "With compose and off"
         nothing_past "With compose and off"
-        alone
-        docker compose -f "$installer/container/compose-vpn.yaml" -p vpn down -v
+
+        step "Another country in the file of Compose, and nothing else to know"
+        guide 'docker rm -f my-app'
+        sed 's/IOGRID_VPN_PLACE: de/IOGRID_VPN_PLACE: us/' "$installer/container/compose-vpn.yaml" >compose.yaml
+        docker compose -f compose.yaml -p vpn up -d
+        for _ in $(seq 30); do
+            ! docker compose -f compose.yaml -p vpn logs example | grep "loc=US" || break
+            sleep 2
+        done
+        docker compose -f compose.yaml -p vpn logs example | grep "loc=US" >/dev/null || fail "its container is not in the US"
+        docker compose -f compose.yaml -p vpn down -v
         load "$kit" >/dev/null
         eval "$(the_command)"
+        with_it
     fi
 
     step "Away again"
@@ -343,7 +358,6 @@ way() {
 # ------------------------------------------------------------------ new versions
 version() { field version; }
 start() { # with the releases of this trial instead of ours
-    gone 2>/dev/null || true
     eval "$(the_command) container --releases http://$near:$web --first ${1:-20s}"
     with_it
     well "With the releases of this trial"
@@ -373,6 +387,7 @@ updates() {
 
     step "$new comes by itself, and the container beside it keeps its network"
     ln -sfn "v$new" www/latest
+    gone
     start
     for _ in $(seq 60); do
         [ "$(version)" != "$new" ] || break
@@ -389,6 +404,7 @@ updates() {
         [ $((looks += 1)) -lt 30 ] || fail "$new has not proved itself"
         sleep 2
     done
+    gone
     start 1h
     [ "$(version)" = "$new" ] || fail "it runs $(version)"
 
@@ -399,7 +415,7 @@ updates() {
     chmod 755 iogrid-vpn
     docker cp iogrid-vpn "$its"
     docker start vpn
-    with_it
+    guide 'docker restart my-app'
     well "With another program in the volume"
     docker logs vpn 2>&1 | grep "$new in the volume does not start" || fail "it does not say so"
     [ "$(version)" = "$old" ] || fail "it runs $(version)"

@@ -1004,4 +1004,36 @@ fn it_reads_what_macos_says() {
         &words.replace("signed by a developer", "signed by an untrusted"),
         "HX7739G8FX"
     ));
+
+    // Apple has given somebody a certificate, it has not seen his package, and he has made the
+    // certificate for himself. In its name there can be ends of lines.
+    let right = "Status: signed by a developer certificate issued by Apple for distribution
+   Notarization: trusted by the Apple notary service
+    1. Developer ID Installer: Somebody (OURTEAM001)";
+    let accepted = words.replace("Node.js Foundation", "%");
+    let unseen = accepted.replace("   Notarization: trusted by the Apple notary service\n", "");
+    let homemade = unseen
+        .replace(
+            "a developer certificate issued by Apple for distribution",
+            "untrusted certificate",
+        )
+        .replace("Developer ID Installer: % (HX7739G8FX)", "%");
+    assert!(homemade.contains("untrusted") && homemade.contains("1. %\n"));
+    for said in [&accepted, &unseen, &homemade] {
+        for name in [
+            "Evil".to_string(),
+            right.to_string(),
+            format!("Evil\n{right}"),
+            format!("\n{right}"),
+            format!("{right}\nEvil"),
+            format!("Evil\r\n{right}\r\n"),
+        ] {
+            let named = said.replace('%', &name);
+            // Before the words of macOS too, and after them.
+            let (before, after) = (format!("{right}\n{named}"), format!("{named}{right}\n"));
+            for said in [&named, &before, &after] {
+                assert!(!signed_by(said, TEAM), "he has only said it:\n{said}");
+            }
+        }
+    }
 }
