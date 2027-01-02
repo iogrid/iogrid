@@ -63,7 +63,8 @@ public class WireGuardAdapter {
     private var state: State = .stopped
 
     /// Tunnel device file descriptor.
-    private var tunnelFileDescriptor: Int32? {
+    /// iogrid: for the way to a home as well (mobile/iphone/engine).
+    public static var tunnelFileDescriptor: Int32? {
         var ctlInfo = ctl_info()
         withUnsafeMutablePointer(to: &ctlInfo.ctl_name) {
             $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: $0.pointee)) {
@@ -106,7 +107,7 @@ public class WireGuardAdapter {
     /// Returns the tunnel device interface name, or nil on error.
     /// - Returns: String.
     public var interfaceName: String? {
-        guard let tunnelFileDescriptor = self.tunnelFileDescriptor else { return nil }
+        guard let tunnelFileDescriptor = Self.tunnelFileDescriptor else { return nil }
 
         var buffer = [UInt8](repeating: 0, count: Int(IFNAMSIZ))
 
@@ -377,7 +378,7 @@ public class WireGuardAdapter {
     /// - Throws: an error of type `WireGuardAdapterError`
     /// - Returns: tunnel handle
     private func startWireGuardBackend(wgConfig: String) throws -> Int32 {
-        guard let tunnelFileDescriptor = self.tunnelFileDescriptor else {
+        guard let tunnelFileDescriptor = Self.tunnelFileDescriptor else {
             throw WireGuardAdapterError.cannotLocateTunnelFileDescriptor
         }
 
@@ -491,7 +492,7 @@ public class WireGuardAdapter {
     }
 }
 
-/// A enum describing WireGuard log levels defined in `api-apple.go`.
+/// A enum describing WireGuard log levels defined in `api/api-apple.go`.
 public enum WireGuardLogLevel: Int32 {
     case verbose = 0
     case error = 1

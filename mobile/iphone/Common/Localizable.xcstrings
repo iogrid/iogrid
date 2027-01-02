@@ -2942,6 +2942,76 @@
     }
    }
   },
+  "Home": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "منزل"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Zuhause"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Casa"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Maison"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ev"
+     }
+    }
+   }
+  },
+  "Home: somebody there shares their internet connection. Websites see the address of that home. The home sees which servers you reach, but not your address.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "منزل: شخص هناك يشارك اتصاله بالإنترنت. ترى المواقع عنوان ذلك المنزل. ويرى المنزل الخوادم التي تصل إليها، لكنه لا يرى عنوانك."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Zuhause: Jemand dort teilt seinen Internetanschluss. Websites sehen die Adresse dieses Zuhauses. Das Zuhause sieht, welche Server du erreichst, aber nicht deine Adresse."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Casa: alguien allí comparte su conexión a internet. Los sitios web ven la dirección de esa casa. La casa ve a qué servidores llegas, pero no tu dirección."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Maison : quelqu’un y partage sa connexion à internet. Les sites web voient l’adresse de cette maison. La maison voit quels serveurs vous contactez, mais pas votre adresse."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ev: Oradaki biri internet bağlantısını paylaşıyor. Web siteleri o evin adresini görür. Ev, hangi sunuculara ulaştığını görür ama senin adresini görmez."
+     }
+    }
+   }
+  },
   "Hong Kong": {
    "extractionState": "manual",
    "localizations": {
@@ -3253,6 +3323,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Her uygulamada. Site adlarını Quad9, VPN üzerinden arar; böylece kim olduğunu öğrenmez."
+     }
+    }
+   }
+  },
+  "In through ioGrid: the home does not see your address": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "الدخول عبر ioGrid: المنزل لا يرى عنوانك"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Hinein über ioGrid: Das Zuhause sieht deine Adresse nicht"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Entrada por ioGrid: la casa no ve tu dirección"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Entrée par ioGrid : la maison ne voit pas votre adresse"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Giriş ioGrid üzerinden: Ev, adresini görmez"
      }
     }
    }
