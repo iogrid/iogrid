@@ -1,26 +1,29 @@
 package filters
 
 import (
+	_ "embed"
 	"fmt"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
 )
 
 // Hosts are what a list of bad addresses or names closes, sorted and each one once. Those who ask know a host and never a
-// page: the proxy of a customer, and the computer in the home where somebody is a guest. So a host that many people use for
-// themselves is not among them, for one bad page would close it to everybody.
+// page: the proxy of a customer, and the computer in the home where somebody is a guest. So closes decides which address
+// closes its whole host.
 type Hosts []string
 
 // HostsOf takes them from a list. With fewer than least, something has answered that is not the whole list.
 func HostsOf(addresses []string, least int) (Hosts, error) {
 	var all Hosts
 	for _, address := range addresses {
-		if host := hostOf(address); host != "" {
+		if host := closes(address); host != "" {
 			all = append(all, host)
 		}
 	}
@@ -38,61 +41,76 @@ func (h Hosts) Has(address string) bool {
 	return has
 }
 
-// shared are hosts on which everybody can lay a page, a form or a file of their own, or a short link to one, and hosts
-// that other pages need. Each one counts with and without www. Those that give everybody a name of their own (github.io,
-// pages.dev) are in the list of public suffixes.
+// shared are more of them: short links, pages for links and stores, on which everybody can lay something of his own.
 var shared = func() map[string]bool {
 	all := map[string]bool{}
 	for _, host := range strings.Fields(`
-		google.com google.it google.am docs.google.com drive.google.com sites.google.com forms.google.com
-		script.google.com translate.google.com accounts.google.com apis.google.com calendar.google.com cse.google.com
-		lookerstudio.google.com meet.google.com storage.cloud.google.com syndicatedsearch.goog share.google forms.gle
-		goo.gl maps.app.goo.gl storage.googleapis.com firebasestorage.googleapis.com notifications.googleapis.com
-		googletagmanager.com ad.doubleclick.net googleads.g.doubleclick.net adclick.g.doubleclick.net
-		youtube.com youtu.be
-		microsoft.com login.microsoftonline.com forms.office.com forms.microsoft.com forms.cloud.microsoft
-		sway.cloud.microsoft onedrive.live.com teams.live.com 1drv.ms bing.com th.bing.com aka.ms
-		github.com raw.githubusercontent.com gist.github.com gitlab.com bitbucket.org
-		dropbox.com dl.dropboxusercontent.com wetransfer.com we.tl mega.nz mediafire.com gofile.io sendspace.com
-		limewire.com streamable.com gyazo.com gravatar.com
-		facebook.com l.facebook.com m.facebook.com instagram.com l.instagram.com linkedin.com lnkd.in twitter.com x.com
-		t.co reddit.com discord.com cdn.discordapp.com tiktok.com pinterest.com br.pinterest.com t.me telegra.ph
-		teletype.in wa.me api.whatsapp.com vk.com vk.ru vk.cc vkontakte.ru yandex.ru clck.ru baidu.com
-		medium.com issuu.com notion.so notion.site canva.com evernote.com trello.com airtable.com padlet.com coda.io
-		quip.com framer.com docsend.com scribehow.com slidesgo.com miricanvas.com docs.zoom.us
-		acrobat.adobe.com assets.adobe.com express.adobe.com new.express.adobe.com indd.adobe.com postoffice.adobe.com
-		na4.documents.adobe.com
-		surveymonkey.com jotform.com form.jotform.com eu.jotform.com app.jotform.com typeform.com share.hsforms.com
-		share-eu1.hsforms.com share-na2.hsforms.com
-		web.archive.org archive.org ipfs.io dweb.link cloudflare-ipfs.com gateway.pinata.cloud
-		linktr.ee about.me taplink.cc bio.site linkin.bio lynk.id campsite.bio flow.page linqapp.com msha.ke
-		bit.ly tinyurl.com is.gd v.gd cutt.ly rb.gy rebrand.ly ow.ly buff.ly shorturl.at t.ly s.id tiny.cc qrco.de
-		hubs.ly tr.ee goo.su surl.li reurl.cc u.to conta.cc did.li zpr.io q-r.to qr-codes.io scanned.page l.ead.me
-		l.wl.co flowcode.com mandrillapp.com awin1.com
-		amazon.com apple.com paypal.com robinhood.com wikipedia.org en.wikipedia.org`) {
+		syndicatedsearch.goog maps.app.goo.gl storage.googleapis.com firebasestorage.googleapis.com
+		notifications.googleapis.com miricanvas.com dweb.link cloudflare-ipfs.com gateway.pinata.cloud linqapp.com
+		did.li zpr.io q-r.to qr-codes.io scanned.page l.wl.co`) {
 		all[host] = true
 	}
 	return all
 }()
 
-// hostOf is the host of an address as a computer asks for it, or nothing where it is not to be closed.
+// mostUsed are names that so many people use that no list closes them. No fraud gets there by itself: most other sites
+// link to them, from as many networks as there are.
+//
+//go:embed most-used.txt
+var mostUsedText string
+
+var mostUsed = sync.OnceValue(func() map[string]bool {
+	all := make(map[string]bool, 50_000)
+	for line := range strings.Lines(mostUsedText) {
+		if !strings.HasPrefix(line, "#") {
+			all[strings.TrimPrefix(strings.TrimSpace(line), "www.")] = true
+		}
+	}
+	return all
+})
+
+// google says whether a name is Google's, in any of its countries: google.fr, google.co.kr, google.com.hk.
+var google = regexp.MustCompile(`^google\.(com|(com?\.)?[a-z]{2})$`).MatchString
+
+// hostOf is the host of an address as a computer asks for it, and nothing where there is none.
 func hostOf(address string) string {
+	host, _ := split(address)
+	return host
+}
+
+// split says too whether the address is the host's own front page. A name alone is that.
+func split(address string) (host string, front bool) {
 	if !strings.Contains(address, "://") {
 		address = "//" + address // a name alone
 	}
 	u, err := url.Parse(address)
 	if err != nil {
-		return ""
+		return "", false
 	}
-	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	host = strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if ascii, err := idna.ToASCII(host); err == nil {
+		host = ascii
+	}
+	return host, strings.Trim(u.Path, "/") == "" && u.RawQuery == "" && u.Fragment == ""
+}
+
+// closes is the host that an address on a list closes, or nothing. One bad page does not close to everybody what many use:
+// not a name that many use, and a host below one only when its front page is reported, because there each host can be
+// somebody else's (evil.weebly.com) and can be their own (app.hubspot.com).
+func closes(address string) string {
+	host, front := split(address)
 	// It has no suffix, and the list of those would say that it is one.
 	if _, err := netip.ParseAddr(host); err == nil {
 		return host
 	}
-	if ascii, err := idna.ToASCII(host); err == nil {
-		host = ascii
-	}
-	if suffix, _ := publicsuffix.PublicSuffix(host); suffix == host || shared[strings.TrimPrefix(host, "www.")] {
+	name := strings.TrimPrefix(host, "www.")
+	domain, err := publicsuffix.EffectiveTLDPlusOne(name)
+	switch {
+	case host == "", mostUsed()[name], shared[name], google(name), google(domain): // no list closes these
+		return ""
+	case err != nil: // github.io, com
+		return ""
+	case mostUsed()[domain] && !front:
 		return ""
 	}
 	return host

@@ -408,8 +408,8 @@ func TestTheListsCloseTheHostTheProxyAsksFor(t *testing.T) {
 		t.Cleanup(srv.Close)
 		return srv.URL
 	}
-	pt := phishtank.New(phishtank.Options{Least: 1, FeedURL: serve(`[{"url":"https://login.evil.example/a/page"},{"url":"https://docs.google.com/forms/d/x"}]`)})
-	dl := destroylist.New(destroylist.Options{Least: 1, FeedURL: serve("# Destroylist | 2027-01-01 20:15 UTC\nwallet.example\nbit.ly\n")})
+	pt := phishtank.New(phishtank.Options{Least: 1, FeedURL: serve(`[{"url":"https://login.evil.example/a/page"},{"url":"https://docs.google.com/forms/d/x"},{"url":"https://www.google.fr/amp/s/x"},{"url":"https://www.messenger.com/"}]`)})
+	dl := destroylist.New(destroylist.Options{Least: 1, FeedURL: serve("# Destroylist | 2027-01-01 20:15 UTC\nwallet.example\nbit.ly\nwww.booking.com\n")})
 	for _, load := range []func(context.Context) error{pt.Refresh, dl.Refresh} {
 		if err := load(t.Context()); err != nil {
 			t.Fatal(err)
@@ -420,7 +420,7 @@ func TestTheListsCloseTheHostTheProxyAsksFor(t *testing.T) {
 		"login.evil.example": "phishtank_listed", "wallet.example": "destroylist_listed", "WALLET.example.": "destroylist_listed",
 		"good.example": "allow",
 		// Many people have a page there, and one of them is bad.
-		"docs.google.com": "allow", "bit.ly": "allow",
+		"docs.google.com": "allow", "bit.ly": "allow", "www.google.fr": "allow", "www.messenger.com": "allow", "www.booking.com": "allow",
 	} {
 		r, err := s.CheckUrl(t.Context(), connect.NewRequest(&antiabusev1.CheckUrlRequest{Url: "https://" + host + ":443/"}))
 		if err != nil || r.Msg.Verdict.Reason != want {

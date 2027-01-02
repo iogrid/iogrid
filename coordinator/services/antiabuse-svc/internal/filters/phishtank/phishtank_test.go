@@ -11,7 +11,7 @@ import (
 )
 
 const sampleFeed = `[
-  {"url": "https://malicious.example.com/login"},
+  {"url": "https://malicious.example/login"},
   {"url": "http://evil.test/phish"},
   {"url": "HTTPS://Mixed.Case.Example/"}
 ]`
@@ -32,7 +32,7 @@ func TestRefreshAndLookup(t *testing.T) {
 	}
 
 	// Exact match
-	r := b.CheckURL(context.Background(), "https://malicious.example.com/login")
+	r := b.CheckURL(context.Background(), "https://malicious.example/login")
 	if !r.Match {
 		t.Errorf("expected match for known phish URL; got %+v", r)
 	}
@@ -77,8 +77,8 @@ func TestDisable_ShortCircuits(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.Disable()
-	r := b.CheckURL(context.Background(), "https://malicious.example.com/login")
-	if r.Match || b.CheckDomain(context.Background(), "malicious.example.com").Match {
+	r := b.CheckURL(context.Background(), "https://malicious.example/login")
+	if r.Match || b.CheckDomain(context.Background(), "malicious.example").Match {
 		t.Errorf("disabled backend should never match")
 	}
 }

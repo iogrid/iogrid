@@ -32,9 +32,18 @@ a single feed outage cannot collapse the whole pipeline.
 
 The proxy asks for a host and never for a page, so PhishTank and
 Destroylist close whole hosts, each one exactly as it is written there.
-A host that many people use for themselves (a file store, a shortener of
-links) stays open, because one bad page would close it to everybody
-(`shared` in `internal/filters/hosts.go`).
+What many people use stays open, because one bad page would close it to
+everybody (`closes` in `internal/filters/hosts.go`):
+
+- the 50,000 names to which most other sites link, with and without `www.`
+  (`internal/filters/most-used.txt`: the first rows of the
+  [Majestic Million](https://majestic.com/reports/majestic-million), CC BY 3.0;
+  its first lines say how it is made anew), and Google in every country;
+- a host below such a name, as long as only a page on it is reported. When
+  its front page is, it is closed: `evil.weebly.com` is somebody else's;
+- a dozen short links and stores that are not among them (`shared`).
+
+Whoever knows the page itself is still told of that one.
 
 An answer with fewer hosts than a list has at least is not that list: the
 one from before stays, and the log says so each hour. While there is none
