@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -17,7 +18,8 @@ func (d *CreditDeps) mountAI(r chi.Router) {
 }
 
 // beginAI holds the units: 200, also when it is repeated. "free" says that nothing was held and nothing is
-// to be ended, because it is the caller's own computer.
+// to be ended, because it is the caller's own computer. Beside them leave_units have to be free, which are not held. A
+// call that nobody ends is given up after hold_minutes, for nothing.
 func (d *CreditDeps) beginAI(w http.ResponseWriter, r *http.Request) {
 	id, ok := buildID(w, r)
 	var in struct {
@@ -28,6 +30,8 @@ func (d *CreditDeps) beginAI(w http.ResponseWriter, r *http.Request) {
 		OwnerID     uuid.UUID  `json:"owner_user_id"`
 		OrderedBy   *uuid.UUID `json:"ordered_by"` // left out when nobody knows whose key it is
 		Units       int        `json:"units"`
+		LeaveUnits  int        `json:"leave_units"`  // left out: none
+		HoldMinutes int        `json:"hold_minutes"` // left out: 30
 	}
 	if !ok || !read(w, r, &in) {
 		return
@@ -37,9 +41,14 @@ func (d *CreditDeps) beginAI(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "workspace_id, api_key, run_id, provider_id, owner_user_id and units (1 to 32767) are needed"+plainly)
 		return
 	}
+	after := time.Duration(in.HoldMinutes) * time.Minute
+	if in.LeaveUnits < 0 || in.LeaveUnits > ledger.MaxAIUnits || in.HoldMinutes != 0 && (after < ledger.LeastAILost || after > ledger.MostAILost) {
+		badRequest(w, "leave_units are 0 to 32767, and hold_minutes 30 to 360")
+		return
+	}
 	free, err := d.Ledger.BeginAI(r.Context(), ledger.AICall{
 		ID: id, Workspace: in.WorkspaceID, APIKey: in.APIKey, Run: in.RunID, Provider: in.ProviderID, Owner: in.OwnerID,
-		OrderedBy: in.OrderedBy, Units: in.Units,
+		OrderedBy: in.OrderedBy, Units: in.Units, Leave: in.LeaveUnits, LostAfter: after,
 	})
 	d.answer(w, r, map[string]bool{"free": free}, err)
 }
