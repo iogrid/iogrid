@@ -226,7 +226,7 @@ sudo stat -f '%i %z %N' "${downloads[@]}" >"$made/downloads"
 sudo shasum -a 256 "${downloads[@]}" >"$made/sums"
 keep=iphone,models
 if sudo test -s "$state/cert.pem"; then keep=$keep,settings; else skip "the settings stay: this Mac is in no account"; fi
-identity() { sudo shasum -a 256 "$state/key.pem" 2>/dev/null | cut -d ' ' -f 1; }
+identity() { sudo shasum -a 256 "$state/key.pem" 2>/dev/null | cut -d ' ' -f 1 || true; }
 its_identity=$(identity)
 "$P" parts sizes || true
 for what in iphone models; do
