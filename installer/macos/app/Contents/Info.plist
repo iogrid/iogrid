@@ -10,6 +10,8 @@
     <string>ioGrid</string>
     <key>CFBundleExecutable</key>
     <string>iogridd-statusbar</string>
+    <key>CFBundleIconFile</key>
+    <string>ioGrid</string>
     <key>CFBundleIdentifier</key>
     <string>org.iogrid.statusbar</string>
     <key>CFBundleInfoDictionaryVersion</key>
