@@ -79,7 +79,7 @@ func newTrial(t *testing.T) *trial {
 			defer k.mu.Unlock()
 			k.said = append(k.said, fmt.Sprint(what...))
 		},
-		Patience: 2 * time.Second, First: 200 * time.Millisecond, Every: time.Hour,
+		Patience: 2 * time.Second, First: 200 * time.Millisecond, Every: time.Hour, Ask: 100 * time.Millisecond,
 	}
 	k.write(k.Program, good("0.2.0"))
 	t.Cleanup(func() {
@@ -267,5 +267,49 @@ func TestAVersionThatDoesNotStay(t *testing.T) {
 	k.until("0.2.1 0.2.1 0.2.1 0.2.0")
 	if k.noted("failed") != "0.2.1" {
 		t.Error("it is not noted")
+	}
+}
+
+func TestAVersionThatDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+	k := newTrial(t)
+	k.publish("0.2.1", says("0.2.1 on")+"rm $here/state\nwhile :; do sleep 0.05; done\n")
+	p, err := k.fetch(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.note("now", p.version)
+	k.First = time.Hour
+	k.run()
+	k.until("0.2.1 0.2.1 0.2.1 0.2.0")
+	if k.noted("failed") != "0.2.1" {
+		t.Error("it is not noted")
+	}
+}
+
+func TestThePauseBetweenTwoStarts(t *testing.T) {
+	now := time.Now()
+	var f falls
+	for i := range 60 {
+		f.add(now, now.Add(time.Second))
+		if i >= 4 && f.pause() != 30*time.Second || f.pause() < 2*time.Second {
+			t.Errorf("after %d ends it waits for %v", i+1, f.pause())
+		}
+	}
+	if f.add(now, now.Add(2*time.Minute)); f.pause() != 2*time.Second {
+		t.Errorf("after one that has stayed it waits for %v", f.pause())
+	}
+}
+
+func TestWhatEndsAgainAndAgainWithinAnHour(t *testing.T) {
+	now := time.Now()
+	var f falls
+	for _, c := range []struct {
+		after time.Duration
+		want  int
+	}{{2 * time.Minute, 1}, {20 * time.Minute, 2}, {50 * time.Minute, 3}, {70 * time.Minute, 3}, {3 * time.Hour, 1}} {
+		if f.add(now, now.Add(c.after)); len(f.hour) != c.want {
+			t.Errorf("after %v: %d within an hour, not %d", c.after, len(f.hour), c.want)
+		}
 	}
 }
