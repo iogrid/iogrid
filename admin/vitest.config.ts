@@ -13,7 +13,7 @@ export default defineConfig({
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
     // A test that hangs ends here. Five seconds are too few for a long one on a busy machine.
-    testTimeout: 30_000,
+    testTimeout: 20_000,
     hookTimeout: 30_000,
     include: ["src/**/*.test.{ts,tsx}"],
     exclude: ["node_modules/**", ".next/**"],

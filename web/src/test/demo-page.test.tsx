@@ -92,7 +92,7 @@ beforeEach(() => {
   localStorage.clear();
   size(1024, 768);
   Socket.all = [];
-  fetched.mockClear();
+  fetched.mockReset(); // also of an answer that a test which was cut has not used
   answer = () => json(201, started);
   vi.stubGlobal("fetch", fetched);
   vi.stubGlobal("WebSocket", Socket);
@@ -367,11 +367,14 @@ describe("on a phone the app has the whole screen", () => {
     Object.assign(document.documentElement, { requestFullscreen: ask });
   });
   afterEach(async () => {
-    const gone = (window.history.state as { demo?: boolean } | null)?.demo ? stepped() : undefined;
+    vi.useRealTimers();
+    const there = (window.history.state as { demo?: boolean } | null)?.demo;
+    const gone = stepped();
     cleanup();
-    await gone; // the entry in the history goes too
     for (const name of ["fullscreenEnabled", "fullscreenElement", "exitFullscreen"]) Reflect.deleteProperty(document, name);
     Reflect.deleteProperty(document.documentElement, "requestFullscreen");
+    // The entry in the history goes too. After a test that was cut it can stay: that holds up nobody, and never the clean-up of the whole file.
+    if (there) await Promise.race([gone, new Promise((done) => setTimeout(done, 1_000))]);
   });
   const begin = async (more: object = {}) => {
     open(`#${REFERENCE}`);
