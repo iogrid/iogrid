@@ -75,6 +75,7 @@ The words are those of the iPhone app; `iogrid-vpn` says the same.
 | `stopped` | We have stopped your VPN. Questions? Write to support@iogrid.org. |
 | `offline` | You are offline. Look at your network, then try again. |
 | `service_down` | ioGrid does not answer. Try again in a minute. |
+| `many_new` | Many are joining right now. Try again in a few minutes, or from another network. |
 | `no_way_beside` | The VPN cannot protect this computer. Another VPN or a firewall is in the way. Switch it off, then try again. |
 | `sign_in` | This network wants you to sign in first. You are not protected until then. After that the VPN goes on by itself. |
 | `other_person` | Another person has sat down at this computer, so the VPN has gone off. Switch it on if you want it. |
@@ -85,6 +86,8 @@ The words are those of the iPhone app; `iogrid-vpn` says the same.
 | `month_over` | The paid month is over. The next one counts here too, once it is paid. If it has a new code, enter that one. |
 | `taken_off` | This computer was taken off the month. To bring it back, enter the code again. |
 | `broken` | That did not work. Try once more. If it stays so, restart the computer. |
+
+`many_new` is the 503 `too_many_new` of our server ([the contract of the month](./vpn-month-v1.md)). Until a service knows it, it says `service_down`.
 
 As `error` come `not_allowed` and `not_understood`, after `places` also `offline`, `service_down` and `broken`, and after `month` and `month-off` these three and those of a month. A program that does not know a code treats it as `broken`.
 

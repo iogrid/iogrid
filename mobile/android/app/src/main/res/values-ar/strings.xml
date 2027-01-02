@@ -8,6 +8,7 @@
     <string name="looking_for_another_way">البحث عن طريق آخر</string>
     <string name="one_moment">لحظة من فضلك</string>
     <string name="stay_protected">تبقى محميًا في الطريق</string>
+    <string name="open_for_a_moment">غير محمي للحظة</string>
     <string name="protected_">محمي</string>
     <string name="not_protected">غير محمي في هذه اللحظة</string>
     <string name="through">عبر %1$s</string>
@@ -42,8 +43,14 @@
     <string name="no_entry">لا يوجد حاسوب أول الآن</string>
     <string name="stopped">أوقفنا خدمة VPN لديك</string>
     <string name="stopped_advice">لديك أسئلة؟ اكتب إلى support@iogrid.org.</string>
+    <string name="many_new">ينضم كثيرون الآن</string>
+    <string name="many_new_advice">حاول مجددًا بعد بضع دقائق، أو بدّل بين الـ Wi-Fi وبيانات الجوال.</string>
     <string name="suggested">مقترح</string>
     <string name="nearest_hub">أقرب مركز</string>
+    <string name="kind_home">منزل</string>
+    <string name="kind_datacenter">مركز بيانات</string>
+    <string name="kind_both">منزل ومركز بيانات</string>
+    <string name="who_needs_which">بعض المواقع لا تعمل إلا من منزل، أما غيرها فيكفيه مركز بيانات أيضًا.</string>
     <string name="favourites">المفضلة</string>
     <string name="recent">الأخيرة</string>
     <string name="found">النتائج</string>
@@ -77,6 +84,8 @@
     <string name="copied">تم النسخ</string>
     <string name="version">الإصدار</string>
     <string name="number_note">يسأل الدعم عن هذا الرقم. والـ VPN لا يعرف اسمك.</string>
+    <string name="privacy">الخصوصية</string>
+    <string name="delete_number">احذف رقمك</string>
     <string name="your_connection">اتصالك</string>
     <string name="all_through">كل شيء يمر عبر الـ VPN</string>
     <string name="in_at">الدخول عبر %1$s: الحاسوب في %2$s لا يرى عنوانك</string>
@@ -93,6 +102,7 @@
     <string name="welcome_no_name">بلا تسجيل ولا اسم ولا بريد</string>
     <string name="welcome_free">2 غيغابايت مجانًا كل شهر</string>
     <string name="welcome_no_list">لا يحتفظ ioGrid بقائمة بما تفتحه</string>
+    <string name="we_get">يحصل ioGrid على رقم يختلقه هذا التطبيق، وعن كل اتصال على الحاسوب والوقت والكمية. وبعد شهر لا يعود يعرف أي حاسوب كان.</string>
     <string name="start">ابدأ</string>
     <string name="globe_hint">الأماكن نفسها في القائمة أدناه.</string>
     <string name="free_this_month">المجاني هذا الشهر</string>
@@ -130,7 +140,7 @@
     <string name="double_">خصوصية إضافية</string>
     <string name="double_text">شبكتك الخاصة مشفّرة بالفعل. هذا يضيف محطة ثانية.</string>
     <string name="always_on">دائم التشغيل</string>
-    <string name="always_on_note">إذا توقف التطبيق من تلقاء نفسه فلا يخرج شيء من هاتفك في الثواني القليلة حتى تعود الشبكة. عند بدء تشغيل الهاتف أو تحديث التطبيق لا يضمن ذلك إلا Android: انقر هناك رمز الترس بجانب ioGrid VPN وشغّل الخيارين.</string>
+    <string name="always_on_note">إذا انقطع الـ VPN فلا يخرج شيء من هاتفك حتى يعود. لا يستطيع التطبيق ضمان ذلك عند بدء تشغيل الهاتف، وعند تحديث التطبيق، وحين يُنهي Android التطبيق كله (دقيقة أو أكثر، وقد يبقى الإشعار يقول «محمي»)، وللحظة حين تغيّر ما يُحظر. أما Android فيستطيع: انقر هناك رمز الترس بجانب ioGrid VPN وشغّل الخيارين.</string>
     <string name="add_tile">أضف زرًا إلى الإعدادات السريعة</string>
     <string name="welcome_note">عند أول اتصال يسألك Android هل يُسمح لـ ioGrid بإعداد VPN. اختر «موافق».</string>
     <string name="nothing_found">لا يوجد مكان بهذا الاسم</string>

@@ -100,6 +100,7 @@ func bootGuarded(t *testing.T, validator APIKeyValidator, serviceToken string) g
 	access.Traffic = g.traffic
 	access.Months = paidMonths{}
 	access.Stops = g.stops
+	access.UsedUp = func() []UsedUp { return nil }
 	if validator != nil {
 		v := twoKeys{keyOne: g.one, keyTwo: g.two, madeBy + keyTwo: g.maker}
 		validator, access.Customers = v, v
@@ -196,8 +197,8 @@ func TestGuard_EveryRouteRefusesTheWrongCaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 30 {
-		t.Errorf("%d routes checked, want 30: add the new route's caller to guard.go and to this test", n)
+	if n != 31 {
+		t.Errorf("%d routes checked, want 31: add the new route's caller to guard.go and to this test", n)
 	}
 	s, err := g.st.GetSession(context.Background(), g.session)
 	if err != nil || s.TerminatedAt != nil || s.BytesIn != 0 || s.ProviderWgPublicKey != "" || s.CustomerWgPublicKey != "customer-key" {

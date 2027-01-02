@@ -6,6 +6,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val builtFor = providers.gradleProperty("processors").map { it.split(',') }.orElse(listOf("arm64-v8a", "x86_64"))
+
 android {
     namespace = "io.iogrid.vpn"
     compileSdk = 37
@@ -18,6 +20,16 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
+        // A library brings files for others too. A phone with such a processor would take the app, and it ends there without our engine.
+        ndk { abiFilters.addAll(builtFor.get()) }
+    }
+
+    // Where the app comes from. "store": a store brings newer versions. "page": our own page, and the app looks there for a newer one
+    // (src/page), which needs a right that a store does not give.
+    flavorDimensions += "from"
+    productFlavors {
+        create("store") { dimension = "from" }
+        create("page") { dimension = "from" }
     }
 
     buildTypes {
@@ -99,11 +111,21 @@ abstract class World @Inject constructor(private val files: FileSystemOperations
 val engine = tasks.register<Engine>("engine") {
     val shared = rootDir.resolve("../ios/vendor/wireguard-apple-swift6/Sources/WireGuardKitGo")
     sources.from(fileTree(rootDir.resolve("engine")), fileTree(shared) { include("**/*.go", "go.mod", "go.sum") })
-    processors = providers.gradleProperty("processors").map { it.split(',') }.orElse(listOf("arm64-v8a", "x86_64"))
+    processors = builtFor
     script = rootDir.resolve("engine/build.sh")
     kit = androidComponents.sdkComponents.ndkDirectory
     work = layout.buildDirectory.dir("engine")
 }
+
+/** What lies on our page beside the package, for newer/Newer.kt. */
+val list = tasks.register("list") {
+    val text = """{"code":${android.defaultConfig.versionCode},"sdk":${android.defaultConfig.minSdk}}""" + "\n"
+    val file = layout.buildDirectory.file("outputs/iogrid-vpn-android.json")
+    inputs.property("text", text)
+    outputs.file(file)
+    doLast { file.get().asFile.writeText(text) }
+}
+tasks.matching { it.name == "assemblePageRelease" }.configureEach { dependsOn(list) }
 
 val world = tasks.register<World>("world") {
     sources.from(rootDir.resolve("../iphone/Common/land.bin"), rootDir.resolve("../iphone/Common/zones.txt"))

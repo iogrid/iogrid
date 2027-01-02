@@ -47,6 +47,11 @@ export function macVpnDownloadUrl(): string {
   return pressedOn("IOGRID_MAC_VPN_DOWNLOAD_URL");
 }
 
+/** The same of the app for Android without a store (mobile/android). */
+export function androidVpnDownloadUrl(): string {
+  return pressedOn("IOGRID_ANDROID_VPN_DOWNLOAD_URL");
+}
+
 /** And of the one for Windows (installer/windows/vpn). */
 export function windowsVpnDownloadUrl(): string {
   return pressedOn("IOGRID_WINDOWS_VPN_DOWNLOAD_URL");

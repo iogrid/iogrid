@@ -266,6 +266,7 @@ of_vpn fail "a paid month that it writes down" 'lets the edge write down api.iog
 of_vpn fail "who is taken off a month, written down" 'lets the edge write down api.iogrid.org/v1/vpn/months/take-off' "$api"' && Path(`/v1/vpn/months/take-off`)'
 of_vpn fail "what a customer has, beside his connections" 'lets the edge write down api.iogrid.org/v1/vpn/customers/a/plan' "$api"' && PathRegexp(`^/v1/vpn/customers/[^/]+/(plan|sessions)$`)'
 of_vpn pass "his connections alone" ", 0 wrong" "$api"' && PathRegexp(`^/v1/vpn/customers/[^/]+/sessions$`)'
+of_vpn fail "whose number is deleted, written down" 'lets the edge write down api.iogrid.org/v1/vpn/forget' "$api"' && Path(`/v1/vpn/forget`)'
 written fail "a middleware that is in no file" "through late, which may change the path behind this check, or is in no file" "$built"' && Path(`/v1/builds`)' '' late
 for both in 'rateLimit: {average: 10}=stripPrefix: {prefixes: [/v1]}' 'stripPrefix: {prefixes: [/v1]}=rateLimit: {average: 10}'; do
   written fail "two middlewares of one name, first ${both%%:*}" "leads to a service through late, which may change the path" \

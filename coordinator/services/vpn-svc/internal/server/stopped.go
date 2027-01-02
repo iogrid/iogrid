@@ -49,9 +49,9 @@ const whyIsOnTheWebsite = "Whoever we have stopped reads why on iogrid.org, afte
 
 // asRead is a stop as whoever has a key reads it. Everybody who works in a workspace has its keys, so why it was stopped is
 // for its owner alone, on the website: see stoppedVPN in gateway-bff. A phone without an account has only this place to
-// read it, and nobody else has its number, which is made from the 16 digits and so is a UUID of version 5.
+// read it, and nobody else has its number.
 func asRead(customer uuid.UUID, is store.Stop) store.Stop {
-	if customer.Version() != 5 {
+	if !store.IsNumber(customer) {
 		is.Reason = whyIsOnTheWebsite
 	}
 	return is
