@@ -16,16 +16,38 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     private(set) var window: NSWindow?
     private var watch: Set<AnyCancellable> = []
     private var clock: Timer?
+    /// While the person uninstalls ioGrid the window shows nothing else.
+    private(set) var removal: Removal?
     /// With true when it opens.
     var turned: (Bool) -> Void = { _ in }
+    /// ioGrid is not on this Mac any more, and then the person has read so.
+    var gone: () -> Void = {}
+    var quit: () -> Void = {}
 
     init(vpn: VPN, account: Account, parts: Parts, ways: PanelWays, stands: Bool = false) {
         (self.vpn, self.account, self.parts, self.ways, self.stands) = (vpn, account, parts, ways, stands)
     }
 
+    var isGone: Bool { removal?.step == .done }
+
+    func uninstall(_ new: Removal? = nil) {
+        guard removal == nil else { return open() }
+        let removal = new ?? Removal(helper: parts.helper, account: account)
+        self.removal = removal
+        // A new window has it from the start.
+        if let window { fill(window, isIn: account.isSignedIn) }
+        open()
+        removal.$step.sink { [weak self] in if $0 == .done { self?.gone() } }.store(in: &watch)
+    }
+
+    private func stay() {
+        removal = nil
+        if let window { fill(window, isIn: account.isSignedIn) }
+    }
+
     /// nil: the page where the person has been.
     func open(_ page: Page? = nil) {
-        if let page { router.page = page }
+        if let page, removal == nil { router.page = page }
         let isNew = window == nil
         let window = self.window ?? make()
         self.window = window
@@ -52,7 +74,7 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
         if !stands { window.setFrameAutosaveName("ioGrid") }
         fill(window, isIn: account.isSignedIn)
         account.$step.map { if case .signedIn = $0 { return true } else { return false } }.removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
-            .sink { [weak self, weak window] in if let self, let window { self.fill(window, isIn: $0) } }.store(in: &watch)
+            .sink { [weak self, weak window] in if let self, let window, self.removal == nil { self.fill(window, isIn: $0) } }.store(in: &watch)
         router.$page.dropFirst().sink { [weak self, weak window] in if let self, let window { self.dress(window, $0) } }.store(in: &watch)
         return window
     }
@@ -66,7 +88,10 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
 
     private func fill(_ window: NSWindow, isIn: Bool) {
         let frame = window.frame
-        if isIn {
+        if let removal {
+            window.toolbar = nil
+            window.contentViewController = host(Wizard(removal: removal, cancel: { [weak self] in self?.stay() }, quit: { [weak self] in self?.quit() }))
+        } else if isIn {
             let split = NSSplitViewController()
             let side = NSSplitViewItem(sidebarWithViewController: host(Sidebar(router: router, parts: parts)))
             side.canCollapse = false
@@ -83,7 +108,7 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
             router.page = .vpn
         }
         window.setFrame(frame, display: true)
-        dress(window, isIn ? router.page : .vpn)
+        dress(window, isIn && removal == nil ? router.page : .vpn)
     }
 
     /// The globe goes up to the edge, and the other pages have their name there.
@@ -96,7 +121,12 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.sidebarTrackingSeparator] }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.sidebarTrackingSeparator] }
 
+    /// What has begun goes on to its end.
+    func windowShouldClose(_ sender: NSWindow) -> Bool { removal?.isWorking != true }
+
     func windowWillClose(_ notification: Notification) {
+        if isGone { return quit() }
+        removal = nil
         clock?.invalidate()
         watch = []
         window = nil
@@ -114,7 +144,7 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
 
 enum MainMenu {
     @MainActor
-    static func make(for target: NSObject, about: Selector) -> NSMenu {
+    static func make(for target: NSObject, about: Selector, uninstall: Selector) -> NSMenu {
         let all = NSMenu()
         func menu(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
             let menu = NSMenu(title: title)
@@ -127,10 +157,10 @@ enum MainMenu {
             item.keyEquivalentModifierMask = more.union(.command)
             return item
         }
-        let aboutItem = item("About ioGrid", about)
-        aboutItem.target = target
+        let own = [item("About ioGrid", about), item("Uninstall ioGrid…", uninstall)]
+        own.forEach { $0.target = target }
         _ = menu("ioGrid", [
-            aboutItem, .separator(),
+            own[0], .separator(), own[1], .separator(),
             item("Hide ioGrid", #selector(NSApplication.hide(_:)), "h"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", .option),
             item("Show All", #selector(NSApplication.unhideAllApplications(_:))), .separator(),

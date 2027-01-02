@@ -32,6 +32,17 @@ The service fetches its next version by itself
 ([ADR 0035](../../../docs/adr/0035-the-vpn-takes-its-next-version-itself.md)). When it has, "Updated" stands in the panel for a
 minute, the first time that it is open. The app keeps the version that was seen in its own preferences.
 
+**This Mac** (`Parts.swift`, `MacPage.swift`): what the Mac can do for others, a switch for each part that somebody can use today.
+The page is not there while that is nothing. The app starts the program of the VPN service with `parts …`
+([the answers](../../../docs/contracts/earn-computer-v1.md)) and shows what it says. What the person agrees to comes from there
+too, and is shown each time that a part goes on. Only adding the whole ioGrid and the uninstall need root: `osascript` asks for
+the password then. This Mac joins the account with a permission of our server that counts once; it goes over standard input,
+because everybody on a Mac can read a command line. Signing out of this Mac switches all parts off first.
+
+**The uninstall** (`Uninstall.swift`): choose what may stay, confirm, done. Without anything that could stay it begins with the
+question. After it the app ends the key of this Mac at our server, forgets the session, says that it is done, and takes its own
+LaunchAgent out of launchd when it ends.
+
 The app talks to the service over `/var/run/iogrid-vpn.sock`, one line of JSON each way (`VPN.swift`): `status`, `places`,
 `on` with a place, `off`, `sign-in` with a key, `sign-out`.
 

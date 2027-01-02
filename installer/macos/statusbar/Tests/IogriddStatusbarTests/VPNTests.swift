@@ -229,11 +229,6 @@ final class VPNTests: Trial {
         try look("off-again")
     }
 
-    func testMacOSUnderstandsTheRemoval() {
-        var wrong: NSDictionary?
-        XCTAssertEqual(NSAppleScript(source: VPNService.removal)?.compileAndReturnError(&wrong), true, "\(wrong ?? [:])")
-    }
-
     // MARK: pictures
 
     @MainActor

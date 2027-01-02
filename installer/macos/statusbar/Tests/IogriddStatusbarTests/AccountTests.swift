@@ -231,6 +231,18 @@ final class AccountTests: Trial {
         XCTAssertNil(it.drawer.data)
     }
 
+    /// The service is gone already then.
+    @MainActor
+    func testIoGridGoesFromThisMac() throws {
+        let it = try setting()
+        it.vpn.isThere = false
+        it.service.terminate()
+        done { await it.account.leave() }
+        XCTAssertEqual(provoke(it.server), [], "its key has ended")
+        XCTAssertNil(it.drawer.data)
+        XCTAssertFalse(it.account.isSignedIn)
+    }
+
     @MainActor
     func testAnotherDeviceIsSignedOut() throws {
         let it = try setting()

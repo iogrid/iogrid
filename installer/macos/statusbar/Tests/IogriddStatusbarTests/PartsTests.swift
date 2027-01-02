@@ -168,6 +168,96 @@ final class PartsTests: Trial {
         XCTAssertEqual(say("do shell script \"echo '{\\\"step\\\":\\\"fetch\\\"}'; echo '{}'\""), "done")
     }
 
+    // MARK: the uninstall
+
+    private func removed() -> String? { kept()["removed"] as? String }
+
+    @MainActor
+    func testUninstallAndKeepSome() throws {
+        let helper = try begin(["whole": true, "there": ["iphone", "models"], "on": ["iphone"]]), account = try person()
+        let removal = Removal(helper: helper, account: account)
+        XCTAssertNil(removal.items)
+        done { await removal.look() }
+        XCTAssertEqual(removal.items?.map(\.id), ["iphone", "models", "settings"])
+        XCTAssertEqual(removal.goes.count, 3, "until he says otherwise")
+        removal.isKeeping = true
+        XCTAssertEqual(removal.stays.count, 3)
+        removal.kept.remove("models")
+        removal.goOn()
+        XCTAssertEqual(removal.step, .confirm)
+        XCTAssertEqual(removal.goes.map(\.name), ["AI models"])
+        XCTAssertEqual(removal.freed, 5_048_000_000)
+        removal.goBack()
+        XCTAssertEqual(removal.step, .choose)
+        done { await removal.remove() }
+        XCTAssertNil(removed(), "not before the person has confirmed it")
+        removal.goOn()
+        done { await removal.remove() }
+        XCTAssertEqual(removal.step, .done)
+        XCTAssertEqual(removed(), "remove --keep iphone,settings")
+        XCTAssertEqual(kept()["there"] as? [String], ["iphone"])
+        XCTAssertFalse(account.isSignedIn)
+    }
+
+    @MainActor
+    func testUninstallEverything() throws {
+        let removal = Removal(helper: try begin(["whole": true, "there": ["iphone"]]), account: try person())
+        done { await removal.look() }
+        removal.goOn()
+        done { await removal.remove() }
+        XCTAssertEqual(removed(), "remove --forget")
+    }
+
+    @MainActor
+    func testAnUninstallThatDoesNotHappen() throws {
+        let account = try person(), helper = try begin(["whole": true, "refuse": ["remove": "broken"]])
+        let removal = Removal(helper: helper, account: account)
+        done { await removal.look() }
+        removal.goOn()
+        done { await removal.remove() }
+        XCTAssertEqual(removal.wrong, "That did not work, and ioGrid is still here. Try again.")
+        XCTAssertEqual(removal.step, .confirm)
+        XCTAssertTrue(account.isSignedIn)
+
+        // The person has closed the password question.
+        let second = Removal(helper: Helper(program: helper.program, asRoot: { _, _, _ in ["/usr/bin/osascript", "-e", "error number -128"] }), account: account)
+        done { await second.look() }
+        second.goOn()
+        done { await second.remove() }
+        XCTAssertEqual(second.wrong, "")
+        XCTAssertEqual(second.step, .confirm)
+
+        // With nothing to choose it begins with the question.
+        let third = Removal(helper: Helper(program: "/nowhere"), account: account)
+        done { await third.look() }
+        XCTAssertEqual(third.step, .confirm)
+        XCTAssertFalse(third.hasChoice)
+    }
+
+    @MainActor
+    func testTheWizardIsInTheWindow() throws {
+        let helper = try begin(["whole": true]), account = try person(), vpn = VPN(here: athens, places: places, status: status())
+        let window = MainWindow(vpn: vpn, account: account, parts: Parts(helper: helper), ways: PanelWays(), stands: true)
+        var ends: [String] = []
+        window.gone = { ends.append("gone") }
+        window.quit = { ends.append("quit") }
+        window.open()
+        let real = try XCTUnwrap(window.window)
+        XCTAssertTrue(real.contentViewController is NSSplitViewController)
+        window.uninstall()
+        XCTAssertTrue(window.window === real)
+        XCTAssertFalse(real.contentViewController is NSSplitViewController)
+        let removal = try XCTUnwrap(window.removal)
+        until("it knows what there is") { removal.items != nil }
+        removal.goOn()
+        done { await removal.remove() }
+        XCTAssertEqual(ends, ["gone"])
+        XCTAssertTrue(window.isGone)
+        XCTAssertFalse(real.contentViewController is NSSplitViewController, "it says so, also with nobody signed in")
+        real.performClose(nil)
+        until("and then the app ends") { ends == ["gone", "quit"] }
+    }
+
     // MARK: pictures
 
     @MainActor
@@ -189,6 +279,13 @@ final class PartsTests: Trial {
             ("mac-adding", Parts(helper: nobody, all: [internet, models, programs, iphone], work: Parts.Work(part: "", step: "fetch", done: 9_300_000, of: 15_000_000), busy: "iphone")),
             ("mac-refused", Parts(helper: nobody, all: [internet, models, programs, iphone], refused: ["iphone": "no_room"])),
         ]
+        let items = [Removal.Item(id: "iphone", name: "Downloads for iPhone apps", bytes: 91_000_000_000), Removal.Item(id: "models", name: "AI models", bytes: 5_200_000_000),
+                     Removal.Item(id: "settings", name: "Settings", bytes: 4096)]
+        func removal(_ step: Removal.Step, isKeeping: Bool, isWorking: Bool = false) -> Removal {
+            Removal(helper: nobody, account: account, step: step, items: items, always: 48_000_000, isKeeping: isKeeping, kept: ["iphone", "settings"], isWorking: isWorking)
+        }
+        let steps = [("choose", removal(.choose, isKeeping: false)), ("keep", removal(.choose, isKeeping: true)), ("confirm", removal(.confirm, isKeeping: true)),
+                     ("working", removal(.confirm, isKeeping: false, isWorking: true)), ("done", removal(.done, isKeeping: true))]
         func take(_ window: NSWindow, _ file: String) throws {
             RunLoop.main.run(until: Date().addingTimeInterval(0.7))
             try capture(window, file)
@@ -200,6 +297,14 @@ final class PartsTests: Trial {
                 let window = MainWindow(vpn: vpn, account: account, parts: parts, ways: PanelWays(), stands: true)
                 window.open(.mac)
                 try take(XCTUnwrap(window.window), "\(folder)/window-\(name)-\(scheme).png")
+            }
+            for (name, removal) in steps {
+                let window = MainWindow(vpn: vpn, account: account, parts: Parts(helper: nobody), ways: PanelWays(), stands: true)
+                window.uninstall(removal)
+                let real = try XCTUnwrap(window.window)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.7))
+                try capture(real, "\(folder)/window-uninstall-\(name)-\(scheme).png")
+                real.orderOut(nil)
             }
             let first = MainWindow(vpn: vpn, account: account, parts: Parts(helper: nobody, all: [models]), ways: PanelWays(), stands: true)
             first.open(.vpn)

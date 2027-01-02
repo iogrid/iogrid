@@ -345,6 +345,17 @@ final class Account: ObservableObject {
         forget()
     }
 
+    /// ioGrid goes from this Mac, and nothing of the person stays on it, also when our server does not answer.
+    func leave() async {
+        while isSettling { try? await Task.sleep(nanoseconds: 50_000_000) }
+        guard let session else { return }
+        isSettling = true
+        defer { isSettling = false }
+        if let device = session.device { try? await end(device) }
+        if let token = self.session?.refresh_token { _ = try? await server.ask("POST", "/v1/auth/sign-out", ["refresh_token": token]) }
+        forget()
+    }
+
     /// Another device.
     func signOut(_ device: Device) async {
         guard !isAsking else { return }
