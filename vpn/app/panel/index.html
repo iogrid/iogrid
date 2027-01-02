@@ -59,6 +59,10 @@
       <div class="bar" hidden><i></i></div>
     </div>
     <button id="to-month" class="line" hidden><span id="month-what"></span><span id="month-much"></span><svg class="go"><use href="#on"/></svg></button>
+    <div id="closed" class="small" hidden>
+      <p>Printers and disks here are closed. Is this your own network?</p>
+      <button id="settings" class="plain blue"><b>Choose “Private network” in the settings</b></button>
+    </div>
   </div>
   <a id="to-earning" href="https://iogrid.org/providers" target="_blank" rel="noopener noreferrer">Earn with this computer</a>
 </section>
@@ -82,6 +86,7 @@
     <button id="use" class="main" aria-disabled="true">Use the month here</button>
     <p class="small">The device that has the month shows its code: open the wallet there, and choose “Use this month on another device”.</p>
   </form>
+  <button id="forget" class="plain blue" hidden>Forget the month that is over</button>
   <div id="mine" hidden>
     <div class="amount">
       <p class="line"><span data-amount="what"></span><span data-amount="much"></span></p>

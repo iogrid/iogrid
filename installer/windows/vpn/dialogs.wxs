@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  What a person sees of the installer: one page with what the VPN is and "Agree and install", the bar, and one page that says
+  where the switch is. The pages that only go wrong are those of WiX.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+    <Fragment>
+        <UI Id="Dialogs">
+            <TextStyle Id="WixUI_Font_Normal" FaceName="Segoe UI" Size="8"/>
+            <TextStyle Id="WixUI_Font_Bigger" FaceName="Segoe UI" Size="12"/>
+            <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="9" Bold="yes"/>
+            <Property Id="DefaultUIFont" Value="WixUI_Font_Normal"/>
+
+            <DialogRef Id="ErrorDlg"/>
+            <DialogRef Id="FatalError"/>
+            <DialogRef Id="FilesInUse"/>
+            <DialogRef Id="MsiRMFilesInUse"/>
+            <DialogRef Id="PrepareDlg"/>
+            <DialogRef Id="ProgressDlg"/>
+            <DialogRef Id="ResumeDlg"/>
+            <DialogRef Id="UserExit"/>
+
+            <Dialog Id="StartDlg" Width="370" Height="270" Title="[ProductName]">
+                <Control Id="Install" Type="PushButton" X="212" Y="243" Width="84" Height="17" Default="yes" ElevationShield="yes"
+                         Text="Agree and &amp;install">
+                    <Publish Event="SpawnWaitDialog" Value="WaitForCostingDlg" Condition="CostingComplete = 1"/>
+                    <Publish Event="SpawnDialog" Value="OutOfDiskDlg" Condition="OutOfDiskSpace = 1"/>
+                    <Publish Event="EndDialog" Value="Return" Condition="OutOfDiskSpace &lt;&gt; 1"/>
+                </Control>
+                <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+                    <Publish Event="SpawnDialog" Value="CancelDlg"/>
+                </Control>
+                <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner"/>
+                <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0"/>
+                <Control Id="Title" Type="Text" X="15" Y="6" Width="300" Height="15" Transparent="yes" NoPrefix="yes"
+                         Text="{\WixUI_Font_Title}ioGrid VPN"/>
+                <Control Id="Under" Type="Text" X="15" Y="22" Width="300" Height="15" Transparent="yes" NoPrefix="yes"
+                         Text="Pick a place, and websites meet you there. 2 GB a month are free."/>
+                <Control Id="Words" Type="ScrollableText" X="15" Y="54" Width="340" Height="150" Sunken="yes" TabSkip="no">
+                    <Text SourceFile="words.rtf"/>
+                </Control>
+                <Control Id="Links" Type="Hyperlink" X="15" Y="213" Width="340" Height="12"
+                         Text="&lt;a href=&quot;https://iogrid.org/vpn#who-sees-what&quot;&gt;Who sees what&lt;/a&gt;     &lt;a href=&quot;https://iogrid.org/terms&quot;&gt;The terms of ioGrid&lt;/a&gt;"/>
+                <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0"/>
+            </Dialog>
+
+            <Dialog Id="OldDlg" Width="370" Height="270" Title="[ProductName]">
+                <!-- First, so that Windows marks the whole line already when the page opens. -->
+                <Control Id="Command" Type="Edit" X="15" Y="130" Width="340" Height="16" Property="UPDATECOMMAND"/>
+                <Control Id="Update" Type="PushButton" X="204" Y="243" Width="92" Height="17" Default="yes" Text="Open &amp;PowerShell">
+                    <Publish Property="POWERSHELL" Value="[System64Folder]WindowsPowerShell\v1.0\powershell.exe" Order="1"/>
+                    <Publish Event="DoAction" Value="OpenPowerShell" Order="2"/>
+                </Control>
+                <Control Id="Close" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Close">
+                    <Publish Event="EndDialog" Value="Exit"/>
+                </Control>
+                <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner"/>
+                <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0"/>
+                <Control Id="Title" Type="Text" X="15" Y="14" Width="300" Height="15" Transparent="yes" NoPrefix="yes"
+                         Text="{\WixUI_Font_Title}Update ioGrid first"/>
+                <Control Id="Why" Type="Text" X="15" Y="60" Width="340" Height="40" NoPrefix="yes"
+                         Text="ioGrid on this computer is an older version. It would have no internet while the VPN is on, and could not earn in that time."/>
+                <Control Id="How" Type="Text" X="15" Y="100" Width="340" Height="24" NoPrefix="yes"
+                         Text="Copy this line, click &quot;Open PowerShell&quot;, paste the line there and press Enter. Windows asks for your permission."/>
+                <Control Id="Then" Type="Text" X="15" Y="156" Width="340" Height="24" NoPrefix="yes"
+                         Text="When it has finished, close this window and open the installer of the VPN once more."/>
+                <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0"/>
+            </Dialog>
+            <Property Id="UPDATECOMMAND" Value="iwr -useb https://iogrid.org/install/win | iex"/>
+
+            <!-- The buttons set WixUI_InstallMode, for the page with the bar and for the last one: they do not see REMOVE. -->
+            <Dialog Id="ThereDlg" Width="370" Height="270" Title="[ProductName]">
+                <Control Id="Remove" Type="PushButton" X="236" Y="243" Width="60" Height="17" ElevationShield="yes" Text="&amp;Remove">
+                    <Publish Property="WixUI_InstallMode" Value="Remove" Order="1"/>
+                    <Publish Event="Remove" Value="ALL" Order="2"/>
+                    <Publish Event="EndDialog" Value="Return" Order="3"/>
+                </Control>
+                <Control Id="Repair" Type="PushButton" X="172" Y="243" Width="60" Height="17" ElevationShield="yes" Text="Re&amp;pair">
+                    <Publish Property="WixUI_InstallMode" Value="Repair" Order="1"/>
+                    <Publish Event="ReinstallMode" Value="amus" Order="2"/>
+                    <Publish Event="Reinstall" Value="ALL" Order="3"/>
+                    <Publish Event="EndDialog" Value="Return" Order="4"/>
+                </Control>
+                <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Default="yes" Cancel="yes" Text="Cancel">
+                    <Publish Event="EndDialog" Value="Exit"/>
+                </Control>
+                <Control Id="Banner" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner"/>
+                <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0"/>
+                <Control Id="Title" Type="Text" X="15" Y="14" Width="300" Height="15" Transparent="yes" NoPrefix="yes"
+                         Text="{\WixUI_Font_Title}ioGrid VPN is on this computer"/>
+                <Control Id="What" Type="Text" X="15" Y="60" Width="340" Height="40" NoPrefix="yes"
+                         Text="&quot;Remove&quot; switches the VPN off and takes it away with its sign. Then this computer goes out as it did before."/>
+                <Control Id="Forget" Type="CheckBox" X="15" Y="112" Width="340" Height="17" Property="FORGET" CheckBoxValue="1"
+                         Text="&amp;Also forget the number of this computer"/>
+                <Control Id="Month" Type="Text" X="27" Y="130" Width="328" Height="30" NoPrefix="yes"
+                         Text="The month that is paid now belongs to that number. For a later one you enter its code again, and the device that paid shows it."/>
+                <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0"/>
+            </Dialog>
+
+            <Dialog Id="DoneDlg" Width="370" Height="270" Title="[ProductName]">
+                <Control Id="Finish" Type="PushButton" X="304" Y="243" Width="56" Height="17" Default="yes" Cancel="yes" Text="&amp;Finish">
+                    <Publish Event="DoAction" Value="OpenSwitch" Order="1" Condition="OPENSWITCH = 1 AND NOT Installed"/>
+                    <Publish Event="EndDialog" Value="Return" Order="2"/>
+                </Control>
+                <Control Id="Open" Type="CheckBox" X="15" Y="243" Width="200" Height="17" Property="OPENSWITCH" CheckBoxValue="1" Hidden="yes"
+                         Text="&amp;Open ioGrid VPN" ShowCondition="NOT Installed"/>
+                <Control Id="Picture" Type="Bitmap" X="0" Y="0" Width="370" Height="234" TabSkip="no" Text="WixUI_Bmp_Dialog"/>
+                <Control Id="Title" Type="Text" X="135" Y="20" Width="220" Height="40" Transparent="yes" NoPrefix="yes" Hidden="yes"
+                         Text="{\WixUI_Font_Bigger}Look beside the clock" ShowCondition="NOT Installed"/>
+                <Control Id="Where" Type="Text" X="135" Y="60" Width="220" Height="50" Transparent="yes" NoPrefix="yes" Hidden="yes"
+                         Text="The sign of ioGrid is there now, a lightning bolt in a circle. Click it, choose a place and switch the VPN on."
+                         ShowCondition="NOT Installed"/>
+                <Control Id="Arrow" Type="Text" X="135" Y="115" Width="220" Height="50" Transparent="yes" NoPrefix="yes" Hidden="yes"
+                         Text="Windows puts a new sign behind the small arrow there. Drag it out to the clock, and it stays in sight."
+                         ShowCondition="NOT Installed"/>
+                <Control Id="Gone" Type="Text" X="135" Y="20" Width="220" Height="60" Transparent="yes" NoPrefix="yes" Hidden="yes"
+                         Text="{\WixUI_Font_Bigger}ioGrid VPN is gone from this computer"
+                         ShowCondition="Installed AND (REMOVE = &quot;ALL&quot; OR WixUI_InstallMode = &quot;Remove&quot;)"/>
+                <Control Id="Good" Type="Text" X="135" Y="20" Width="220" Height="60" Transparent="yes" NoPrefix="yes" Hidden="yes"
+                         Text="{\WixUI_Font_Bigger}ioGrid VPN is repaired"
+                         ShowCondition="Installed AND REMOVE &lt;&gt; &quot;ALL&quot; AND WixUI_InstallMode &lt;&gt; &quot;Remove&quot;"/>
+                <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0"/>
+            </Dialog>
+            <Property Id="OPENSWITCH" Value="1"/>
+
+            <ProgressText Action="EndSigns" Message="Ending the older switch"/>
+            <ProgressText Action="StartVpn" Message="Starting the service. The VPN is off until you switch it on"/>
+            <ProgressText Action="ShowSigns" Message="Showing the sign beside the clock"/>
+            <ProgressText Action="TakeVpn" Message="Switching the VPN off and taking it away"/>
+
+            <InstallUISequence>
+                <!-- "It was interrupted" is for an installation alone. -->
+                <Show Dialog="UserExit" OnExit="cancel" Condition="NOT Installed AND NOT (IOGRIDD AND NOT IOGRIDD_BESIDE_VPN)"/>
+                <Show Dialog="OldDlg" Before="LaunchConditions" Condition="NOT Installed AND IOGRIDD AND NOT IOGRIDD_BESIDE_VPN"/>
+                <Show Dialog="StartDlg" Before="ProgressDlg" Condition="NOT Installed"/>
+                <Show Dialog="ThereDlg" Before="StartDlg" Condition="Installed AND NOT RESUME AND NOT Preselected"/>
+                <Show Dialog="DoneDlg" OnExit="success"/>
+            </InstallUISequence>
+            <AdminUISequence>
+                <Show Dialog="DoneDlg" OnExit="success"/>
+            </AdminUISequence>
+        </UI>
+        <UIRef Id="WixUI_Common"/>
+
+        <!-- Both as the person who sits there. The page of PowerShell comes before Windows Installer knows any folder (error 2732 for
+             an action with Directory), so its program stands in a property. And it opens without the line: Microsoft Defender
+             stops a program that starts PowerShell with "iwr ... | iex". -->
+        <CustomAction Id="OpenPowerShell" Property="POWERSHELL" ExeCommand="-NoExit" Impersonate="yes" Return="asyncNoWait"/>
+        <CustomAction Id="OpenSwitch" Directory="INSTALLDIR" Impersonate="yes" Return="asyncNoWait"
+                      ExeCommand="&quot;[INSTALLDIR]iogrid-vpn-app.exe&quot;"/>
+    </Fragment>
+</Wix>

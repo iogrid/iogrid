@@ -90,6 +90,8 @@ h1 { font-size: 23px; line-height: 1.2; font-weight: 700; letter-spacing: .01em;
 #to-month.bad > :first-child { color: var(--trouble); }
 .bar { height: 5px; border-radius: 3px; margin-top: 7px; background: rgb(var(--veil) / .12); overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--lamp), var(--lamp-light)); }
+#closed { padding: 0 2px; }
+#closed .plain { padding: 2px 0; }
 #to-earning { align-self: center; color: var(--soft); font-size: 12px; padding: 4px 10px; margin: 11px 0; border-radius: 6px; }
 #to-earning:hover, .plain:hover { text-decoration: underline; }
 

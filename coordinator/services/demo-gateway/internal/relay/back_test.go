@@ -63,7 +63,7 @@ func (e *env) back(p *pod, line int) *end {
 	return d
 }
 
-// backToItsEnd is the same for a demo that is over: it may be sent away before it has said its second sentence.
+// backToItsEnd is the same for one that is not taken back: it may be sent away before it has said its second sentence.
 func (e *env) backToItsEnd(p *pod, line int) *end {
 	e.t.Helper()
 	d := e.deviceWith(p, secondKey)
@@ -186,7 +186,7 @@ func TestBack_NewerLineCounts(t *testing.T) {
 	d.closes("the first connection", wire.CloseReplaced)
 	e.shows(v, third, 2)
 	for _, line := range []int{2, 3} { // it was on its way for long, or somebody says it again
-		e.back(b, line).closes("an older one", wire.CloseReplaced)
+		e.backToItsEnd(b, line).closes("an older one", wire.CloseReplaced)
 	}
 	// And somebody who has only seen the first key.
 	e.gate.do(func() { e.gate.spent = false })

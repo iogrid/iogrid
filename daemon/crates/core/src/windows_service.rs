@@ -83,10 +83,13 @@ fn serve() -> Result<()> {
     let result = log_to_file(&state_dir)
         .and_then(|()| crate::runtime())
         .and_then(|rt| {
-            let result = rt.block_on(in_time(
-                crate::run_daemon(&state_dir, &cli, Some(stop)),
-                asked,
-            ));
+            let runs = async {
+                if let Err(e) = iogrid_routing::beside_vpn::begin().await {
+                    tracing::warn!(error = %e, "ioGrid stands still here while the VPN of this computer is on");
+                }
+                crate::run_daemon(&state_dir, &cli, Some(stop)).await
+            };
+            let result = rt.block_on(in_time(runs, asked));
             // For what still works in a thread of its own.
             rt.shutdown_timeout(Duration::from_secs(5));
             result

@@ -54,7 +54,7 @@ const asking = "ask"
 
 var errDismissed = errors.New("the person has closed the question for the administrator")
 
-type answer struct {
+type earnings struct {
 	Can       bool          `json:"can"`
 	Why       earn.Problem  `json:"why"`
 	There     bool          `json:"there"`
@@ -68,9 +68,9 @@ type answer struct {
 	Removable bool          `json:"removable"`
 }
 
-func (e *Earning) now(ctx context.Context) answer {
+func (e *Earning) now(ctx context.Context) earnings {
 	m, err := e.Daemon.Modules(ctx)
-	is := answer{There: err == nil, Can: true, Offers: []string{}, Ready: []string{}, Open: e.open(), Removable: e.IsRemovable()}
+	is := earnings{There: err == nil, Can: true, Offers: []string{}, Ready: []string{}, Open: e.open(), Removable: e.IsRemovable()}
 	if is.There {
 		is.Modules = &m
 	} else {

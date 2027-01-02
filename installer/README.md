@@ -226,7 +226,18 @@ Good to know:
   `iogrid-programs` from our repository and switches their services on; `sudo iogrid-vpn earn remove` takes away what it has added
   ([ADR 0036](../docs/adr/0036-the-application-grows.md)). Without that, the services in `iogrid` are off.
   More: [`vpn/README.md`](../vpn/README.md).
-- **Windows on ARM** runs the amd64 program.
+- **The VPN alone, for a whole Windows computer** (10 and 11, a processor of Intel or AMD), is a package of its own too:
+  `iogrid-vpn-windows-x64.msi`. Open it and click "Agree and install", or in PowerShell:
+
+  ```powershell
+  iwr -useb https://iogrid.org/install/vpn-win | iex
+  ```
+
+  After the installation it is off, and its sign is beside the clock. A newer package over it is the update, and a VPN that was on goes on.
+  In the settings of Windows, under "Apps", it goes again without a question, and the number of the computer stays, which a paid month
+  belongs to. Who wants that gone as well opens the package once more and ticks the box, or runs `msiexec /x <package> FORGET=1`. Beside an ioGrid
+  that is older than the VPN it installs nothing and says "Update ioGrid first": that one would have no internet while the VPN is on.
+- **Windows on ARM** runs the amd64 program of ioGrid, but not the VPN.
 
 `iogridd uninstall` stops the program and removes the service, the identity and the
 settings. It finds the state folder in the service that is installed; for a VPN exit on
@@ -335,9 +346,9 @@ Each container with `--network container:vpn --cap-drop NET_RAW` in its command 
 
 | Path | What it is |
 |---|---|
-| `install.sh`, `install.ps1` | the installers. The website serves copies of them; `sync-web.sh` makes the copies and CI checks them |
+| `install.sh`, `install.ps1`, `install-vpn.ps1` | the installers. The website serves copies of them; `sync-web.sh` makes the copies and CI checks them |
 | `macos/` | the `.pkg`, one for every Mac, with a menu bar app (`Makefile`), and the checks around Apple's signature (`signed.sh`) |
-| `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests |
+| `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests; in `windows/vpn/` the one of the VPN alone, with its programs from Linux (`programs.sh`); `resources.sh`, the version that Windows shows of a program |
 | `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm), in `linux/vpn/` those of the VPN alone, and in `linux/programs/` those of what locks programs in |
 | `container/` | the images for Docker and Podman, of ioGrid and of the VPN alone, made without them (`build.sh`), the name (`name`), and an example for compose of each |
 | `list.sh` | the list of the programs of one version, which we sign |
@@ -462,9 +473,9 @@ The key has no end. Before it is ever changed, a version of our packages has to 
 or the whole address stops. Programs are called
 `iogridd-<linux|darwin|windows>-<amd64|arm64>[.exe]`.
 
-The package for Windows is signed only where the signing secrets exist
-(`windows/build.ps1`). Without them Windows warns about an unknown publisher; the command from
-the website does not run into that. No key that signs for a Mac is in GitHub, and an unsigned
+The packages for Windows are signed only where the signing secrets exist
+(`windows/wix.ps1`). Without them Windows warns about an unknown publisher; the commands from
+the website do not run into that. No key that signs for a Mac is in GitHub, and an unsigned
 `.pkg` is never published: the build keeps it for two weeks as `mac-package-unsigned`, for our own trials.
 
 ## Tests
@@ -489,4 +500,8 @@ For Windows it does all of that by itself: the job `windows-updates` builds two 
 
 The same Windows steps also run without GitHub: `test/windows_steps.py` takes them out of `installer-ci.yml`, the programs and
 the test programs are compiled on Linux, and `test/own-windows.ps1` runs them on a new Windows Server 2025 that turns itself off.
-A new step of these jobs comes along by itself, or `windows_steps.py` says that it does not know it.
+A new step of these jobs comes along by itself, or `windows_steps.py` says that it does not know it. Who packs them lays two things in the
+root as the workflow does: `iogridd-windows-amd64.exe` after `windows/resources.sh`, and the folder `vpn-windows` that `windows/vpn/programs.sh` fills.
+
+`test/vpn-msi.ps1` walks the package of the VPN for Windows without switching it on. How it looks, and what happens while it is on, is in
+`vpn/test/msi-on-windows.ps1`, for a Windows that is thrown away.

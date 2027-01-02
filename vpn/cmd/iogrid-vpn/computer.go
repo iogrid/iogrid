@@ -32,11 +32,13 @@ const computerUsage = `
                                takes this computer off that month, or another device
   iogrid-vpn version
 
-  sudo iogrid-vpn install      makes it a service of this computer
-  sudo ` + computer.Program + ` uninstall [--forget]
+` + installing + ` uninstall [--forget]
                                takes it away again. Only the number of this computer stays: a month that is
                                paid now goes on when the VPN is installed again. For a later one you enter its
                                code again; the device that paid shows it. --forget takes the number away too`
+
+// orders are for the installer of a system, and no usage names them.
+var orders = map[string]func(args []string) error{}
 
 // client asks the service of this computer, or of this container.
 func client() computer.Client {
@@ -45,6 +47,9 @@ func client() computer.Client {
 
 // whole are the commands for the VPN of the whole computer. They ask its service; only "serve" is the service itself.
 func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err error) {
+	if do, ok := orders[args[0]]; ok {
+		return true, do(args[1:])
+	}
 	flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	c := client()
 	isJSON, forget, isOff, isYes := false, false, false, false
@@ -72,7 +77,7 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 		if err := flags.Parse(args[1:]); err != nil {
 			return true, err
 		}
-		return true, serve(ctx, *server, *folder)
+		return true, computer.AsService(ctx, func(ctx context.Context, to *os.File) error { return serve(ctx, *server, *folder, to) })
 	default:
 		return false, nil
 	}
@@ -146,8 +151,8 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 	}
 }
 
-func serve(ctx context.Context, server, folder string) error {
-	l, err := computer.NewLog(os.Stderr)
+func serve(ctx context.Context, server, folder string, to *os.File) error {
+	l, err := computer.NewLog(to)
 	if err != nil {
 		return err
 	}
@@ -164,7 +169,9 @@ func serve(ctx context.Context, server, folder string) error {
 	}()
 	e.Run(ctx)
 	stop()
-	return <-ended
+	err = <-ended
+	e.Close()
+	return err
 }
 
 // parse reads the flags, and which place or which device where one may stand: before them or after them. It can be empty,

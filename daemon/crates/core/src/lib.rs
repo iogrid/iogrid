@@ -1593,6 +1593,10 @@ pub(crate) fn coordinator_http(cfg: &DaemonConfig) -> reqwest::Client {
             client = client.add_root_certificate(ca);
         }
     }
+    #[cfg(windows)]
+    if let Some(proxy) = iogrid_routing::beside_vpn::proxy() {
+        client = client.proxy(proxy);
+    }
     client.build().unwrap_or_else(|_| reqwest::Client::new())
 }
 

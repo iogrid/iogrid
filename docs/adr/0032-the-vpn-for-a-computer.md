@@ -1,6 +1,6 @@
-# ADR 0032 — The VPN for a whole computer: a service of the system, on the Mac and on Linux
+# ADR 0032 — The VPN for a whole computer: a service of the system, on the Mac, on Linux and on Windows
 
-Date: 2027-01-01. Refs #1199, #1207. Builds on [ADR 0024](./0024-the-vpn-on-the-direct-way.md) (the direct way),
+Date: 2027-01-01. Refs #1199, #1206, #1207. Builds on [ADR 0024](./0024-the-vpn-on-the-direct-way.md) (the direct way),
 [ADR 0025](./0025-a-second-key-for-the-vpn.md) (the second key) and [ADR 0028](./0028-a-vpn-in-disguise.md) (the disguise).
 
 ## Context
@@ -81,6 +81,26 @@ pieces behind the interface `system` are others, and two of them do the work bet
    in `/etc`.
 9. **A package of its own, `iogrid-vpn`,** in the same repositories for apt and dnf as `iogrid`. Removed, it leaves the number of the
    computer, as the program does on a Mac. `apt purge` takes it, for that is the word of the system for it.
+
+## What is different on Windows
+
+What is decided at the top holds there too. The engine is the same, and only `system_windows.go` and what belongs to it is new.
+
+| | On the Mac | On Windows, and why |
+|---|---|---|
+| The card of the tunnel | one for each tunnel | One for all. Windows does not give two cards the same address, and every tunnel of a computer has the same. So the next tunnel stands and answers behind the card, and then the card changes over to it. It stays while the service runs, for each end of it is a moment in which its driver can stop Windows (below). While the VPN is off it has no route, no name server and the address of nobody (RFC 7600), and it is the last of all cards. Without an address Windows gives it one of 169.254 after six seconds, and as the first card it would get what programs send to everybody: a search for a television would end there. One thing changes, as with any second card: Windows goes to an address of 169.254 only where it has a route for it, that is, where another card has such an address too. It is Wintun 0.14.1, with the driver that its makers have signed: a driver of our own would need a signature from Microsoft |
+| The firewall | rules that stay, emptied at each start | Filters in a dynamic session of the Windows Filtering Platform: Windows takes them away when the process ends. They come before those of other firewalls, and what one of those blocks is blocked all the same |
+| Other network cards | open | closed too, all of them |
+| The local network | open | **Open only where Windows calls the network private, or where it is that of a company's domain.** A network can name a proxy (WPAD, also by DHCP), and Windows and Edge take everything there, past the tunnel. Windows calls a new network public until the person says something else, at home too. So at first printers and disks are closed while the VPN is on, and the panel says so and has a button that opens Windows' own page for the network, where the person says that it is private. We never say it for them. When they change it, the filters follow at once, in both directions |
+| A packet for our address that comes in at another card | never | Refused by a filter. While a computer hands packets on for others, or its cards answer for each other, Windows would take it, and somebody in the same network could speak into the connections in the tunnel |
+| Names | one list for the computer | Windows asks the name servers of all cards at the same time, over https too if they can do that. At the other cards the filters refuse both |
+| IPv6 | routes into the tunnel, and closed there | The filters alone, at every card. The tunnel's card has no IPv6, and a route into nothing would only make programs wait |
+| The default route | not touched | A second one, at the tunnel's card: by that Windows sees that there is internet, and tells the programs |
+| ioGrid's program | the firewall turns its packets round | **`iogridd` chooses the card itself** (`daemon/crates/routing/src/beside_vpn.rs`), and the filters let it past, by its file and its account together. Turning packets round takes a driver of our own on Windows; choosing the route by program exists only in the newest versions, and only after a switch for the whole computer. So each new place in `iogridd` that opens a connection has to think of it. What keeps customers from the wrong address is the filter: at the tunnel's card `iogridd` is refused, so a place that is forgotten, or an older `iogridd`, has no connection while the VPN is on |
+| Who asks | the peer of the socket | The account behind the pipe, which the service asks Windows for, for each line. The pipe has a name that only administrators can make. Each account has places of its own, as on Linux |
+| The switch | a program of the Mac's own | The program of the Linux desktop, with the sign of Windows and a window of WebView2. It is made without cgo: we call WebView2 by ourselves, and take only its loader from others. Nothing listens at a port, but where Windows has no WebView2: there the panel comes in the browser |
+| The package | with ioGrid's | An `.msi` of its own. It never ends anything by force, for that can stop Windows (below): the switch and the service end in order, and a VPN that was on goes on after the update |
+| The number and the log | `/Library`, `/var/log` | In one folder of the program, for the system and administrators. `ProgramData` is not taken: there anybody can make the folder first |
 
 ## What is measured
 
@@ -166,27 +186,97 @@ containers of Debian 12 and AlmaLinux 9.
 Not tried at all: a real computer, an amd64 one as root, Arch, a desktop with its real sign-in, a change between cable and Wi-Fi, the
 disguise in a network that stops a VPN, a real restart.
 
+### Windows
+
+On Windows Server 2025 (build 26100, x64, the same base as Windows 11 24H2), on a machine that is thrown away, against the live
+service, by [`on-windows.ps1`](../../vpn/test/on-windows.ps1). Each look at the network card first had to see a name, a connection and IPv6
+without the VPN:
+
+| What | Result |
+|---|---|
+| On, in another country | after one to three seconds |
+| 20 MB through the tunnel, a page by its name | there, at about 160 Mbit/s |
+| Another place, asked without a pause | never the own address, less than a second between the two |
+| IPv6 | a program hears at once that it is closed |
+| `iogridd` under its account: a customer's connection, what it asks our server, a UDP socket | the computer's own address. Its file under another account, or after it is no longer installed, has no way past |
+| A route of the network for one address, a program that asks for the card, a question to the router's name server, also over https | refused, nothing goes out at the card |
+| Somebody at the other end who wants to come in | gets no answer; without the filters he would |
+| Somebody in the same network who sends packets with a false sender for the address in the tunnel, while this computer hands packets on, or its cards answer for each other | nothing of it comes in. Without the filter a false answer, false data in a connection and a false name come in |
+| The same while it shares its internet by Windows' own Internet sharing, in five arrangements | nothing of it comes in, and without the filter neither |
+| A network whose DHCP names a proxy | without the VPN, Windows, PowerShell and Edge take everything there. In a network that is called public the proxy is out of reach while the VPN is on |
+| Windows calls the network public, then private, then public | closed, open and closed again within a few milliseconds |
+| Somebody switches the tunnel's card off | on again within three seconds, never the own address in between |
+| Beside another VPN that has a way for half the internet | ours does not go on and says why; the other keeps its route |
+| The network away for seven seconds, and back | it says so, and is on again at the same address |
+| The service ended by force | the own address for about two seconds, then it goes on by itself; the second time it stays off, with the own internet at once |
+| The person at the screen; another account; a service with few rights | may; may not; may not |
+| Another account that knocks without a pause, 5,300 times in all | the person at the screen is heard each time |
+| Another person sits down at the computer | the VPN goes off within seven seconds, and says why |
+| A network that gets a page to sign in, while the VPN is on | it says so after 26 seconds. Switched on in such a network: at once. After the sign-in the VPN is on within four seconds |
+| Off, and uninstall while it is on | routes, names, filters and cards as before, no driver and no file left but the number |
+
+With a person signed in at the screen of such a machine, the switch beside the clock by
+[`switch-on-windows.ps1`](../../vpn/test/switch-on-windows.ps1) and the package by [`msi-on-windows.ps1`](../../vpn/test/msi-on-windows.ps1):
+
+| What | Result |
+|---|---|
+| The sign, its menu, the panel | on and off by each of them. Light and dark, on a screen at 100 % and at 150 % |
+| The panel is closed, the switch is started a second time, the bar of Windows starts anew | the VPN goes on; one window, in front; the sign is there again |
+| Windows without WebView2 | the panel comes in the browser. Another account does not get in, nor the same one without the key |
+| The package over an older one, while the VPN is on: by clicks and by the line for PowerShell with the panel open, and without a window | on again at the same place. For three to six seconds a website sees the own address, or nothing |
+| An update that fails, a first installation that fails | the older one is there again and on; nothing is left |
+| An older package over a newer one, or beside an `iogridd` that would lose its internet | refused, nothing is changed. At the screen its page has the line that updates ioGrid, to copy, and opens PowerShell |
+| The line for PowerShell, typed without the rights of an administrator | Windows Installer asks for the permission, and the VPN is there, off |
+| A program that starts PowerShell with `iwr ... \| iex` in its command line, with Microsoft Defender's list of 1 January 2027 | refused four times of four as a trojan (`Commando.C!ml`). So nothing of ours does that |
+| Taken away while it is on | only the number stays, or nothing with the tick for it. The own internet is back |
+| The package comes from a browser and has no signature | Windows shows "Windows protected your PC" first, and it opens only by "More info" and "Run anyway" |
+
+Not tried: Windows 10 and 11 themselves, arm64, sleep and a real restart, a computer with two cards in use, a virtual machine, the disguise
+in a network that stops a VPN, a screen whose scale changes while the panel is open.
+
+**One fault of the driver remains, and it can stop the whole computer.** Wintun 0.14.1, the newest that is signed, lets go of its memory as
+soon as the last packet is back, and writes into it one step later. When its card goes in just that moment, Windows stops with the code 0x50
+and starts again. The dumps of two stopped computers point to that one instruction. So at every end in order the service first ends the
+connections through the tunnel, then waits until the driver has counted all of its packets, and only then takes the card away: 203 such ends
+under traffic without a pause, and no stop. Before, it was twice in about ninety. And the card does not go at each "off" any more, but once,
+when the service ends. **An end by force cannot wait:** somebody kills the service
+or switches its card off. That stopped Windows once in about seventy times, under the same kind of traffic. The makers of the driver have
+repaired it in their source (`dd05092`, February 2026), and there is no signed version with it yet. A driver of our own would need
+Microsoft's signature. So: take the next signed Wintun as soon as it is out.
+
 ## What somebody could do
 
 | Who | can | cannot |
 |---|---|---|
-| another account on the same computer | see that the VPN runs, and where the tunnel's card is | switch it, or ask it anything: macOS does not let it connect, and on Linux the service hears who it is from the system and ends the connection. Keep root or the person from the switch by knocking without an end |
+| another account on the same computer | see that the VPN runs, and where the tunnel's card is | switch it, or ask it anything: macOS does not let it connect, and on Linux and Windows the service hears who it is from the system and ends the connection. Keep root or the person from the switch by knocking without an end |
 | a program of the person at the screen | switch it on and off, and take this computer off its paid month, as the person can | give it a command, a path or an address; become administrator through it; read the code of the month |
-| somebody in the same network | see that this computer uses a VPN. Send something to a program that listens at the card, as without one | find the address in the tunnel, get into a connection there, or answer a question for a name |
-| a network that means ill | stop the VPN, or keep the computer from a website | take traffic past the tunnel with a route or a name server of its own |
+| somebody in the same network | see that this computer uses a VPN. Send something to a program that listens at the card, as without one | find the address in the tunnel (not looked at on Windows), get into a connection there, or answer a question for a name |
+| a network that means ill | stop the VPN, or keep the computer from a website. On Windows, in a network that the person has called private: name a proxy, and browsers go there past the tunnel | take traffic past the tunnel with a route or a name server of its own |
 | a network that means ill, and pretends to have a page to sign in | stop the tunnel, answer in the place of Apple's page, and then see what it would see without a VPN: names, addresses, and what is not encrypted. It can do that for as long as it goes on stopping the tunnel, and the menu says all that time that this Mac is not protected | do it unnoticed: the status says it first. Do it with a page alone: while the tunnel answers nothing opens, and when it answers again the VPN is back within a minute, also where the page stays. Get into the tunnel: its keys are not in this, and our server proves who it is by its certificate |
 | somebody who can write to `/usr/local/bin` | put another `iogrid-vpn` there, for people who call it | change what runs as the system: that is a copy in `/Library/PrivilegedHelperTools`. On Linux only root writes to the place of the program |
 | a program of a person on Linux | start itself as a service with the name of ioGrid's (`iogridd.service`), and go out past the tunnel | do that by accident, or from a container, also not with the number of ioGrid's account |
 | the owner of the computer at the other end | see which websites are visited and which names are asked for, and from which address this computer comes, as with the iPhone | read what is encrypted (https); reach what listens on this computer |
 | a false answer of our server | send the traffic to a computer of its choice on the internet | reach a device at home; run something: keys, addresses and lengths are checked, everything else is thrown away |
 
+On Windows two things differ. What the system's own account sends is no exception there: the filters know the service by its file and
+its account together. And **an administrator can take a filter of ours away** with a program for that; the service looks at Windows' own list every
+five seconds and puts it back, but until then something can go past.
+
 ## What is not done
 
-- No entry in the network settings of macOS: that takes Apple's framework for network extensions, a signature and the consent of the
+- No entry in the network settings of macOS or Windows. On macOS that takes Apple's framework for network extensions, a signature and the consent of the
   person. Whether ioGrid's account could be left out there is not looked into.
 - IPv6 is closed and not carried, as on the iPhone.
 - Two countries, and one plan for all devices of a person.
-- Windows: the program builds there and says that it is not on this system yet.
+- Nothing of ours for Windows is signed yet, neither the package nor the programs. So Windows warns about it. The driver has the signature
+  of its makers.
+- On Windows a word without a dot is asked in the local network, as before: that is how a printer is found by its name. Who sits in the
+  same network can see such a word.
 - A plain GNOME shows no sign beside the clock: there the list of programs opens the panel.
+- On Windows a proxy that somebody names in a *private* network is not stopped. It can be named by DHCP or by a name, each program looks for
+  it in a way of its own, and it stands at a local address like a printer: no single filter tells the two apart, and we change no setting of
+  Windows for it. Somebody at home would have to do it.
+- While the local network is closed, so is Remote Desktop from a computer beside this one. Switch the VPN off for that, or call the
+  network private.
 
 **Status:** Accepted

@@ -6,6 +6,7 @@ use std::io::{self, IoSliceMut};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::task::Poll;
 
+use iogrid_routing::beside_vpn::Stays;
 use quinn_udp::{RecvMeta, Transmit, UdpSocketState};
 use socket2::{Domain, Protocol, Socket as Raw, Type};
 use tokio::io::Interest;
@@ -22,6 +23,7 @@ const WAITING: usize = 8;
 pub struct Socket {
     io: UdpSocket,
     state: UdpSocketState,
+    beside_vpn: Stays,
     /// A made-up network in a test: every datagram goes there, behind the address that it is for.
     #[cfg(feature = "pretend")]
     through: Option<SocketAddr>,
@@ -61,6 +63,7 @@ impl Socket {
         Ok(Self {
             io,
             state,
+            beside_vpn: Stays::default(),
             #[cfg(feature = "pretend")]
             through: None,
         })
@@ -112,6 +115,9 @@ impl Socket {
                 }
             }
             return Ok(());
+        }
+        if to.is_ipv4() {
+            self.beside_vpn.outside(&self.io);
         }
         let transmit = Transmit {
             destination: to,

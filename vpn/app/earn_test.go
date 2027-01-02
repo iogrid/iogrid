@@ -93,7 +93,7 @@ func newAttic(t *testing.T) *attic {
 			return nil
 		}}
 	a.panel = Panel(Computer{Here: pretend().Here, Ask: pretend().Ask, Earn: a.Earning})
-	a.until(t, "what is open today", func(is answer) bool { return is.Open != nil })
+	a.until(t, "what is open today", func(is earnings) bool { return is.Open != nil })
 	return a
 }
 
@@ -115,14 +115,14 @@ func (a *attic) done() (changes [][]string, opened []string) {
 	return slices.Clone(a.changes), slices.Clone(a.opened)
 }
 
-func (a *attic) ask(t *testing.T, order string) answer {
+func (a *attic) ask(t *testing.T, order string) earnings {
 	t.Helper()
 	method := http.MethodPost
 	if order == "" {
 		method = http.MethodGet
 	}
 	w := request(a.panel, method, "/earn", order)
-	var is answer
+	var is earnings
 	if err := json.Unmarshal(w.Body.Bytes(), &is); err != nil || w.Code != http.StatusOK {
 		t.Fatal(order, w.Code, w.Body, err)
 	}
@@ -130,9 +130,9 @@ func (a *attic) ask(t *testing.T, order string) answer {
 }
 
 // until asks as the page does.
-func (a *attic) until(t *testing.T, what string, isSo func(answer) bool) answer {
+func (a *attic) until(t *testing.T, what string, isSo func(earnings) bool) earnings {
 	t.Helper()
-	var is answer
+	var is earnings
 	for range 300 {
 		if is = a.ask(t, ""); isSo(is) {
 			return is
@@ -143,7 +143,7 @@ func (a *attic) until(t *testing.T, what string, isSo func(answer) bool) answer 
 	return is
 }
 
-func isIdle(is answer) bool { return is.Work == nil }
+func isIdle(is earnings) bool { return is.Work == nil }
 
 const (
 	on    = `{"part":"programs","on":true}`
@@ -175,10 +175,12 @@ func TestEarnAddsAPart(t *testing.T) {
 	a.ask(t, on) // somebody clicks twice
 	a.ask(t, `{"remove":true}`)
 	a.tell <- earn.Step{Step: earn.Fetching, Percent: 40}
-	a.until(t, "the bar", func(is answer) bool { return is.Work != nil && is.Work.Percent == 40 && is.Work.Step == earn.Fetching })
+	a.until(t, "the bar", func(is earnings) bool {
+		return is.Work != nil && is.Work.Percent == 40 && is.Work.Step == earn.Fetching
+	})
 	a.set(isNew)
 	a.end <- nil
-	is := a.until(t, "it is there", func(is answer) bool { _, opened := a.done(); return isIdle(is) && len(opened) > 0 })
+	is := a.until(t, "it is there", func(is earnings) bool { _, opened := a.done(); return isIdle(is) && len(opened) > 0 })
 	if changes, opened := a.done(); len(changes) != 1 || !slices.Equal(changes[0], []string{"programs", "on"}) || len(opened) != 1 || opened[0] != "https://iogrid.org/connect#s=once" {
 		t.Errorf("%q %q", changes, opened)
 	}
@@ -278,7 +280,7 @@ func TestEarnGoesWrong(t *testing.T) {
 	}{{earn.Offline, earn.Offline}, {io.ErrUnexpectedEOF, earn.Broken}, {errDismissed, ""}} {
 		a.ask(t, on)
 		a.end <- one.err
-		if is := a.until(t, "the end", func(is answer) bool { return isIdle(is) && is.Trouble == one.want }); is.There {
+		if is := a.until(t, "the end", func(is earnings) bool { return isIdle(is) && is.Trouble == one.want }); is.There {
 			t.Errorf("%+v", is)
 		}
 	}
