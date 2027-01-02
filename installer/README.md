@@ -316,13 +316,14 @@ docker run -d --name vpn --restart unless-stopped --read-only \
 
 Each container with `--network container:vpn --cap-drop NET_RAW` in its command goes out there. In a compose file these are
 `network_mode: service:vpn` and `cap_drop: [NET_RAW]`: [`container/compose-vpn.yaml`](./container/compose-vpn.yaml).
-`docker exec vpn iogrid-vpn status` says how it is.
+`docker exec vpn iogrid-vpn status` says how it is. Below, `my-app` stands for each of these containers.
 
 - **Without the VPN nothing gets out.** The others reach the internet through it or not at all: before it is on, when it falls, when
   its program ends, and after `off`. Your home network they always reach. IPv6 goes nowhere.
-- **Another country:** `docker exec vpn iogrid-vpn on gb`, or a place, `on gb-london`. `places` shows all, and there are `off` and
-  `on`. This holds until you choose again, or make the container with another `IOGRID_VPN_PLACE`.
-- **After a new start of the VPN's container start the others again, too:** it has a new network then. Until that they reach nothing.
+- **Another country:** `docker exec vpn iogrid-vpn on gb`, or a place, `on gb-london`. All containers stay as they are, and the others
+  go out there a moment later. It holds until you choose again. `places` shows all, and there are `off` and `on`.
+- **After a new start of the VPN's container** start the others again, too: `docker restart my-app`. It has a new network then, and until
+  that they reach nothing.
 - **Their ports** belong into the command of the VPN's container, `-p 8080:80`. They answer in your home network, and not to the
   internet. Names of other containers are not known there; their addresses work.
 - **`--cap-drop NET_RAW`** because with that right, which Docker gives by itself, a program could send packets past the VPN.
@@ -330,9 +331,13 @@ Each container with `--network container:vpn --cap-drop NET_RAW` in its command 
   `-v "$PWD/month:/run/secrets/iogrid-vpn-month:ro"`, which the account 10001 has to be allowed to read. In the environment the program refuses it.
 - **The volume `iogrid-vpn`** has the number that the free amount and a paid month belong to, and a newer program.
 - **New versions** come by themselves, and the one of the image stays for the day when a new one does not work. The others keep their
-  network meanwhile. The certificates are renewed with a newer file, as above.
-- **Podman** takes the same commands, as above. It takes the VPN's container away only after the others that use its network.
-- **Away again:** `docker rm -f vpn && docker volume rm iogrid-vpn && docker rmi localhost/iogrid-vpn`. Nothing else of it is on the computer.
+  network meanwhile. The certificates are renewed with a newer file, as above, and a new container.
+- **A new container of the VPN** is only for such a newer file, for a port, or for a month as a file. The others need new ones then, too,
+  and they go first: `docker rm -f my-app`, then `docker rm -f vpn`. Now start the VPN with its command as you want it, and the others
+  with theirs. The volume keeps the number, the month, and the country unless the command has another one than before. In Docker with a
+  compose file, `docker compose up -d` does all of this.
+- **Podman** takes the same commands, as above.
+- **Away again:** first the others, as for a new container. Then `docker rm -f vpn && docker volume rm iogrid-vpn && docker rmi localhost/iogrid-vpn`. Nothing else of it is on the computer.
 
 ## Files
 
