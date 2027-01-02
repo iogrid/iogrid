@@ -22,10 +22,12 @@ pub fn serve(config: &DaemonConfig, page: TcpListener) -> (Arc<Help>, Arc<Reader
     let help = Arc::new(Help::open(dir, reader.clone(), || false));
     let tries = help.clone();
     tokio::spawn(async move { tries.try_again().await });
+    let scheduler = SchedulerHandle::new(config.scheduler());
     let services = Arc::new(Services::new(
         config,
         connector.clone(),
         renewal.clone(),
+        scheduler.clone(),
         Arc::default(),
         help.clone(),
         reader.clone(),
@@ -37,7 +39,7 @@ pub fn serve(config: &DaemonConfig, page: TcpListener) -> (Arc<Help>, Arc<Reader
     tokio::spawn(iogrid_ui_bridge::serve(page, bridge));
     let control = Control {
         state_dir: dir.clone(),
-        scheduler: SchedulerHandle::new(config.scheduler()),
+        scheduler,
         shutdown: Arc::default(),
         connector,
         services: Some(services),
