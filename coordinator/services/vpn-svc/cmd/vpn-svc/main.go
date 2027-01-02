@@ -31,6 +31,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/log"
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 	"github.com/iogrid/iogrid/coordinator/shared/otel"
+	"github.com/iogrid/iogrid/coordinator/shared/ownhome"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/settings"
@@ -126,6 +127,12 @@ func main() {
 	computers := providerauth.NewRemote(os.Getenv("PROVIDERS_SVC_URL"), serviceToken, providerauth.KindBandwidth)
 	billingURL := os.Getenv("BILLING_SVC_URL")
 	access := server.Access{ServiceToken: serviceToken, ProviderKeys: computers.Key, Held: computers.Held, HeldNow: computers.HeldNow, Uplink: computers.Uplink}
+	exits, err := accounts(os.Getenv("VPN_EXITS_OF"))
+	if err != nil {
+		logger.Error("bad settings", slog.String("error", "VPN_EXITS_OF: "+err.Error()))
+		os.Exit(1)
+	}
+	access.IsExit = server.NewExits(exits, ownhome.Computers(os.Getenv("PROVIDERS_SVC_URL"), serviceToken), logger).Has
 	abuseURL := os.Getenv("ANTIABUSE_SVC_URL")
 	access.BadHosts = server.NewBadHosts(abuseURL, logger)
 	if abuseURL == "" {
@@ -141,6 +148,7 @@ func main() {
 		traffic := store.NewTraffic(counts)
 		access.Traffic = traffic
 		access.Stops = store.NewStops(pool)
+		access.NetworkStops = store.NewNetworkStops(pool)
 		access.Eraser = store.NewEraser(pool)
 		access.Kept = store.Kept(pool)
 		go store.MixMonthsEveryDay(ctx, counts, logger)
@@ -166,6 +174,9 @@ func main() {
 		// tier) on its first connect instead of 401ing forever.
 		billing := server.NewBillingValidator(billingURL, nil)
 		registers := server.NewConsumerRegisteringValidator(billing, billingURL, nil, fromOneNetwork, inAnHour)
+		if access.NetworkStops != nil {
+			registers.Stopped = access.NetworkStops.Has
+		}
 		validator, access.UsedUp = registers, registers.UsedUp
 		if os.Getenv("IOGRID_VPN_MONTH_SOLD") != "true" {
 			validator = server.MonthNotSold{Keys: validator}

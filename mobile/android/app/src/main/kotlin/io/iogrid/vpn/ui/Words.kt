@@ -89,6 +89,7 @@ val Problem.title: Int
         Problem.NO_ENTRY -> R.string.no_entry
         Problem.STOPPED -> R.string.stopped
         Problem.MANY_NEW -> R.string.many_new
+        Problem.NETWORK_STOPPED -> R.string.network_stopped
         Problem.NO_KEY -> R.string.no_key
         Problem.TAKEN -> R.string.taken
     }
@@ -106,6 +107,7 @@ val Problem.advice: Int
         Problem.NO_ENTRY -> R.string.no_entry_advice
         Problem.STOPPED -> R.string.stopped_advice
         Problem.MANY_NEW -> R.string.many_new_advice
+        Problem.NETWORK_STOPPED -> R.string.network_stopped_advice
         Problem.NO_KEY -> R.string.no_key_advice
         Problem.TAKEN -> R.string.taken_advice
     }

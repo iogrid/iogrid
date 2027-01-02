@@ -102,6 +102,7 @@ it("is where the stores and the pages about privacy look for it", () => {
     "no backup has them",
     "every quarter of an hour",
     "The VPN does not write it down. It only counts how many new numbers come from one address, so that no program can make them without end. We look at an address only when very many come from it, and the count forgets it about a day after the last one.",
+    "So long, and an hour longer at the most, we keep that address.",
     "The app for Android has no sign-in and no balance.",
     "it looks there once a day, when you open it, whether there is a newer one.",
   ]) expect(container).toHaveTextContent(fact);

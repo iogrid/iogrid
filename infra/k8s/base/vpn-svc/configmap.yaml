@@ -30,3 +30,7 @@ data:
   # Whose computers may be such a home: ids of accounts with commas, or all for everybody's. Empty: nobody's. All others
   # read on the website what they read while homes are off.
   VPN_HOMES_OF: ""
+  # Whose computers are the exits of the VPN: ids of accounts with commas. Without it no computer is one and nobody has a
+  # VPN. It stands in the live ConfigMap only, because the accounts are not for a public file, and an empty one here would
+  # take it from there. An example:
+  # VPN_EXITS_OF: "00000000-0000-0000-0000-000000000000"

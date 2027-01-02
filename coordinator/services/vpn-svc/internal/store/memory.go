@@ -265,6 +265,18 @@ func (m *Memory) GetProvidersInRegion(ctx context.Context, region string) ([]*Pr
 	return result, nil
 }
 
+// HealthyProviders implements Store.
+func (m *Memory) HealthyProviders(context.Context) (ids []uuid.UUID, err error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for id, p := range m.providers {
+		if selectable(p, time.Now()) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
 // selectable mirrors the WHERE clause of the Postgres selection queries:
 // healthy, and heard from within ProviderStaleAfter.
 func selectable(p *ProviderInfo, now time.Time) bool {

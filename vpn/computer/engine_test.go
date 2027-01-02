@@ -283,6 +283,7 @@ type ours struct {
 	askers  map[string]bool
 	months  map[string]*paid // by the secret
 	spent   bool             // the free amount is used up
+	closed  bool             // no new free share is open from this network
 	hotel   bool             // whatever somebody asks, the network answers with its own page
 	deaf    bool             // and only the page for which it is asked. Everything else gets no answer
 	asApple bool             // it answers in the place of Apple's page alone, and everything else gets through
@@ -344,6 +345,11 @@ func (o *ours) session(w http.ResponseWriter, r *http.Request) {
 	}
 	if o.spent && !o.hasPaid(in.Number) {
 		w.WriteHeader(429)
+		return
+	}
+	if o.closed && !o.hasPaid(in.Number) {
+		w.WriteHeader(403)
+		_, _ = io.WriteString(w, `{"code":"network_stopped"}`)
 		return
 	}
 	if h == nil {

@@ -596,6 +596,13 @@ and whoever has read that number once has as much. So the deletion and what was 
   names it, once it has brought as many as a store holds: also one that stays below ten an hour for days and is never turned
   away. An administrator reads the address there, and the log of what administrators did says who has looked. Nothing stops by
   itself: only a person can tell a phone company from a program.
+- That person can stop the new free numbers of a network, for a day, for a week or until somebody lifts it. Only a number that
+  nobody knows yet hears 403 `network_stopped`. A number from before goes on, and so does a new one that comes with the code of
+  a paid month, or the key of an account. The stop is a row in the database of `vpn-svc`, for the store in memory begins
+  anew with each start; every new number reads it, and while the database does not answer nobody new is let in, as before. Its
+  address is deleted when the stop is lifted, or within an hour after its time. So the log of the administrators says who,
+  when, for how long and why, but not which network. Rejected: 429, which an app from before shows as a free share that is
+  used up, and 503, which asks a program to try again soon.
 - Who shows the code of a paid month does not count for the network: that code has a store of its own, of 20, twice its places,
   that fills in the same 20 hours. The answer is 503 `too_many_new`, for the apps read 429 as a free share that is used up.
 - Until their time goes, the console shows the connections of a number that was deleted under the number by chance, like a customer. A stop

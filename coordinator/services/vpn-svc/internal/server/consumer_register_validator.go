@@ -35,6 +35,8 @@ type ConsumerRegisteringValidator struct {
 	inner   APIKeyValidator
 	client  billingv1connect.ApiKeyServiceClient
 	numbers newNumbers
+	// Stopped says whether an administrator has stopped the new numbers of a network. nil: of none.
+	Stopped func(ctx context.Context, network string) (bool, error)
 }
 
 // NewConsumerRegisteringValidator wraps inner; baseURL dials billing-svc
@@ -63,6 +65,13 @@ func (v *ConsumerRegisteringValidator) Validate(ctx context.Context, apiKey stri
 	}
 	comes, _ := ctx.Value(comesFromKey{}).(comesFrom)
 	counts := comes.counts(ctx)
+	if v.Stopped != nil {
+		if is, err := v.Stopped(ctx, counts); err != nil {
+			return Key{}, err
+		} else if is {
+			return Key{}, errNetworkStopped
+		}
+	}
 	if !v.numbers.oneMore(counts) {
 		return Key{}, errTooManyNew
 	}

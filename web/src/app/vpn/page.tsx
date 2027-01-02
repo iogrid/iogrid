@@ -172,7 +172,10 @@ export default async function VpnPage({ searchParams }: { searchParams: Promise<
         <div className="two">
           <h2 className="h1">Good to know.</h2>
           <Rows>
-            <Row title={`${VPN.freeGB} GB a month are free`} more="On each of your devices." />
+            <Row
+              title={`${VPN.freeGB} GB a month are free`}
+              more="On each of your devices. When far too many new ones come from one network, we can hold new free shares back there for a time. Your device goes on if it had one before, and with a paid month or an account the VPN works there too."
+            />
             <Row
               title="One paid month counts for five devices"
               more={`${VPN_MONTH} from your balance, and it does not renew itself. You buy it here or in the iPhone app, and use it on ${all(["the iPhone", mac && MAC_USES_MONTH && "the Mac", windows && "Windows", android && "Android", "Linux"])} with one code. ${mac && !MAC_USES_MONTH ? "A Mac cannot use it yet. " : ""}${NO_VALUE_TODAY}`}

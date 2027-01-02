@@ -77,7 +77,7 @@ struct Report: Codable, Equatable, Sendable {
 
 /// What can go wrong, as a person sees it. The numbers go through iOS from the tunnel to the app.
 enum Problem: Int, Error, Codable, Equatable, Sendable, CustomNSError, LocalizedError {
-    case nobodyThere = 1, shareUsed, noAnswer, offline, serviceDown, notAllowed, broken, locked, silent, noEntry, stopped
+    case nobodyThere = 1, shareUsed, noAnswer, offline, serviceDown, notAllowed, broken, locked, silent, noEntry, stopped, networkStopped
 
     static let errorDomain = "io.iogrid.tunnel"
     var errorCode: Int { rawValue }
@@ -113,6 +113,7 @@ enum Problem: Int, Error, Codable, Equatable, Sendable, CustomNSError, Localized
         case .silent: String(localized: "No internet through this place")
         case .noEntry: String(localized: "No first computer is there")
         case .stopped: String(localized: "We have stopped your VPN")
+        case .networkStopped: String(localized: "No new free share is open from this network")
         }
     }
 
@@ -129,9 +130,13 @@ enum Problem: Int, Error, Codable, Equatable, Sendable, CustomNSError, Localized
         case .silent: String(localized: "Its computer is there and nothing comes back. Pick another place.")
         case .noEntry: String(localized: "Try again in a minute, or switch “Extra privacy” off under Protection.")
         case .stopped: String(localized: "Questions? Write to support@iogrid.org.")
+        case .networkStopped: String(localized: "A paid month works here. Or switch between Wi-Fi and mobile data.")
         }
     }
 
     /// Another place may help.
     var elsewhere: Bool { [.nobodyThere, .noAnswer, .silent].contains(self) }
+
+    /// With a paid month it goes on.
+    var endsWithAMonth: Bool { self == .shareUsed || self == .networkStopped }
 }

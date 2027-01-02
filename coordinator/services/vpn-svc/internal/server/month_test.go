@@ -75,7 +75,7 @@ func bootMonthsOn(t *testing.T, between func(store.Store) store.Store) months {
 	}
 	r := chi.NewRouter()
 	if err := MountGuarded(r, between(m.st), slog.New(slog.NewTextHandler(io.Discard, nil)), v, nil,
-		Access{ServiceToken: svcToken, Customers: v, Months: m.paid}); err != nil {
+		Access{ServiceToken: svcToken, Customers: v, IsExit: anyExit, Months: m.paid}); err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(r)

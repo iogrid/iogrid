@@ -45,6 +45,8 @@
     <string name="stopped_advice">¿Preguntas? Escribe a support@iogrid.org.</string>
     <string name="many_new">Ahora se unen muchos a la vez</string>
     <string name="many_new_advice">Inténtalo de nuevo en unos minutos o cambia entre Wi-Fi y datos móviles.</string>
+    <string name="network_stopped">Desde esta red no hay ahora GB gratis nuevos</string>
+    <string name="network_stopped_advice">Un mes pagado funciona aquí. O cambia entre Wi-Fi y datos móviles.</string>
     <string name="suggested">Sugerido</string>
     <string name="nearest_hub">Nodo más cercano</string>
     <string name="kind_home">hogar</string>
