@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/iogrid/iogrid/vpn/computer"
 	"github.com/iogrid/iogrid/vpn/earn"
 )
 
@@ -127,6 +128,10 @@ func TestWhatIsHereNeedsNoDownload(t *testing.T) {
 // removes plays iogridd and the script of the VPN. fails says at which command it stops.
 func (m *made) removes(fails func(command string) (said string, err error)) {
 	m.Run = func(_ context.Context, heard func(string), command ...string) error {
+		if command[len(command)-1] == "version" {
+			heard("iogridd " + m.is.Version + " (abc1234)")
+			return nil
+		}
 		m.runs = append(m.runs, strings.ReplaceAll(strings.Join(command, " "), m.Root, ""))
 		if said, err := fails(m.runs[len(m.runs)-1]); err != nil {
 			heard(said)
@@ -251,6 +256,53 @@ func TestAnOldDaemonDeletesNothing(t *testing.T) {
 	_, err = m.Remove(t.Context(), nil, true)
 	if no := Refusal(err); !strings.Contains(no.Words, "Install ioGrid again") || len(m.runs) != 1 {
 		t.Errorf("nobody can take the service away: %+v %q", no, m.runs)
+	}
+}
+
+// The one before 0.1.25 cannot keep anything. The one of this version comes over it first, and nothing is lost on the way.
+func TestAnOlderOneIsBroughtUpFirst(t *testing.T) {
+	t.Parallel()
+	const comes = "/usr/sbin/installer -verboseR -pkg /proven/iogrid.pkg -target /"
+	old := func() *made {
+		m := withKept(t)
+		m.laysAll(t)
+		m.answers(t)
+		m.is.Version = "0.1.24"
+		m.removes(func(command string) (string, error) {
+			if command == comes {
+				m.is.Version = "0.1.25"
+			} else if strings.Contains(command, "--keep") && m.is.Version != "0.1.25" {
+				return "error: unexpected argument '--keep' found", errors.New("exit status 2")
+			}
+			return "", nil
+		})
+		return m
+	}
+	m := old()
+	before := m.all(t, state)
+	gone, err := m.Remove(t.Context(), []string{"iphone", "android", "models", "settings"}, false)
+	if err != nil || len(gone.Kept) != 4 || len(m.runs) != 4 || m.runs[0] != comes || !strings.Contains(m.runs[1], " remove-service --keep iphone,") {
+		t.Errorf("%+v %v %q", gone, err, m.runs)
+	}
+	if got := m.all(t, state); !slices.Equal(got, before) || m.isThere(programs) || m.forgot != 1 {
+		t.Errorf("%q", got)
+	}
+	if m.work() != (Work{}) {
+		t.Error("the page of the parts shows something: ", m.work())
+	}
+
+	// Without the network he can keep nothing, and hears why.
+	m = old()
+	m.fetch = computer.ErrOffline
+	if _, err := m.Remove(t.Context(), []string{"models"}, false); Refusal(err).Code != earn.Offline || len(m.runs) > 0 || !m.isInstalled() {
+		t.Errorf("%v %q", err, m.runs)
+	}
+	if got := m.all(t, state); !slices.Equal(got, before) || m.work() != (Work{}) {
+		t.Errorf("%q %+v", got, m.work())
+	}
+	// Where nothing is kept the older one is good enough.
+	if _, err := m.Remove(t.Context(), nil, true); err != nil || len(m.runs) != 3 || strings.Contains(m.runs[0], "--keep") {
+		t.Errorf("%v %q", err, m.runs)
 	}
 }
 
