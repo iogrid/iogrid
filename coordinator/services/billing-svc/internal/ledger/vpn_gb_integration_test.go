@@ -3,6 +3,7 @@
 package ledger
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -36,6 +37,7 @@ func (l *Ledger) used(t *testing.T, u VPNUse, left int64) VPNBalance {
 
 func TestTheVPNIsPaidByTheGigabyte(t *testing.T) {
 	l := fresh(t, wide)
+	l.Credits(&others{})
 	ws := uuid.New()
 	if given, err := l.StartVPN(t.Context(), uuid.New(), ws); err != nil || !given {
 		t.Fatalf("the first GRID: %v, %v", given, err)
@@ -156,8 +158,9 @@ func TestWhatWasCountedLongAgoIsNotPaidAgain(t *testing.T) {
 
 func TestAPersonGetsTheFirstGRIDOnce(t *testing.T) {
 	limits := wide
-	limits.GrantsPerDay = 5 * Grid
+	limits.VPNStartsPerDay = 5 * Grid
 	l := fresh(t, limits)
+	l.Credits(&others{})
 	person, spaces := uuid.New(), []uuid.UUID{uuid.New(), uuid.New()}
 	for _, err := range l.atOnce(t, 20, func(i int) error {
 		given, err := l.StartVPN(t.Context(), person, spaces[i%2])
@@ -181,9 +184,59 @@ func TestAPersonGetsTheFirstGRIDOnce(t *testing.T) {
 	}
 }
 
+// Each spelling of an address is a person of its own, and so is an account that was deleted and made again.
+func TestAMailboxGetsTheFirstGRIDOnce(t *testing.T) {
+	l := fresh(t, wide)
+	kate, tagged, before, wallet := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	o := &others{boxes: map[uuid.UUID]string{kate: "kate", tagged: "kate", before: "before", wallet: ""}}
+	l.Credits(o)
+	// Somebody has it from the time when it was for the id of the person.
+	if err := l.Grant(t.Context(), uuid.NewSHA1(vpnStartOf, before[:]), uuid.New(), vpnStart, vpnGiver, vpnStartWhy); err != nil {
+		t.Fatal(err)
+	}
+	gets := func(who string, person uuid.UUID, given bool, got int64) {
+		t.Helper()
+		ws := uuid.New()
+		for range 2 {
+			is, err := l.StartVPN(t.Context(), person, ws)
+			if err != nil || is != given {
+				t.Errorf("%s: %v, %v; want %v", who, is, err, given)
+			}
+		}
+		if b, err := l.VPNBalance(t.Context(), ws); err != nil || b.Available != got {
+			t.Errorf("%s has %d, %v; want %d", who, b.Available, err, got)
+		}
+	}
+	o.away = errors.New("no answer")
+	gets("while identity-svc is away", kate, false, 0)
+	o.away = nil
+	gets("the first address", kate, true, vpnStart)
+	gets("another spelling of it", tagged, true, 0)
+	gets("somebody who has it already", before, true, 0)
+	gets("somebody with a wallet alone", wallet, false, 0)
+}
+
+// The day of what new people get is another one than that of what operators give.
+func TestTheFirstGRIDUsesUpNoOtherGrant(t *testing.T) {
+	limits := wide
+	limits.VPNStartsPerDay, limits.GrantsPerDay = 2*Grid, 3*Grid
+	l := fresh(t, limits)
+	l.Credits(&others{})
+	for i, want := range []bool{true, false} {
+		if given, err := l.StartVPN(t.Context(), uuid.New(), uuid.New()); err != nil || given != want {
+			t.Errorf("person %d: %v, %v; want %v", i+1, given, err, want)
+		}
+	}
+	if err := l.Grant(t.Context(), uuid.New(), uuid.New(), 3*Grid, who, "a test"); err != nil {
+		t.Errorf("an operator can give nothing any more: %v", err)
+	}
+	refused(t, l.Grant(t.Context(), uuid.New(), uuid.New(), 1, who, "a test"), GrantsUsedUp, "")
+}
+
 // What a new person gets is for the services. To a wallet goes only what came on top.
 func TestTheFirstGRIDGoesToNoWallet(t *testing.T) {
 	l := sending(t, 100, 1000)
+	l.Credits(&others{})
 	ws, by, w := l.someone(t, 3)
 	can := func(most int64) {
 		t.Helper()

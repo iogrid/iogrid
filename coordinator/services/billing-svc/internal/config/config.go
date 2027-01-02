@@ -149,6 +149,7 @@ func Load() (*Config, error) {
 		AIPerDay:            int64(number("IOGRID_CREDIT_AI_PER_DAY", 500)) * ledger.Grid,
 		GrantMax:            int64(number("IOGRID_CREDIT_GRANT_MAX", 1000)) * ledger.Grid,
 		GrantsPerDay:        int64(number("IOGRID_CREDIT_GRANTS_PER_DAY", 10000)) * ledger.Grid,
+		VPNStartsPerDay:     int64(number("IOGRID_CREDIT_VPN_STARTS_PER_DAY", 2000)) * ledger.Grid,
 		BookedPerDay:        int64(number("IOGRID_CREDIT_BOOKED_PER_DAY", 10000)) * ledger.Grid,
 	}
 	node := getenv("SOLANA_RPC_URL", "https://api.devnet.solana.com")

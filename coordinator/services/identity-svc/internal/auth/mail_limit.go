@@ -7,10 +7,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/ratelimit"
+	"github.com/iogrid/iogrid/coordinator/services/identity-svc/internal/tokens"
 	"github.com/iogrid/iogrid/coordinator/shared/mail"
 	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
@@ -178,6 +180,27 @@ func PlainAddress(typed string) (string, error) { return plainAddress(typed) }
 // letters of a domain that came as xn--.
 func plainAddress(typed string) (string, error) {
 	return mail.Address(strings.ToLower(norm.NFKC.String(typed)))
+}
+
+// MailboxMark is a one-way fingerprint of the mailbox that a person signs in with, for what is given once for each. It is
+// of an address that they have proven: the one on the profile everybody writes as they like. Empty: they have none, as
+// somebody with only a wallet.
+func (s *Service) MailboxMark(ctx context.Context, person uuid.UUID) (string, error) {
+	all, err := s.Store.ListIdentifiersForUser(ctx, nil, person)
+	if err != nil {
+		return "", err
+	}
+	for _, way := range all { // the oldest comes first
+		if !way.Verified || way.Email == "" {
+			continue
+		}
+		address, err := plainAddress(way.Email)
+		if err != nil {
+			return "", err
+		}
+		return tokens.SHA256Hex("mailbox " + mailbox(address)), nil
+	}
+	return "", nil
 }
 
 // mailbox names the mailbox behind a plain address, so that nobody floods it with

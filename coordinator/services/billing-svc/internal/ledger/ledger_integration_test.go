@@ -40,7 +40,7 @@ const (
 var wide = Limits{
 	MinutesPerDay: 1_000_000, OpenBuilds: 1_000_000, BuildsPerHour: 1_000_000, WorkspaceOpenBuilds: 1_000_000,
 	OpenPrograms: 1_000_000, ProgramsPerHour: 1_000_000, AIPerDay: 1_000_000 * Grid,
-	GrantMax: 1_000_000 * Grid, GrantsPerDay: 1_000_000 * Grid, BookedPerDay: 1_000_000 * Grid,
+	GrantMax: 1_000_000 * Grid, GrantsPerDay: 1_000_000 * Grid, VPNStartsPerDay: 1_000_000 * Grid, BookedPerDay: 1_000_000 * Grid,
 	Site: "iogrid.example",
 }
 

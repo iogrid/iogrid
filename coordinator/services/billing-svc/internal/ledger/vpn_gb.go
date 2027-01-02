@@ -3,6 +3,7 @@ package ledger
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -144,25 +145,36 @@ func (b *VPNBalance) charge(ctx context.Context, tx pgx.Tx, workspace uuid.UUID,
 	return err
 }
 
-// vpnStartOf makes the id of the grant out of the person, so there is one in a life.
+// vpnStartOf makes the id of the grant out of the mailbox, so there is one for each, also after the account is deleted.
+// The first ones were made out of the id of the person.
 var vpnStartOf = uuid.MustParse("3b0f7f0e-8a55-4b0c-9d0e-6a4f5d1c2e97")
 
-func vpnStartID(person uuid.UUID) uuid.UUID { return uuid.NewSHA1(vpnStartOf, person[:]) }
+// vpnGiver gives it. Its grants have a limit of the day of their own, so they use up nothing of what operators give.
+const vpnGiver = "gateway-bff"
 
-// StartVPN gives a person GRID for 2 GB, once, whichever workspace or device asks. It is false as long as the limit of
-// the day for all grants does not let it through: then somebody asks again later.
+// StartVPN gives a person GRID for 2 GB, once for a mailbox, whichever account, workspace or device asks. It is false as
+// long as they wait: for the limit of the day for these, or for identity-svc. It stays so for somebody without a mail
+// address, for everybody can make as many wallets as they like.
 func (l *Ledger) StartVPN(ctx context.Context, person, workspace uuid.UUID) (given bool, err error) {
-	id := vpnStartID(person)
 	// Nearly every call ends here, and waits for nobody.
-	if err := l.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM credit_entry WHERE kind = 'grant' AND reference = $1)`,
-		id.String()).Scan(&given); err != nil || given {
+	if err := l.pool.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM credit_entry WHERE kind = 'grant' AND (reference = $1 OR workspace_id = $2 AND who = $3))`,
+		uuid.NewSHA1(vpnStartOf, person[:]).String(), workspace, vpnGiver).Scan(&given); err != nil || given {
 		return given, err
 	}
-	err = l.Grant(ctx, id, workspace, vpnStart, "gateway-bff", vpnStartWhy)
+	box, err := l.outside.Mailbox(ctx, person)
+	if err != nil {
+		slog.WarnContext(ctx, "somebody waits for the first GRID of the VPN", slog.String("error", err.Error()))
+		return false, nil
+	}
+	if box == "" {
+		return false, nil
+	}
+	err = l.Grant(ctx, uuid.NewSHA1(vpnStartOf, []byte(box)), workspace, vpnStart, vpnGiver, vpnStartWhy)
 	var no *Refusal
 	if errors.As(err, &no) {
 		switch no.Code {
-		case OtherContent: // it came into another workspace of theirs at this moment
+		case OtherContent: // it came into another workspace, of this account or of one before
 			return true, nil
 		case GrantsUsedUp, GrantTooLarge:
 			return false, nil

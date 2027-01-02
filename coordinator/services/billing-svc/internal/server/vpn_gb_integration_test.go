@@ -11,12 +11,15 @@ import (
 
 	billingv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/billing/v1"
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
+	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/ledger"
 	"github.com/iogrid/iogrid/coordinator/services/billing-svc/internal/store"
 )
 
 // A device of somebody who is signed in, as gateway-bff and vpn-svc ask about it.
 func TestTheVPNOfASignedInDevice(t *testing.T) {
-	l, pool := testDatabase(t)
+	_, pool := testDatabase(t)
+	l := ledger.New(pool, ledger.Limits{GrantMax: 2 * ledger.Grid, VPNStartsPerDay: 2 * ledger.Grid})
+	l.Credits(oneOwner{})
 	d, h := &CreditDeps{ServiceToken: "token", Ledger: l}, NewApiKeyHandler(store.New(pool))
 	person, ws, connection := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	made, err := h.CreateApiKey(t.Context(), connect.NewRequest(&billingv1.CreateApiKeyRequest{

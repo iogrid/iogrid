@@ -42,7 +42,7 @@ GET /api/v1/vpn/balance
 200 {"available": "1600000000", "price_per_gb": "1000000000", "gift": "given"}
 ```
 
-`price_per_gb` can change, so never write it into a program. `gift` is about the 2 GRID that each person gets once: `given`: they are in the balance, or were, whichever device asked for them; `waiting`: they are not there yet, because many people signed in today. Each call of this kind asks for them again, and so does the first key. `"frozen": true` stands there only when we have stopped the account.
+`price_per_gb` can change, so never write it into a program. `gift` is about the 2 GRID that each person gets once: `given`: they are in the balance, or were, whichever device asked for them, or another account with the same mailbox has had them; `waiting`: they are not there yet, because many people signed in today. Somebody who signs in with a wallet and no mail address does not get them. Each call of this kind asks for them again, and so does the first key. `"frozen": true` stands there only when we have stopped the account.
 
 ## 2. With the key of the device
 
