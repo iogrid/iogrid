@@ -9,7 +9,7 @@ import XCTest
 
 final class VPNTests: XCTestCase {
     private func status(_ more: [String: Any] = [:]) -> VPNStatus {
-        VPNStatus(["state": "off", "place": "gb-london", "since": "", "reason": "", "used_bytes": 912_680_550, "free_bytes": 2_147_483_648, "paid_until": "", "version": "1"]
+        VPNStatus(["state": "off", "place": "gb-london", "since": "", "reason": "", "used_bytes": 912_680_550, "free_bytes": 2_147_483_648, "paid_until": "", "version": "0.1.23"]
             .merging(more) { $1 })!
     }
 
@@ -89,6 +89,37 @@ final class VPNTests: XCTestCase {
         XCTAssertEqual(Zone.point(of: "America/Sao_Paulo", in: table)!.longitude, -46.616, accuracy: 0.01)
         XCTAssertNil(Zone.point(of: "Nowhere", in: table))
         XCTAssertNotNil(try? String(contentsOfFile: "/usr/share/zoneinfo/zone.tab", encoding: .utf8), "every Mac has the table")
+    }
+
+    // MARK: a new version
+
+    func testANewVersionIsNewsOnce() throws {
+        guard let program = ProcessInfo.processInfo.environment["STAND_IN"] else { throw XCTSkip("no stand-in") }
+        let socket = NSTemporaryDirectory() + "new.sock"
+        let service = Process()
+        service.executableURL = URL(fileURLWithPath: program)
+        service.arguments = ["serve", "--socket", socket]
+        try service.run()
+        defer { service.terminate() }
+        let name = "org.iogrid.test.\(UUID().uuidString)"
+        let kept = UserDefaults(suiteName: name)!
+        defer { kept.removePersistentDomain(forName: name) }
+        func open(_ isOpen: Bool) -> VPN {
+            let vpn = VPN(socket: socket, here: athens, kept: kept)
+            vpn.isThere = true
+            vpn.isOpen = isOpen
+            until("it answers") { vpn.status != nil }
+            return vpn
+        }
+        XCTAssertFalse(open(true).isNew, "the first one")
+        let version = try XCTUnwrap(kept.string(forKey: "version"))
+        XCTAssertFalse(open(true).isNew, "the same again")
+        kept.set("0.0.1", forKey: "version")
+        XCTAssertFalse(open(false).isNew, "nobody looks")
+        XCTAssertEqual(kept.string(forKey: "version"), "0.0.1", "so it is still to be told")
+        XCTAssertTrue(open(true).isNew)
+        XCTAssertEqual(kept.string(forKey: "version"), version)
+        XCTAssertFalse(open(true).isNew, "it is told once")
     }
 
     // MARK: the switch, against the stand-in
@@ -309,6 +340,7 @@ final class VPNTests: XCTestCase {
             ("repairing", VPN(here: athens, places: places, status: status(["state": "connecting", "since": now, "reason": "offline"])), false),
             ("on", VPN(here: athens, places: places, status: status(["state": "on", "since": now])), false),
             ("paid", VPN(here: athens, places: places, status: status(["state": "on", "since": now, "place": "jp-tokyo", "paid_until": soon, "devices": 3])), false),
+            ("updated", VPN(here: athens, places: places, status: status(["state": "on", "since": now]), isNew: true), false),
             ("taken-off", VPN(here: athens, places: places, status: status(["state": "on", "since": now, "month_reason": "taken_off"])), false),
             ("failed", VPN(here: athens, places: places, status: status(["state": "failed", "reason": "nobody_there"])), false),
             ("used-up", VPN(here: athens, places: places, status: status(["state": "failed", "reason": "share_used", "used_bytes": 2_147_483_648])), false),

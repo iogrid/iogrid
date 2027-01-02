@@ -24,7 +24,7 @@ cd /
 program=/Library/PrivilegedHelperTools/io.iogrid.vpn
 folder="/Library/Application Support/iogrid-vpn"
 [ ! -x "$program" ] || "$program" uninstall ${1:+"$1"}
-rm -rf "$folder/package" "$folder/uninstall"
+rm -rf "$folder/package" "$folder/update" "$folder/uninstall"
 [ -z "${1:-}" ] || rm -rf "$folder"
 rmdir "$folder" 2>/dev/null || true
 pkgutil --forget io.iogrid.vpn >/dev/null 2>&1 || true

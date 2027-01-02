@@ -23,6 +23,8 @@ struct VPNStatus: Equatable {
     var devices = 0
     /// Why that month does not count here any more: a code of `VPNTrouble`.
     var monthReason = ""
+    /// Of the service, which fetches its next one by itself.
+    var version = ""
 
     /// nil: another program answers there.
     init?(_ fields: [String: Any]) {
@@ -36,6 +38,7 @@ struct VPNStatus: Equatable {
         paidUntil = Self.date(fields["paid_until"])
         devices = fields["devices"] as? Int ?? 0
         monthReason = fields["month_reason"] as? String ?? ""
+        version = fields["version"] as? String ?? ""
     }
 
     var left: UInt64 { free > used ? free - used : 0 }
@@ -217,6 +220,8 @@ final class VPN: ObservableObject {
     /// Of the list.
     @Published private(set) var placesRefused = ""
     @Published private(set) var month = Month()
+    /// The person sees a new version for the first time. After a minute it is an old story.
+    @Published private(set) var isNew = false
 
     /// What came of the last order about a month.
     struct Month {
@@ -237,12 +242,17 @@ final class VPN: ObservableObject {
     /// Roughly where this Mac is: the city that its clock is set to. Nobody is asked for the location.
     let here: Point?
     private let socket: String
+    /// Keeps the version that the person has seen.
+    private let kept: UserDefaults?
     private let queue = DispatchQueue(label: "org.iogrid.statusbar.vpn", qos: .userInitiated)
     private var next: DispatchWorkItem?
     private var silentSince: Date?
 
-    init(socket: String = "/var/run/iogrid-vpn.sock", here: Point? = Zone.here, places: [Place] = [], status: VPNStatus? = nil, refused: String = "", month: Month = Month()) {
+    init(socket: String = "/var/run/iogrid-vpn.sock", here: Point? = Zone.here, places: [Place] = [], status: VPNStatus? = nil, refused: String = "", month: Month = Month(), isNew: Bool = false,
+         kept: UserDefaults? = nil) {
         self.socket = socket
+        self.kept = kept
+        self.isNew = isNew
         self.here = here
         self.places = places
         self.status = status
@@ -367,8 +377,20 @@ final class VPN: ObservableObject {
             status = nil
             refused = why.code
         }
+        compare()
         changed()
         lookLater()
+    }
+
+    /// The first version that is seen here is no news.
+    private func compare() {
+        guard let kept, let version = status?.version, !version.isEmpty else { return }
+        let seen = kept.string(forKey: "version")
+        guard seen != version, isOpen || seen == nil else { return }
+        kept.set(version, forKey: "version")
+        guard seen != nil else { return }
+        isNew = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in self?.isNew = false }
     }
 
     /// Nobody tells this app when something changes. While the VPN is off and nobody looks, it hardly ever asks: each

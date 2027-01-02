@@ -1,6 +1,9 @@
 package computer
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -42,6 +45,24 @@ func TestInAContainer(t *testing.T) {
 	w.until(t, On, "ch-zurich", 20*time.Second)
 	w.inContainer(t, "") // the nearest
 	w.until(t, On, "de-frankfurt", 20*time.Second)
+}
+
+// The first process there brings the next versions. They lie in the folder that the updater of a Mac empties at its start.
+func TestAContainerLeavesItsVersionsAlone(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	next := filepath.Join(w.folder, "update", "1.2.4", "iogrid-vpn")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(next), 0o700), os.WriteFile(next, []byte("the next one"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	w.inContainer(t, "de")
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+	if w.engine.updates != nil {
+		t.Error("the service looks for new versions as well")
+	}
+	if _, err := os.Stat(next); err != nil {
+		t.Error("the version that was brought is gone: ", err)
+	}
 }
 
 // Nobody sits there who could try once more, so it goes on by itself from the first try on, whatever the reason was.
