@@ -9,11 +9,9 @@ import io.iogrid.vpn.core.Answer
 import io.iogrid.vpn.core.Coordinator
 import io.iogrid.vpn.core.HERE
 import io.iogrid.vpn.core.Kind
-import io.iogrid.vpn.core.Order
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Problem
 import io.iogrid.vpn.core.Seen
-import io.iogrid.vpn.core.Session
 import io.iogrid.vpn.core.Trouble
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -88,23 +86,27 @@ class Ways private constructor(context: Context) {
     }
 }
 
+/** A question to our server. No data class: [key], [access] and [body] belong into no text of an error. */
+class Question(val method: String, val path: String, val body: String? = null, val key: String? = null, val access: String? = null)
+
 /** The questions to our server go beside the tunnel, so they also arrive while nobody is at its other end. */
 class Web(context: Context) {
     private val ways = Ways.of(context)
 
-    suspend fun places(): Map<Place, Kind?> = Coordinator.places(ask("regions"))
+    suspend fun places(): Map<Place, Kind?> = Coordinator.places(ask(Question("GET", "v1/vpn/regions")))
 
-    suspend fun session(order: Order, question: String): Session =
-        Coordinator.session(ask("sessions/mobile", body = Coordinator.sessionBody(order, question)))
-
-    suspend fun ask(path: String, body: String? = null, key: String? = null): Answer {
+    suspend fun ask(what: Question): Answer {
         val way = ways.best.value ?: throw Trouble(Problem.OFFLINE)
         try {
-            return carry(body) {
-                (way.openConnection(URL(Coordinator.BASE + path)) as HttpURLConnection).apply {
+            return carry(what.body) {
+                (way.openConnection(URL(Coordinator.BASE + what.path)) as HttpURLConnection).apply {
+                    requestMethod = what.method
                     connectTimeout = 10_000
                     readTimeout = 10_000
-                    if (key != null) setRequestProperty("X-API-Key", key)
+                    // A key goes to our server and nowhere else.
+                    instanceFollowRedirects = false
+                    if (what.key != null) setRequestProperty("X-API-Key", what.key)
+                    if (what.access != null) setRequestProperty("Authorization", "Bearer ${what.access}")
                 }
             }
         } catch (_: IOException) {

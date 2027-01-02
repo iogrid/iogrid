@@ -35,6 +35,9 @@ class DriverTest {
         var isAllowed = true
         /** How often our server was asked. */
         var asked = 0
+        /** Why our server ends a connection that is on, and how often it was asked about one. */
+        var end: Problem? = null
+        var followed = 0
         override var isOnline = true
         /** Here our server names the computer of Zurich. */
         val sameAsZurich = mutableSetOf("ch-zurich")
@@ -61,6 +64,7 @@ class DriverTest {
             val address = mapOf("alone" to "10.66.0.2/32", "out" to "10.66.0.3/32", "in" to "10.66.0.9/32").getValue(order.keys.publicKey)
             return Session(theirs, "203.0.113.$number:51820", address, place, if (order.place == "ch-zurich") "sealed" else "", "198.51.100.4")
         }
+        override suspend fun follow(hop: Hop): Problem? = end.also { followed++ }
         override fun ended() { diary += "ended" }
         override fun clock() = test.testScheduler.currentTime
         override fun time() = 1_800_000_000 + clock() / 1000
@@ -264,8 +268,27 @@ class DriverTest {
         assertFalse("ended" in world.diary)
     }
 
-    @Test fun `used up or stopped while it is on, it says so, stays closed and asks no more`() = trial { world, driver ->
-        for (why in listOf(Problem.SHARE_USED, Problem.STOPPED)) {
+    private val finals = listOf(Problem.USED_UP, Problem.STOPPED, Problem.SIGNED_OUT)
+
+    @Test fun `used up, stopped or signed out while it is on, it goes off within a minute, says so and asks no more`() = trial { world, driver ->
+        for (why in finals) {
+            world.end = null
+            driver.go(order("ch-zurich"))
+            pass(10)
+            assertEquals(Phase.ON, driver.report.value.phase)
+            world.end = why
+            pass(60)
+            assertEquals(Report(place = "ch-zurich", arrivals = driver.report.value.arrivals, problem = why), driver.report.value)
+            assertTrue(world.running.isEmpty())
+            assertEquals("ended", world.diary.last())
+            val asked = world.asked + world.followed
+            pass(1200)
+            assertEquals(asked, world.asked + world.followed)
+        }
+    }
+
+    @Test fun `the same when our server says it to the search for another way`() = trial { world, driver ->
+        for (why in finals) {
             world.awake += "ch-zurich"
             world.refusal = null
             driver.go(order("ch-zurich"))
@@ -273,24 +296,21 @@ class DriverTest {
             world.awake.clear()
             world.refusal = why
             pass(60)
-            val now = driver.report.value
-            assertEquals(why, now.problem)
-            assertEquals(Standing.HELD, Standing.of(now, null))
+            assertEquals(listOf(Phase.OFF, why), driver.report.value.run { listOf(phase, problem) })
+            assertTrue(world.running.isEmpty())
             val asked = world.asked
             pass(1200)
             assertEquals(asked, world.asked)
-            assertEquals(now, driver.report.value.copy(sent = now.sent))
-            assertEquals(1, world.running.size)
-            // Another order is another try.
-            world.awake += "fr-paris"
-            world.refusal = null
-            driver.go(order("fr-paris"))
-            pass(5)
-            assertEquals(Phase.ON, driver.report.value.phase)
-            assertNull(driver.report.value.problem)
-            driver.stop()
-            pass(1)
         }
+    }
+
+    @Test fun `our server is asked about a connection once a minute, and not while it is off`() = trial { world, driver ->
+        pass(600)
+        assertEquals(0, world.followed)
+        driver.go(order("ch-zurich"))
+        pass(600)
+        assertTrue("${world.followed} times", world.followed in 9..10)
+        assertEquals(Phase.ON, driver.report.value.phase)
     }
 
     @Test fun `when our server is silent too, that is the reason, and it goes on trying`() = trial { world, driver ->

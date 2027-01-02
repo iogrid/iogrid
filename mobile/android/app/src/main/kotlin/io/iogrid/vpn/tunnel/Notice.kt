@@ -37,7 +37,6 @@ object Notice {
         val standing = Standing.of(report, Vpn.seen.value)
         val detail = when (standing) {
             Standing.CLOSED, Standing.OFFLINE -> context.getString(standing.line)
-            Standing.HELD -> report.problem?.let { context.getString(it.title) }
             else -> report.place.takeIf { it.isNotEmpty() }?.let { Place(it).title(context) }
         }
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)

@@ -1,119 +1,83 @@
 package io.iogrid.vpn.ui
 
 import android.app.StatusBarManager
-import android.content.ClipData
 import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
-import android.os.PersistableBundle
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.ClipEntry
-import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.iogrid.vpn.BuildConfig
 import io.iogrid.vpn.R
-import io.iogrid.vpn.core.Device
-import io.iogrid.vpn.core.Free
 import io.iogrid.vpn.core.Meter
-import io.iogrid.vpn.core.MonthCode
-import io.iogrid.vpn.core.Numbers
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
-import io.iogrid.vpn.core.Plan
-import io.iogrid.vpn.core.Problem
-import io.iogrid.vpn.core.Refusal
 import io.iogrid.vpn.core.Report
 import io.iogrid.vpn.core.Seen
 import io.iogrid.vpn.core.Shield
 import io.iogrid.vpn.core.Speed
 import io.iogrid.vpn.core.Standing
-import io.iogrid.vpn.core.Trouble
+import io.iogrid.vpn.tunnel.Account
 import io.iogrid.vpn.tunnel.Choices
 import io.iogrid.vpn.tunnel.Chosen
-import io.iogrid.vpn.tunnel.Identity
-import io.iogrid.vpn.tunnel.Pass
+import io.iogrid.vpn.tunnel.Step
 import io.iogrid.vpn.tunnel.SwitchTile
 import io.iogrid.vpn.tunnel.Vpn
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.time.Instant
-import java.time.OffsetDateTime
 
 @Composable
 private fun Group(content: @Composable ColumnScope.() -> Unit) {
@@ -138,18 +102,6 @@ private fun Toggle(@DrawableRes icon: Int, text: String, isOn: Boolean, change: 
 @Composable
 private fun Scrolled(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(top = 8.dp, bottom = 24.dp), content = content)
-}
-
-/** What is left of the free share, as a ring that grows smaller. */
-@Composable
-fun Ring(share: Double) {
-    Canvas(Modifier.size(18.dp)) {
-        val width = Stroke(3.dp.toPx(), cap = StrokeCap.Round)
-        val at = Offset(width.width / 2, width.width / 2)
-        val size = Size(size.width - width.width, size.height - width.width)
-        drawArc(Look.veil.copy(alpha = 0.16f), 0f, 360f, false, at, size, style = width)
-        if (share > 0) drawArc(if (share < 0.1) Look.trouble else Look.sun, -90f, (360 * share).toFloat(), false, at, size, style = width)
-    }
 }
 
 /** Down as a field, up as a line: the last minute. */
@@ -183,103 +135,14 @@ fun SpeedLines(history: List<Speed>, modifier: Modifier) {
 }
 
 @Composable
-fun SharePage(plan: Plan?, openMonth: () -> Unit, close: () -> Unit) = Page(stringResource(R.string.free_this_month), close) {
-    val until = plan?.paidUntil?.takeIf { plan.isPaid(Instant.now()) }?.let { runCatching { OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() }
-    Column(Modifier.padding(horizontal = 24.dp).navigationBarsPadding().padding(top = 12.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (until != null) {
-            Text(stringResource(R.string.no_limit), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Text(stringResource(R.string.until, dayText(until)), color = Look.soft, fontSize = 15.sp)
-        } else if (plan != null) {
-            Text(stringResource(R.string.left_of, sizeText(plan.left), sizeText(plan.freeBytes)), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Canvas(Modifier.fillMaxWidth().height(10.dp)) {
-                val round = CornerRadius(size.height / 2)
-                drawRoundRect(Look.veil.copy(alpha = 0.12f), cornerRadius = round)
-                if (plan.left > 0) {
-                    val color = if (plan.share < 0.1) Look.trouble else Look.sun
-                    drawRoundRect(color, size = Size(maxOf(size.height, (size.width * plan.share).toFloat()), size.height), cornerRadius = round)
-                }
-            }
-            Text(stringResource(R.string.share_used_advice), color = Look.soft, fontSize = 15.sp)
-            MainButton(stringResource(R.string.month_elsewhere), isQuiet = true, onClick = openMonth)
-        }
-    }
-}
-
-/** Another device of the same person has a month without a limit: here somebody enters its code. */
-@Composable
-fun MonthPage(pass: Pass, close: () -> Unit) = Page(stringResource(R.string.your_month), close, isSecret = true) {
+fun ProtectionPage(choices: Choices, chosen: Chosen, account: Account, close: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var text by rememberSaveable { mutableStateOf("") }
-    var isBusy by remember { mutableStateOf(false) }
-    var trouble by remember { mutableStateOf<Int?>(null) }
-    var devices by remember { mutableStateOf(emptyList<Device>()) }
-    val code = MonthCode.of(text)
-    fun enter(insteadOf: Device? = null) {
-        if (code == null || isBusy) return
-        isBusy = true
-        scope.launch {
-            try {
-                pass.enter(code, insteadOf)
-                // It stands still for want of a free share.
-                if (Vpn.report.value.problem?.endsWithAMonth == true) {
-                    Vpn.forget()
-                    Vpn.adopt(context)
-                }
-                close()
-            } catch (refusal: Refusal) {
-                trouble = refusal.why.words
-                devices = refusal.devices
-            } catch (error: Trouble) {
-                trouble = when (error.problem) {
-                    Problem.SERVICE_DOWN -> R.string.nothing_lost
-                    Problem.MANY_NEW -> R.string.many_new_advice
-                    else -> error.problem.title
-                }
-            } finally {
-                isBusy = false
-            }
-        }
-    }
-    Scrolled {
-        Column(Modifier.padding(horizontal = 24.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(stringResource(R.string.month_where), color = Look.soft, fontSize = 15.sp, lineHeight = 21.sp)
-            TextField(
-                text, { text = it }, Modifier.fillMaxWidth(), singleLine = true, shape = CircleShape, placeholder = { Text(stringResource(R.string.month_code)) },
-                // So no keyboard learns it.
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { enter() }), colors = fieldColors(),
-            )
-            trouble?.let { Text(stringResource(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = Look.trouble, fontSize = 15.sp, lineHeight = 21.sp) }
-            if (devices.isEmpty()) {
-                MainButton(stringResource(R.string.use_month), isQuiet = code == null || isBusy, isReady = code != null && !isBusy) { enter() }
-            }
-        }
-        if (devices.isNotEmpty()) {
-            Group {
-                devices.forEach { one ->
-                    Line(R.drawable.ic_computer, "${one.name} ${one.mark}") {
-                        Box(Modifier.heightIn(min = 48.dp).clickable(enabled = !isBusy, role = Role.Button) { enter(insteadOf = one) }, contentAlignment = Alignment.Center) {
-                            Text(stringResource(R.string.take_off), color = Look.trouble, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
-            Note(stringResource(R.string.month_full_advice))
-        }
-    }
-}
-
-@Composable
-fun ProtectionPage(choices: Choices, chosen: Chosen, close: () -> Unit) {
-    val context = LocalContext.current
-    val number by produceState("") { value = withContext(Dispatchers.IO) { runCatching { Numbers.shown(Identity.number(context)) }.getOrDefault("") } }
+    val step by account.step.collectAsStateWithLifecycle()
     fun change(how: (Chosen) -> Chosen) {
         choices.change(how)
         Vpn.adopt(context)
     }
-    var isShown by rememberSaveable { mutableStateOf(false) }
-    Page(stringResource(R.string.protection), close, isSecret = isShown) {
+    Page(stringResource(R.string.protection), close) {
         Scrolled {
             Head(stringResource(R.string.block))
             Group {
@@ -329,15 +192,17 @@ fun ProtectionPage(choices: Choices, chosen: Chosen, close: () -> Unit) {
                 Line(R.drawable.ic_shield, stringResource(R.string.fact_waits), isSoft = true)
                 Line(R.drawable.ic_visibility_off, stringResource(R.string.fact_provider), isSoft = true)
                 Line(R.drawable.ic_computer, stringResource(R.string.fact_computer), isSoft = true)
-                Line(R.drawable.ic_person_off, stringResource(R.string.fact_number), isSoft = true)
+                Line(R.drawable.ic_lock, stringResource(R.string.fact_account), isSoft = true)
             }
             Spacer(Modifier.height(10.dp))
             Group {
-                NumberLine(number, isShown) { isShown = true }
+                (step as? Step.In)?.let { SignedIn(it.address, account, close) }
                 Value(stringResource(R.string.version), BuildConfig.VERSION_NAME)
             }
-            Note(stringResource(R.string.number_note))
-            Links(Modifier.padding(horizontal = 24.dp))
+            Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                Link(R.string.privacy, PRIVACY)
+                Link(R.string.delete_account, "https://iogrid.org/you/leave")
+            }
         }
     }
 }
@@ -346,46 +211,29 @@ private val BLOCKS = listOf(
     Shield.OFF to R.string.block_nothing, Shield.ADS to R.string.block_ads, Shield.THREATS to R.string.block_threats, Shield.FAMILY to R.string.block_family,
 )
 
-/** Both belong to the website, which has them for people without the app too. The address of neither says whose phone this is. */
+const val PRIVACY = "https://iogrid.org/legal/mobile-privacy"
+
+/** A page of our website. Its address does not say whose phone this is. */
 @Composable
-private fun Links(modifier: Modifier = Modifier) {
+fun Link(@StringRes text: Int, address: String) {
     val browser = LocalUriHandler.current
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-        for ((text, address) in LINKS) Way(stringResource(text)) {
-            // A phone without a browser opens nothing, and says so with an error.
-            runCatching { browser.openUri(address) }
-        }
-    }
+    // A phone without a browser opens nothing, and says so with an error.
+    Way(stringResource(text)) { runCatching { browser.openUri(address) } }
 }
 
-private val LINKS = listOf(R.string.privacy to "https://iogrid.org/legal/mobile-privacy", R.string.delete_number to "https://iogrid.org/vpn/delete")
-
-/** The number is the key of this phone at our server. */
 @Composable
-private fun NumberLine(number: String, isShown: Boolean, show: () -> Unit) {
-    val clipboard = LocalClipboard.current
+private fun SignedIn(address: String, account: Account, close: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var isCopied by remember { mutableStateOf(false) }
-    val name = stringResource(R.string.your_number)
-    Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button) {
-            if (!isShown) return@clickable show()
-            val clip = ClipData.newPlainText(name, number)
-            // ClipDescription.EXTRA_IS_SENSITIVE: Android 13 does not write it on the screen, and no keyboard keeps it.
-            clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(address, Modifier.weight(1f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+        Way(stringResource(R.string.sign_out)) {
             scope.launch {
-                clipboard.setClipEntry(ClipEntry(clip))
-                isCopied = true
+                account.signOut()
+                if (!account.isIn) close()
             }
-        }.padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(name, fontSize = 16.sp)
-            Text(if (isShown || number.isEmpty()) number else "•••• " + number.takeLast(4), color = Look.soft, fontSize = 16.sp, style = TextStyle(fontFeatureSettings = "tnum"))
         }
-        Text(stringResource(if (!isShown) R.string.show else if (isCopied) R.string.copied else R.string.copy), color = Look.sun, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
     }
+    Said(account, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 }
 
 @Composable
@@ -448,38 +296,5 @@ private fun Check(isGood: Boolean, text: String) {
     Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Sign(if (isGood) R.drawable.ic_check_circle else R.drawable.ic_radio_button_unchecked, if (isGood) Look.sun else Look.soft)
         Text(text, Modifier.weight(1f), fontSize = 16.sp, lineHeight = 21.sp)
-    }
-}
-
-/** What one reads before the first time. The globe turns above it. */
-@Composable
-fun Welcome(start: () -> Unit, free: (Free) -> Unit) {
-    val shade = Brush.verticalGradient(0.2f to Look.night.copy(alpha = 0f), 0.4f to Look.night.copy(alpha = 0.92f), 0.5f to Look.night)
-    Column(Modifier.fillMaxSize().background(shade).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Spacer(Modifier.fillMaxWidth().weight(1f).heightIn(min = 120.dp).onGloballyPositioned { it.boundsInRoot().let { b -> free(Free(b.left, b.top, b.right, maxOf(b.bottom, b.top + 1))) } })
-        Column(
-            Modifier.widthIn(max = 520.dp).weight(2.2f, fill = false).verticalScroll(rememberScrollState()).padding(start = 24.dp, top = 24.dp, end = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp),
-        ) {
-            Text(stringResource(R.string.welcome_title), Modifier.fillMaxWidth().semantics { heading() }, fontSize = 42.sp, lineHeight = 46.sp, fontWeight = FontWeight.Bold)
-            Text(stringResource(R.string.welcome_text), Modifier.fillMaxWidth(), color = Look.soft, fontSize = 19.sp, lineHeight = 26.sp)
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Promise(R.drawable.ic_person_off, stringResource(R.string.welcome_no_name))
-                Promise(R.drawable.ic_redeem, stringResource(R.string.welcome_free))
-                Promise(R.drawable.ic_visibility_off, stringResource(R.string.welcome_no_list))
-            }
-            Text(stringResource(R.string.we_get), Modifier.fillMaxWidth(), color = Look.soft, fontSize = 13.sp, lineHeight = 18.sp)
-            MainButton(stringResource(R.string.start), onClick = start)
-            Text(stringResource(R.string.welcome_note), color = Look.soft, fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
-            Links()
-        }
-    }
-}
-
-@Composable
-private fun Promise(@DrawableRes icon: Int, text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Box(Modifier.size(28.dp).clip(CircleShape), contentAlignment = Alignment.Center) { Sign(icon) }
-        Text(text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
     }
 }

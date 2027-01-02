@@ -7,7 +7,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
-import java.time.Instant
 import kotlin.math.abs
 
 /** The same questions as in mobile/iphone/tests/main.swift: both apps understand our server alike. */
@@ -90,7 +89,7 @@ class WordsTest {
     private fun problem(text: String, status: Int) = runCatching { Coordinator.session(Answer(status, text)) }.exceptionOrNull()?.let(Problem::of)
 
     @Test fun `it reads the way that our server names`() {
-        assertEquals(Session("k", "203.0.113.7:51820", "10.66.1.2/32", "ch-zurich", ""), Coordinator.session(Answer(201, yes)))
+        assertEquals(Session("k", "203.0.113.7:51820", "10.66.1.2/32", "ch-zurich", "", id = "s"), Coordinator.session(Answer(201, yes)))
         assertEquals("198.51.100.4", Coordinator.session(Answer(201, yes.replace("{", """{"your_address":"198.51.100.4","""))).origin)
         assertEquals(Problem.NOBODY_THERE, problem(yes.replace("203.0.113.7:51820", ""), 201))
     }
@@ -100,34 +99,36 @@ class WordsTest {
         assertEquals(Problem.SERVICE_DOWN, problem(yes.replace("/32", """/32\nlisten_port=9"""), 201))
     }
 
+    private val READERS = listOf<(Answer) -> Any?>(
+        Coordinator::session, Coordinator::places, Coordinator::end, Coordinator::purse, Coordinator::balance, Coordinator::device, Coordinator::message,
+        { Coordinator.signIn(it, "a@example.org") },
+    )
+
     @Test fun `an answer that makes no sense is an answer like any other`() {
         val texts = listOf(
             "", "null", "[]", "<html>", "{", """{"regions":5}""", """{"regions":[5,null,{"region":5,"healthy_providers":"x"}]}""",
-            """{"peer_public_key":{},"peer_endpoint":[],"customer_inner_cidr":7}""",
+            """{"peer_public_key":{},"peer_endpoint":[],"customer_inner_cidr":7}""", """{"balance":7}""", """{"balance":{"available":{},"price_per_gb":"x"}}""",
+            """{"access_token":"a","refresh_token":"r","access_token_expires_at":7,"user":[]}""", """{"id":7,"key":null}""",
         )
         for (text in texts) for (status in listOf(200, 301, 403, 429, 503)) {
-            for (read in listOf<(Answer) -> Any?>(Coordinator::session, Coordinator::places, Coordinator::plan)) {
+            for (read in READERS) {
                 val error = runCatching { read(Answer(status, text)) }.exceptionOrNull()
                 assertTrue("$status $text: $error", error == null || error is Trouble)
             }
         }
     }
 
-    private val MANY = """{"code":"too_many_new","message":"x"}"""
-
     @Test fun `every no of our server has its words`() {
         assertEquals(Problem.NOBODY_THERE, problem("""{"code":"no_provider","message":"x"}""", 503))
         assertEquals(Problem.NOBODY_THERE, problem("""{"error":"no_peer_available","retry_after_sec":5}""", 503))
         assertEquals(Problem.SERVICE_DOWN, problem("""{"code":"unavailable","message":"x"}""", 503))
         assertEquals(Problem.SERVICE_DOWN, problem("no available server", 503))
-        assertEquals(Problem.MANY_NEW, problem(MANY, 503))
-        assertEquals(Problem.MANY_NEW, runCatching { Coordinator.month(Answer(503, MANY)) }.exceptionOrNull()?.let(Problem::of))
-        assertEquals(Problem.SERVICE_DOWN, runCatching { Coordinator.month(Answer(503, "")) }.exceptionOrNull()?.let(Problem::of))
-        assertEquals(Problem.SHARE_USED, problem("{}", 429))
+        assertEquals(Problem.SIGNED_OUT, problem("""{"code":"unauthorized"}""", 401))
+        assertEquals(Problem.USED_UP, problem("""{"code":"balance_empty","balance":{"available":"0","price_per_gb":"1000000000"}}""", 402))
         assertEquals(Problem.STOPPED, problem("""{"code":"vpn_stopped","error":"x"}""", 403))
-        assertEquals(Problem.NETWORK_STOPPED, problem("""{"code":"network_stopped","message":"x"}""", 403))
+        assertEquals(Problem.STOPPED, problem("""{"code":"account_frozen","message":"x"}""", 403))
         assertEquals(Problem.SERVICE_DOWN, problem("""{"code":"forbidden"}""", 403))
-        assertEquals(setOf(Problem.SHARE_USED, Problem.NETWORK_STOPPED), Problem.entries.filter { it.endsWithAMonth }.toSet())
+        assertEquals(Problem.SERVICE_DOWN, problem("{}", 429))
         assertEquals(Problem.SERVICE_DOWN, problem("", 500))
     }
 
@@ -156,41 +157,66 @@ class WordsTest {
         assertEquals(listOf("ch-zurich", "pt-vila-nova", "us"), Coordinator.places(Answer(200, """{"regions":[5,null,$rows]}""")).keys.map { it.id })
     }
 
-    @Test fun `answers that make no sense are a problem and never an end`() {
-        for (text in listOf("", "null", "[]", "<html>", "{", """{"regions":5}""", """{"regions":[5,null,{"region":5,"healthy_providers":"x"}]}""", """{"peer_public_key":{},"peer_endpoint":[],"customer_inner_cidr":7}""")) {
-            for (status in listOf(200, 301, 403, 429, 503)) {
-                for (read in listOf<() -> Any?>({ Coordinator.session(Answer(status, text)) }, { Coordinator.places(Answer(status, text)) }, { Coordinator.plan(Answer(status, text)) })) {
-                    val error = runCatching { read() }.exceptionOrNull()
-                    assertTrue("$status $text: $error", error == null || error is Trouble)
-                }
-            }
-        }
+    // The balance, and who is signed in
+
+    @Test fun `why a connection that is on has to end`() {
+        fun end(status: Int, text: String) = Coordinator.end(Answer(status, text))
+        assertEquals(Problem.USED_UP, end(200, """{"id":"s","ended":"balance_empty"}"""))
+        assertEquals(Problem.STOPPED, end(200, """{"id":"s","ended":"account_frozen"}"""))
+        assertEquals(Problem.SIGNED_OUT, end(401, ""))
+        // Our server may be away, or have forgotten a connection that goes on.
+        for (none in listOf(end(200, """{"id":"s"}"""), end(200, """{"ended":"something_new"}"""), end(404, ""), end(429, ""), end(503, ""))) assertNull(none)
     }
 
-    @Test fun `what is left of the free part`() {
-        val plan = Coordinator.plan(Answer(200, """{"used_bytes":1610612736,"free_bytes":2147483648,"paid_until":null}"""))!!
-        assertEquals(0.25, plan.share, 0.0)
-        assertFalse(plan.isPaid(Instant.EPOCH))
-        assertEquals(0, Plan(usedBytes = 9, freeBytes = 5).left)
-        assertEquals(Plan.UNUSED, Coordinator.plan(Answer(401, "")))
-        assertNull(Coordinator.plan(Answer(500, "")))
-        assertTrue(Plan(0, 5, paidUntil = "2999-02-01T00:00:00Z").isPaid(Instant.now()))
-        assertEquals("Spam.", Coordinator.plan(Answer(200, """{"stopped":{"reason":"Spam."}}"""))?.stopped)
+    @Test fun `a balance is empty when it does not pay a hundredth of a GB`() {
+        fun purse(available: String) = Coordinator.purse(Answer(200, """{"balance":{"available":"$available","price_per_gb":"1000000000"}}"""))!!
+        assertEquals(Purse(1_600_000_000, 1_000_000_000), purse("1600000000"))
+        assertFalse(purse("10000000").isEmpty)
+        assertTrue(purse("9999999").isEmpty)
+        assertTrue(purse("-5").isEmpty)
+        assertNull(Coordinator.purse(Answer(200, "{}")))
+    }
+
+    @Test fun `nothing is used up while the first GRID are on their way`() {
+        fun balance(gift: String) = Coordinator.balance(Answer(200, """{"available":"0","price_per_gb":"1000000000","gift":"$gift"}"""))
+        assertFalse(balance("waiting").isUsedUp)
+        assertTrue(balance("given").isUsedUp)
+        assertEquals(Problem.SERVICE_DOWN, runCatching { Coordinator.balance(Answer(503, "")) }.exceptionOrNull()?.let(Problem::of))
+    }
+
+    private val tokens = """{"access_token":"a","refresh_token":"r","access_token_expires_at":"2027-01-02T10:00:00.5+04:00","user":{"primary_email":"b@example.org"}}"""
+
+    @Test fun `it reads who has signed in, and keeps it`() {
+        val read = SignIn.of(Coordinator.signIn(Answer(200, tokens), "a@example.org")!!.text())!!
+        assertEquals(listOf("b@example.org", "a", "r", 1_798_869_600_500, false), read.run { listOf(address, access, refresh, ends, isWaiting) })
+        assertEquals("a@example.org", Coordinator.signIn(Answer(200, tokens.replace("primary_email", "x")), "a@example.org")!!.address)
+        assertNull(Coordinator.signIn(Answer(200, tokens.replace("refresh_token", "x")), ""))
+        assertNull(Coordinator.signIn(Answer(401, tokens), ""))
+    }
+
+    @Test fun `it reads the key of this phone, and keeps it`() {
+        val text = """{"id":"i","name":"n","created_at":"2027-01-02T10:00:00Z","key":"k","customer_id":"c"}"""
+        assertEquals(listOf("i", "k", "c"), Device.of(Coordinator.device(Answer(201, text))!!.text())!!.run { listOf(id, key, customer) })
+        assertNull(Coordinator.device(Answer(201, text.replace("\"key\"", "\"x\""))))
+        assertNull(Coordinator.device(Answer(500, text)))
+        assertNull(Device.of("{}"))
+        assertNull(Device.of(null))
+    }
+
+    /** What is secret stands in no error and no log by mistake. */
+    @Test fun `no class that holds a secret prints it`() {
+        val secret = "very-secret"
+        val order = Order("jp-tokyo", Shield.OFF, secret, "c", Keys(secret, "p"), entry = Order.Entry(listOf("it-milan"), Keys(secret, "in")))
+        for (it in listOf(SignIn("a", secret, secret, 0, secret), Device("i", secret, "c"), order, order.keys, order.entry, Hop(order, Session(key, "", "", "", ""), null))) assertFalse("$it", secret in "$it")
+    }
+
+    @Test fun `what may be an address`() {
+        assertEquals(listOf("a@b", "a.b+c@example.org"), listOf("a@b", "a.b+c@example.org", "", "a", "a@", "@b", "a b@c", "a@b@c").filter(::isAddress))
     }
 
     @Test fun `what a website sees`() {
         assertEquals(Seen("203.0.113.7", "CH", 46), Seen.of("fl=1\nip=203.0.113.7\nts=1\nloc=CH\ntls=TLSv1.3\n", 46))
         assertNull(Seen.of("<html>", null))
-    }
-
-    // Who one is
-
-    @Test fun `the customer follows from the number, as at our server`() {
-        // billing-svc, TestRegisterConsumerAccount_DeterministicWorkspace.
-        assertEquals("0da7d6fc-a82e-588b-98a0-fcc73b46fcfb", Numbers.customer("1234567890123456"))
-        assertEquals("0000000000000007", Numbers.number(byteArrayOf(0, 0, 0, 0, 0, 0, 0, 7)))
-        assertEquals(16, Numbers.number(ByteArray(8) { -1 }).length)
-        assertEquals("1234 5678 9012 3456", Numbers.shown("1234567890123456"))
     }
 
     // The words of the engine
