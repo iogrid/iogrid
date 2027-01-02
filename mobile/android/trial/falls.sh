@@ -50,7 +50,7 @@ cut_app() {
 }
 mend_app() { table -D INPUT -i eth0 -j GONE; table -F GONE; table -X GONE; }
 says() { inside 'dumpsys notification --noredact' | grep -A25 "pkg=$app" | grep -E "android.title=|android.text=" | head -2; }
-settle() { for _ in $(seq 1 "${1:-12}"); do sleep 3; words 160 | grep -q "You are in" && return; done; echo "   not on after all that time"; }
+settle() { for _ in $(seq 1 "${1:-12}"); do sleep 3; grep -q "You are in" <<<"$(words 160)" && return; done; echo "   not on after all that time"; }
 
 iogrid-phone start --width 1080 --height 2400 --dpi 420 || exit 1
 inside 'getprop ro.build.version.release; getprop ro.build.version.sdk'
