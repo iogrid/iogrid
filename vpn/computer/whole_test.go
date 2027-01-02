@@ -2,7 +2,6 @@ package computer
 
 import (
 	"errors"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -66,6 +65,7 @@ func TestTheWholeIoGridIsNeverOlderThanTheVPN(t *testing.T) {
 	t.Parallel()
 	s := newShop(t)
 	w := s.whole("0.1.25", "0.1.25", wholeSays("0.1.25"))
+	s.free = func(string) (uint64, error) { return 500 << 20, nil }
 	s.mu.Lock()
 	s.files["/latest/"+listName] = []byte(`{"version":"0.1.24"}`)
 	s.mu.Unlock()
@@ -139,14 +139,13 @@ func TestAPackageWithoutAnEnd(t *testing.T) {
 	t.Parallel()
 	s := newShop(t)
 	s.offer("0.1.25", says("0.1.25"))
-	small := theWhole
+	small := theVPN
 	small.most = 10
-	_, err := s.get(t.Context(), func() pack { small.name = packageName; return small }(), number3("0.1.25"), func(float64) {})
+	_, err := s.get(t.Context(), small, number3("0.1.25"), func(float64) {})
 	if no := notOurs(""); !errors.As(err, &no) || string(no) != "its package is too long" {
 		t.Error(err)
 	}
 	if is, err := os.Stat(filepath.Join(s.folder, packageName)); err != nil || is.Size() > 11 {
 		t.Error("so much has come:", is, err)
 	}
-	var _ http.Handler = s
 }

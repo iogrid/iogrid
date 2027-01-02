@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -108,6 +109,7 @@ func (s *shop) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	s.asked = append(s.asked, r.URL.Path)
 	if b, isThere := s.files[r.URL.Path]; isThere {
+		w.Header().Set("Content-Length", strconv.Itoa(len(b))) // as the real place does, also for a long one
 		_, _ = w.Write(b)
 		return
 	}
