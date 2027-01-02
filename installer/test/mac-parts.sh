@@ -82,6 +82,15 @@ downloads=("$state/ai/models/trial/weights" "$state/tart/vms/iogridd-image-trial
 same_downloads() {
     sudo stat -f '%i %z %N' "${downloads[@]}" | sudo diff "$made/downloads" - && sudo shasum -a 256 -c "$made/sums" >/dev/null
 }
+# As the app does it, with the same line for macOS (Helper.script in Parts.swift). Nobody is here to give a password: where macOS
+# asks for one it ends after a minute, and that is no answer about ioGrid.
+as_the_app() { # <words...>
+    local line="'$P'" word
+    for word in "$@"; do line="$line '$word'"; done
+    /usr/bin/perl -e 'alarm 600; exec @ARGV' /usr/bin/osascript -e \
+        "do shell script \"$line\" with prompt \"A trial.\" with administrator privileges" </dev/null
+}
+root_by_macos() { [ "$(/usr/bin/perl -e 'alarm 60; exec @ARGV' /usr/bin/osascript -e 'do shell script "id -u" with administrator privileges' 2>&1 </dev/null)" = 0 ]; }
 # The sign ends itself, as the app does when it has shown that all is gone.
 sign_ends() { launchctl bootout "gui/$number/io.iogrid.statusbar" 2>/dev/null || true; }
 
@@ -163,7 +172,7 @@ else skip "the VPN is on while the whole ioGrid comes: no SIGN_IN"; fi
 was=$(vpn_is)
 its_sign=$(sign)
 check "nothing else is here" holds 'not a["whole"]["there"] and not any(x["there"] or x["on"] for x in a["parts"])'
-check "nothing can be kept" holds 'not p' sizes
+check "nothing can be kept" is "$(reads 'a["kept_can"]' sizes)" "[]"
 check "without the administrator nothing comes" refuses not_allowed "$P" parts add
 check "and nothing goes" refuses not_allowed "$P" parts remove
 
@@ -274,9 +283,43 @@ if [ "$keep" != iphone,models ]; then
     check "and is in it" soon holds 'a["whole"]["connected"]'
 fi
 
+part "without a word nothing that took a day goes"
+by_macos=
+if root_by_macos; then by_macos=1; else skip "the removals as the app does it, by osascript: macOS gives no root here without a person"; fi
+remove() { if [ -n "$by_macos" ]; then as_the_app parts remove "$@"; else sudo "$P" parts remove "$@"; fi; }
+if answer=$(remove 2>&1); then code=0; else code=$?; fi
+echo "$answer"
+check "it has gone${by_macos:+, as the app does it}" is "$code" 0
+sign_ends
+if [ -z "$by_macos" ]; then
+    check "the account of ioGrid is gone" not id _iogrid
+elif id _iogrid >/dev/null 2>&1; then
+    echo "MEASURED by osascript the account _iogrid stays"
+    check "and the answer has the line that deletes it" grep -q 'dscl . -delete /Users/_iogrid' <<<"$answer"
+else
+    echo "MEASURED by osascript the account _iogrid goes too"
+fi
+check "what took a day is there" same_downloads
+check "and its note" grep -q '"id":"models"' "$public/kept.json"
+
+part "the note for everybody is lost"
+put "$small"
+check "the VPN answers" soon holds 'not a["whole"]["there"]'
+sudo rm "$public/kept.json"
+check "nobody says that there is nothing" is "$(reads 'len(p)' sizes)" 4
+if answer=$(remove 2>&1); then code=0; else code=$?; fi
+echo "$answer"
+check "it has gone without a word" is "$code" 0
+sign_ends
+check "what took a day is still there" same_downloads
+check "and there is a note again" grep -q '"id":"models"' "$public/kept.json"
+
 part "all of it goes"
-if sudo "$P" parts remove --forget; then code=0; else code=$?; fi
-check "it has gone" is "$code" 0
+put "$small"
+check "the VPN answers" soon holds 'not a["whole"]["there"]'
+if answer=$(remove --forget 2>&1); then code=0; else code=$?; fi
+echo "$answer"
+check "it has gone${by_macos:+, as the app does it}" is "$code" 0
 sign_ends
 check "what was downloaded too" not sudo test -e "$state"
 check "and its note" [ ! -e "$public" ]

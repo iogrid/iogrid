@@ -85,7 +85,8 @@ There it is one app, in Swift, that the person knows already from the top of his
 - **10:** No browser. The person is signed in to the app, so the app gets a pairing token for his account, good once and for half an hour. It goes over the standard input and the socket,
   and never stands on a command line or in a log. *Pattern: a one-time permission instead of a shared secret.*
 - **11:** No note of what was added: the whole ioGrid is one package, and it is there or not. Taking away is one question for all of it, the VPN and the app too.
-  It offers to keep what took a day to download, and the key of this Mac in the account. A note of what stays is on the disk before the first file goes; nothing is moved.
+  It offers to keep what took a day to download, and the key of this Mac in the account. A note of what stays is on the disk before the first file goes; nothing is moved. Without a word it keeps
+  what it can, and when nobody can say what is there, the person is asked about everything. *Pattern: fail safe. What is not known is not deleted.*
   *Pattern: a write-ahead note. Keep first, delete after: whatever stops it in the middle loses nothing that was to stay.*
 - **12:** The package that we publish brings iogridd and the app, and not the VPN's program. That one stays as it is, on or off, and it is the same version already:
   the app asks for no other. Of the app there is one, and both packages bring the same.
@@ -118,6 +119,7 @@ Without a desktop: `sudo iogrid-vpn earn programs on` does the same, says the sa
 | Taking away takes what belongs to somebody | The note of point 11 holds only what was not there and came this way. Beside an ioGrid that came in another way, "take away" refuses |
 | Somebody answers in the place of our service that a part is open | Only over TLS as `api.iogrid.org`. Even then it only shows a switch: the packages are still those that our key has signed |
 | The power goes in the middle | Point 11. The disk is written out before the packages come, so the note and the packages are whole. Afterwards the person's own package manager works again, but for a package that was there before (below) |
+| A person puts a program of his own where root starts `iogridd`, on a Mac whose `/usr/local` is his | Root looks first whose the program and every folder above it are, and starts nothing that others can change |
 | A person without rights takes ioGrid off a Mac, or reads what was kept | `parts remove` is root's. What was kept is in a folder that only root opens, until the next installation |
 | Somebody puts something else in the place of what was kept | He would have to be root. The next installation gives only our own names to the new `iogridd`, follows no link, and leaves a file with a second name to root. An image is used only when its sum is right, as ever |
 | A yes from before comes back with the settings that were kept | Every part is off after a new installation, and sharing the internet connection needs its yes again |
