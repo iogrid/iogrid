@@ -2,6 +2,8 @@
 
 Date: 2026-12-27. Refs #20. The messages: [`docs/contracts/vpn-way-v1.md`](../contracts/vpn-way-v1.md).
 
+**Changed by [ADR 0038](./0038-every-service-goes-directly.md):** our server passes on no packets any more. Where this text says "through our server", there is no way, and the device says `no_direct_way`.
+
 **It has run in a made-up world only, with the real programs of both ends.** No phone and no real router has seen it yet; the first walk decides whether it is opened.
 
 ## Context

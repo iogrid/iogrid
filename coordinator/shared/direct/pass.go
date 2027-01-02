@@ -10,6 +10,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -58,9 +59,12 @@ type Pass struct {
 	JTI string // 32 hex; the number of the call in the ledger too
 	// From and To are keys of WireGuard, Signs is the key of Ed25519 that receipts are signed with.
 	From, Signs, To [32]byte
-	Kind            string
-	Run             string // what the door may ask there; empty for Web
-	For             string // the mark of the customer, for the header Iogrid-For
+	// ToID is the [ComputerMark] of the computer. A key is no secret and another computer can name it, but not with the
+	// credential of this one.
+	ToID string
+	Kind string
+	Run  string // what the door may ask there; empty for Web
+	For  string // the mark of the customer, for the header Iogrid-For
 	// Most is in units for AI, in bytes for Web, and 0 where time is charged.
 	Most int64
 	// Own: the computer is the customer's own. It is free and needs no receipts, and Most does not end it.
@@ -77,6 +81,7 @@ type body struct {
 	From    *string `json:"from"`
 	Signs   *string `json:"signs"`
 	To      *string `json:"to"`
+	ToID    *string `json:"to_id"`
 	Kind    *string `json:"kind"`
 	Run     *string `json:"run"`
 	Most    *int64  `json:"most"`
@@ -85,7 +90,7 @@ type body struct {
 }
 
 // fields are the names of a body: all of them, and no other.
-var fields = []string{"iss", "jti", "iat", "exp", "from", "signs", "to", "kind", "run", "most", "own", "for"}
+var fields = []string{"iss", "jti", "iat", "exp", "from", "signs", "to", "to_id", "kind", "run", "most", "own", "for"}
 
 var (
 	idRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -94,6 +99,13 @@ var (
 
 // Keys are the public keys that sign passes, by their id. Without any, no pass is taken.
 type Keys map[string]ed25519.PublicKey
+
+// ComputerMark is how a pass names a computer: whoever knows its id sees whether it is this one, and whoever reads the
+// pass learns nothing about it.
+func ComputerMark(jti, computer string) string {
+	sum := sha256.Sum256([]byte("iogrid computer 1\x00" + jti + computer))
+	return hex.EncodeToString(sum[:16])
+}
 
 // KeyID is the thumbprint of a key (RFC 7638), so a new key has a new id by itself.
 func KeyID(public ed25519.PublicKey) string {
@@ -194,13 +206,13 @@ func parse(raw []byte) (Pass, bool) {
 		return Pass{}, false
 	}
 	if b.Issuer == nil || b.JTI == nil || b.Issued == nil || b.Expires == nil || b.From == nil || b.Signs == nil || b.To == nil ||
-		b.Kind == nil || b.Run == nil || b.Most == nil || b.Own == nil || b.For == nil {
+		b.ToID == nil || b.Kind == nil || b.Run == nil || b.Most == nil || b.Own == nil || b.For == nil {
 		return Pass{}, false
 	}
 	from, okFrom := key(*b.From)
 	signs, okSigns := key(*b.Signs)
 	to, okTo := key(*b.To)
-	if !okFrom || !okSigns || !okTo || *b.Issuer != issuer || !idRe.MatchString(*b.JTI) || !idRe.MatchString(*b.For) {
+	if !okFrom || !okSigns || !okTo || *b.Issuer != issuer || !idRe.MatchString(*b.JTI) || !idRe.MatchString(*b.ToID) || !idRe.MatchString(*b.For) {
 		return Pass{}, false
 	}
 	// In this order nothing overflows.
@@ -222,7 +234,7 @@ func parse(raw []byte) (Pass, bool) {
 		return Pass{}, false
 	}
 	return Pass{
-		JTI: *b.JTI, From: from, Signs: signs, To: to, Kind: *b.Kind, Run: *b.Run, For: *b.For, Most: *b.Most, Own: *b.Own,
+		JTI: *b.JTI, From: from, Signs: signs, To: to, ToID: *b.ToID, Kind: *b.Kind, Run: *b.Run, For: *b.For, Most: *b.Most, Own: *b.Own,
 		Issued: time.Unix(*b.Issued, 0).UTC(), Expires: time.Unix(*b.Expires, 0).UTC(),
 	}, true
 }
@@ -235,7 +247,7 @@ func Sign(p Pass, kid string, key ed25519.PrivateKey) (string, error) {
 	}
 	iss, issued, expires := issuer, p.Issued.Unix(), p.Expires.Unix()
 	from, signs, to := b64.EncodeToString(p.From[:]), b64.EncodeToString(p.Signs[:]), b64.EncodeToString(p.To[:])
-	raw, err := json.Marshal(body{&iss, &p.JTI, &issued, &expires, &from, &signs, &to, &p.Kind, &p.Run, &p.Most, &p.Own, &p.For})
+	raw, err := json.Marshal(body{&iss, &p.JTI, &issued, &expires, &from, &signs, &to, &p.ToID, &p.Kind, &p.Run, &p.Most, &p.Own, &p.For})
 	if err != nil {
 		return "", err
 	}

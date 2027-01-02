@@ -267,12 +267,14 @@ func sentence(s way.Status) (line string, final bool) {
 		return "The computer at home is not there. This goes on as soon as it is.", false
 	case "home_off":
 		return "The VPN is switched off at home. This goes on as soon as it is switched on.", false
+	case "no_direct_way":
+		return "There is no direct line between these two networks. This goes on as soon as there is one.", false
 	}
 	switch {
 	case s.Direct:
 		return "Connected, straight to the computer at home.", false
 	case s.Connected && s.Server:
-		return "Connected, through our server until the straight way is open.", false
+		return "The straight way to the computer at home is gone. It is looked for again.", false
 	case s.Connected:
 		return "The network is gone. This goes on as soon as there is one.", false
 	}

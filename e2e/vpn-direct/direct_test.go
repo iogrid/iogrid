@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -74,36 +75,43 @@ const (
 	toServer = 15 * time.Millisecond
 )
 
+// meets: a direct way between the two can be found. Behind two routers that give everybody a new port there is none, nor
+// without UDP.
+func meets(home, device int) bool { return device != 4 && (home != 3 || device < 2) }
+
 // byGuessing: no router opens a port, one end has a new one for everybody, and there is no IPv6 at both ends. They find
 // each other 99 times in 100, within 3 s.
 func byGuessing(home, device int) bool {
 	return home == 1 && device >= 2 && device <= 3 || home == 2 && device == 3 || home == 3 && device == 0
 }
 
-// Which ends reach each other directly, and how soon.
-func TestRouters(t *testing.T) { routers(t, false) }
+// Which ends reach each other directly, and how soon; where none can, both are told so. Nobody's packets go through our
+// server, whichever two they are: setUp looks at that.
+func TestRouters(t *testing.T) { routers(t, "own") }
 
-// The same for a guest. Ports are not guessed for somebody whom the home does not know, so these pairs go through us.
-func TestRoutersForAGuest(t *testing.T) { routers(t, true) }
+// The same for a guest, whom the home does not know.
+func TestRoutersForAGuest(t *testing.T) { routers(t, "guest") }
 
-func routers(t *testing.T, guest bool) {
-	runs := 5
+// The same for the program of a customer.
+func TestRoutersForADoor(t *testing.T) { routers(t, "door") }
+
+func routers(t *testing.T, who string) {
+	const noWay = "no_direct_way"
 	places := make(chan struct{}, 8)
 	type row struct {
-		home, device          int
-		direct, runs          int
-		first, open, connects []time.Duration
+		direct, runs     int
+		first, open, not []time.Duration
 	}
 	var mu sync.Mutex
 	rows := map[[2]int]*row{}
 	t.Run("all", func(t *testing.T) {
 		for h, home := range homes {
 			for d, phone := range devices {
-				r := &row{home: h, device: d}
+				r := &row{}
 				rows[[2]int{h, d}] = r
-				times, wait := runs, 3*time.Second
-				if byGuessing(h, d) && !guest {
-					times, wait = 20, 6*time.Second
+				times := 4
+				if byGuessing(h, d) {
+					times = 20
 				}
 				for i := range times {
 					t.Run(fmt.Sprintf("%d-%d-%d", h, d, i), func(t *testing.T) {
@@ -115,40 +123,47 @@ func routers(t *testing.T, guest bool) {
 						up, down := line(between/2, 100, 0)
 						s := setUp(t, w, home.make(w, up, down), toServer)
 						up, down = line(between/2, 100, 0)
-						p, where := newPhone(phone.make(w, up, down)), "203.0.113.80:80"
-						start := s.device
-						if guest {
+						p := newPhone(phone.make(w, up, down))
+						var dev *device
+						where := "203.0.113.80:80"
+						switch who {
+						case "own":
+							dev = s.device(p)
+						case "guest":
 							s.opens(false, 1, 10_000_000)
-							start, where = s.guest, shop
+							dev, where = s.guest(p), shop
+						case "door":
+							dev, where = s.door(p, nil), desk
 						}
-						dev := start(p)
-						c := s.askAt(dev, where, "echo")
-						connected := time.Since(dev.began)
-						b := []byte("x")
-						if _, err := c.Write(b); err != nil {
-							t.Fatal(err)
-						}
-						if _, err := c.Read(b); err != nil {
-							t.Fatal(err)
-						}
-						first := time.Since(dev.began)
-						var direct time.Duration
-						for time.Since(dev.began) < wait && direct == 0 {
-							if dev.Status().Direct {
-								direct = time.Since(dev.began)
+						s.until(12*time.Second, "a way, or the word that there is none", func() bool {
+							is := dev.Status()
+							return dev.isReady() && is.Direct || is.Problem == noWay
+						})
+						took := time.Since(dev.began)
+						is := dev.Status()
+						isOpen := is.Problem != noWay
+						var first time.Duration
+						if isOpen {
+							c := s.askAt(dev, where, "echo")
+							if !answers(c, 5*time.Second) {
+								t.Error("no answer")
 							}
-							_, _ = c.Write(b)
-							_, _ = c.Read(b)
+							first = time.Since(dev.began)
+							_ = c.Close()
+							if s.seen.words.Load() == 0 {
+								t.Error("what comes to our server is not seen here")
+							}
+						} else if dev.isReady() || is.Connected || is.Way != "" {
+							t.Errorf("there is no way, and it says %+v", is)
 						}
-						_ = c.Close()
 						mu.Lock()
 						defer mu.Unlock()
 						r.runs++
-						r.connects = append(r.connects, connected)
-						r.first = append(r.first, first)
-						if direct > 0 {
+						if isOpen {
 							r.direct++
-							r.open = append(r.open, direct)
+							r.first, r.open = append(r.first, first), append(r.open, took)
+						} else {
+							r.not = append(r.not, took)
 						}
 					})
 				}
@@ -156,19 +171,21 @@ func routers(t *testing.T, guest bool) {
 		}
 	})
 	var out strings.Builder
-	fmt.Fprintf(&out, "%-28s %-32s %8s %12s %12s\n", "home", "device", "direct", "first byte", "direct after")
+	fmt.Fprintf(&out, "%-28s %-32s %8s %12s %12s %12s\n", "home", "device", "direct", "direct after", "first byte", "none after")
 	for h := range homes {
 		for d := range devices {
 			r := rows[[2]int{h, d}]
-			fmt.Fprintf(&out, "%-28s %-32s %4d/%-3d %12v %12v\n", homes[h].name, devices[d].name, r.direct, r.runs, round(median(r.first)), round(median(r.open)))
+			fmt.Fprintf(&out, "%-28s %-32s %4d/%-3d %12v %12v %12v\n", homes[h].name, devices[d].name, r.direct, r.runs,
+				round(median(r.open)), round(median(r.first)), round(median(r.not)))
 			least := r.runs
 			switch {
-			case byGuessing(h, d) && guest:
+			case !meets(h, d):
 				least = 0
+				if r.direct > 0 {
+					t.Errorf("%s, %s: %d of %d directly, and there is no way", homes[h].name, devices[d].name, r.direct, r.runs)
+				}
 			case byGuessing(h, d):
 				least = r.runs * 4 / 5
-			case d == 4, h == 3 && d != 1:
-				least = 0 // there is no direct way
 			}
 			if r.direct < least {
 				t.Errorf("%s, %s: only %d of %d directly", homes[h].name, devices[d].name, r.direct, r.runs)
@@ -223,7 +240,8 @@ func TestAddedDelay(t *testing.T) {
 	}
 }
 
-// The phone leaves the Wi-Fi in the middle of a transfer. Every byte arrives once.
+// The phone leaves the Wi-Fi in the middle of a transfer. Every byte arrives once. In a network without UDP there is no
+// way, and it goes on when the phone has left that again.
 func TestFromWiFiToMobile(t *testing.T) {
 	for _, home := range []int{0, 1} {
 		for _, to := range []int{1, 3, 4} {
@@ -231,60 +249,94 @@ func TestFromWiFiToMobile(t *testing.T) {
 				w, s, p := pair(t, 50, 0, home, 0)
 				d := s.device(p.phone)
 				s.until(5*time.Second, "a direct way", func() bool { return d.Status().Direct })
+				move := func(to int) {
+					up, down := line(between/2, 50, 0)
+					p.move(devices[to].make(w, up, down))
+					s.toDevice.hang()
+					go d.Moved()
+				}
 				var moved time.Time
+				var none atomic.Int64
 				g := s.get(d, 30<<20, func(done int64) {
-					if done > 10<<20 && moved.IsZero() {
-						moved = time.Now()
-						up, down := line(between/2, 50, 0)
-						p.move(devices[to].make(w, up, down))
-						s.toDevice.hang()
-						go d.Moved()
+					if done <= 10<<20 || !moved.IsZero() {
+						return
 					}
+					moved = time.Now()
+					move(to)
+					if to != 4 {
+						return
+					}
+					go func() {
+						for began := time.Now(); d.Status().Problem != "no_direct_way" && time.Since(began) < 15*time.Second; {
+							time.Sleep(time.Millisecond)
+						}
+						none.Store(int64(time.Since(moved)))
+						move(1)
+					}()
 				})
+				most := 4 * time.Second
+				if to == 4 {
+					told := time.Duration(none.Load())
+					t.Logf("it is told that there is no way after %v", round(told))
+					if told > 10*time.Second {
+						t.Error("too late")
+					}
+					most = told + 8*time.Second
+				}
 				t.Logf("the longest pause in the download: %v; direct in the end: %v; %v", round(g.gap), d.Status().Direct, round(g.took))
+				if g.gap > most || !d.Status().Direct {
+					t.Error("too long")
+				}
 				moved = time.Time{}
 				took := s.put(d, 10<<20, func(done int64) {
 					if done > 3<<20 && moved.IsZero() {
 						moved = time.Now()
-						up, down := line(between/2, 50, 0)
-						p.move(devices[0].make(w, up, down))
-						s.toDevice.hang()
-						go d.Moved()
+						move(0)
 					}
 				})
 				t.Logf("10 MB up, with the way back into the Wi-Fi: %v", round(took))
-				if g.gap > 3*time.Second {
-					t.Error("too long")
-				}
 			})
 		}
 	}
 }
 
-// The direct way dies without a word, and comes back later.
+// The direct way dies without a word, and comes back later: what was going on goes on.
 func TestTheWayBreaksInTheMiddle(t *testing.T) {
-	_, s, p := pair(t, 50, 0, 0, 0)
-	d := s.device(p.phone)
-	s.until(5*time.Second, "a direct way", func() bool { return d.Status().Direct })
-	var cut, back time.Time
-	var after, again time.Duration
-	g := s.get(d, 60<<20, func(done int64) {
-		switch {
-		case done > 10<<20 && cut.IsZero():
-			cut = time.Now()
-			p.first.setCut(true)
-		case !cut.IsZero() && after == 0 && !d.Status().Direct:
-			after = time.Since(cut)
-		case after > 0 && back.IsZero() && time.Since(cut) > 6*time.Second:
-			back = time.Now()
-			p.first.setCut(false)
-		case !back.IsZero() && again == 0 && d.Status().Direct:
-			again = time.Since(back)
-		}
-	})
-	t.Logf("the longest pause %v; only through our server after %v; direct again %v after the line was back; %v in all", round(g.gap), round(after), round(again), round(g.took))
-	if g.gap > 2500*time.Millisecond || after == 0 || again == 0 {
-		t.Error("not as it should be")
+	for _, long := range []time.Duration{2 * time.Second, 12 * time.Second} {
+		t.Run(long.String(), func(t *testing.T) {
+			_, s, p := pair(t, 50, 0, 0, 0)
+			d := s.device(p.phone)
+			s.until(5*time.Second, "a direct way", func() bool { return d.Status().Direct })
+			var once sync.Once
+			told := make(chan time.Duration, 1)
+			g := s.get(d, 30<<20, func(done int64) {
+				if done < 10<<20 {
+					return
+				}
+				once.Do(func() {
+					p.first.setCut(true)
+					go func() {
+						var after time.Duration
+						for cut := time.Now(); time.Since(cut) < long; time.Sleep(time.Millisecond) {
+							is := d.Status()
+							if is.Problem != "" { // with our server away as well, this says nothing about the two networks
+								t.Errorf("%+v", is)
+							}
+							if after == 0 && !is.Direct {
+								after = time.Since(cut)
+							}
+						}
+						p.first.setCut(false)
+						told <- after
+					}()
+				})
+			})
+			after := <-told
+			t.Logf("the line was cut for %v: the longest pause %v; it says so after %v; %v in all", long, round(g.gap), round(after), round(g.took))
+			if g.gap > long+6*time.Second || long > 10*time.Second && (after == 0 || after > 5*time.Second) {
+				t.Error("not as it should be")
+			}
+		})
 	}
 }
 

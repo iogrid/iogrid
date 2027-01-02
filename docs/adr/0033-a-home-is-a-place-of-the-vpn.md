@@ -5,6 +5,9 @@ Date: 2027-01-01. Refs #1211. Builds on [ADR 0024](./0024-the-vpn-on-the-direct-
 [ADR 0011](./0011-a-mac-joins-without-the-terminal.md) (the owner's switches). The messages:
 [`vpn-way-v1.md`, section 7](../contracts/vpn-way-v1.md).
 
+**Changed by [ADR 0038](./0038-every-service-goes-directly.md):** our server passes on no packets of a guest any more. Where this text says "through us", there is
+no way, also for a guest who hides, until another computer can pass on what it cannot read.
+
 Two words here: the **owner** has the computer and the line, a **guest** is somebody at the VPN who goes out through that home.
 
 ## Context

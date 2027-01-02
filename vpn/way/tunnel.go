@@ -1,6 +1,6 @@
 // Package way is a person's end of the VPN through their own computer at home: a WireGuard tunnel that goes straight to
-// it, and through our server only while no direct way is open (ADR 0024, docs/contracts/vpn-way-v1.md). The home's end
-// is daemon/crates/home-vpn.
+// it and never through our server, which only introduces the two (ADR 0024, ADR 0038, docs/contracts/vpn-way-v1.md). The
+// home's end is daemon/crates/home-vpn.
 //
 // The tunnel itself is wireguard-go's, unchanged. This package is the network under it (its conn.Bind): to WireGuard
 // the home is one place that never moves, and here it is decided by which way each packet goes there.
@@ -36,8 +36,14 @@ const (
 	long = MTU + 32
 	// watchEvery is how often a computer looks whether it is in another network. A phone is told by its system.
 	watchEvery = 2 * time.Second
-	// waits is how long a packet waits for some way, for example while the phone changes its network.
+	// waits is how long a packet waits for a way, for example while the phone changes its network.
 	waits = 2 * time.Second
+	// patience is how long we look for a direct way before we say that there is none, and askAgain when our server is asked
+	// once more after it has said so.
+	patience = 5 * time.Second
+	askAgain = time.Minute
+	// newPass is how long we wait when the computer does not take our pass, before we come with another one.
+	newPass = 10 * time.Second
 	// fans is how many sockets help behind a router that gives each other end a new port; the home then tries 1200
 	// ports, and one of them meets one of these 99 times in 100.
 	fans      = 256
@@ -60,6 +66,11 @@ type Config struct {
 	// Server is ours, with https:// before it, and Credential what it gave to this device when it joined.
 	Server     string
 	Credential string
+	// Pass is asked for at each new line to our server and takes the place of Credential: a program that comes as a customer
+	// has one for minutes only (docs/contracts/direct-v1.md, section 2).
+	Pass func() string
+	// Computer, when it is set, is the key that the computer at the other end must have.
+	Computer [32]byte
 	// At are addresses of our server. They are tried before its name: a phone whose names go through this tunnel cannot
 	// ask for one while nobody is at its other end.
 	At []netip.Addr
@@ -72,8 +83,8 @@ type Config struct {
 	Any bool
 	// Knows says whether this home has always had this key. The first time it is remembered.
 	Knows func(home string, key []byte) bool
-	// Hide keeps every address of this device from the home: it opens no socket, asks no STUN server, and all packets go
-	// through our server. While that is not there, there is no way at all.
+	// Hide keeps every address of this device from the home: it opens no socket and asks no STUN server. There is no way
+	// for it before another computer passes its packets on.
 	Hide bool
 	// Watch: look for another network by oneself. Without it somebody calls Moved.
 	Watch bool
@@ -99,21 +110,34 @@ type Status struct {
 	// Connected: the home has greeted this device. Direct: the packets go straight to it.
 	Connected bool `json:"connected"`
 	Direct    bool `json:"direct"`
+	// Way is how the packets go: direct, passed-on (by a third computer, which can read nothing) or empty: not at all.
+	Way string `json:"way,omitempty"`
+	// Reach is how others can come to this device: usual, hard or none; empty while it is not measured.
+	Reach string `json:"reach,omitempty"`
 	// RTT is the time to the home and back on the direct way.
 	RTT time.Duration `json:"rtt,omitempty"`
 	// Problem is one of: removed (this device has to join again), home_away, home_off, other_key (the home is not the
 	// one of the first time), refused (the home knows another key of this device), not_offered (the home stands in a
-	// country where we may not offer it), which_home (there are several, and none is chosen).
+	// country where we may not offer it), which_home (there are several, and none is chosen), pass (our server or the
+	// computer does not take the pass), no_direct_way (there is no line between the two networks; it is looked for on).
 	Problem string `json:"problem,omitempty"`
 }
 
 // intro is one introduction by our server.
 type intro struct {
-	conn    uint32
-	home    string
-	keys    *keys
-	paths   *paths
-	greeted atomic.Bool
+	conn  uint32
+	home  string
+	keys  *keys
+	paths *paths
+	// greeting is WireGuard's newest one under this introduction. It waits here for a way, and is sent again at greetAt as
+	// long as it is not answered: 0: never. greets is how often it has gone.
+	greeting []byte
+	greetAt  time.Duration
+	greets   int
+	answered bool
+	// over ends when there is a newer introduction, or none.
+	over context.Context
+	end  context.CancelFunc
 	// asked is the number of our last question, and came are those of the home that have come.
 	asked uint32
 	came  once
@@ -127,14 +151,9 @@ func (in *intro) ask(q question, since uint32, size int) []byte {
 
 // routes is what Send needs, ready at each moment without a lock.
 type routes struct {
-	conn    uint32
-	direct  conn.Endpoint
-	fan     net.PacketConn
-	fanTo   net.Addr
-	doubtAt time.Duration
-	newest  *intro
-	// older: the direct way is that of the introduction before the newest.
-	older bool
+	direct conn.Endpoint
+	fan    net.PacketConn
+	fanTo  net.Addr
 	// changed is closed when there is a newer one.
 	changed chan struct{}
 }
@@ -145,6 +164,8 @@ type stunState struct {
 	tries   int
 	nextAt  time.Duration // 0: not now
 	seen    map[int]stunSeen
+	// reach is what has been found out.
+	reach string
 }
 
 type stunSeen struct {
@@ -168,6 +189,8 @@ type Tunnel struct {
 	port   atomic.Uint32
 	// busyAt is when packets were last reported to the rules; that happens ten times a second at most.
 	busyAt atomic.Int64
+	// strangers: with the credential of this line the computer at the other end is somebody else's.
+	strangers atomic.Bool
 	// replied: an answer to a greeting has come. ready is closed when the first session stands.
 	replied   chan struct{}
 	ready     chan struct{}
@@ -193,6 +216,11 @@ type Tunnel struct {
 	fanAt     time.Duration
 	fanEnds   time.Duration
 	ends      map[netip.AddrPort]conn.Endpoint
+	// lostAt is since when there is no way although we are introduced, and connectAt when our server is asked once more;
+	// 0: not at all.
+	lostAt, connectAt time.Duration
+	// budget is for a computer that is somebody else's, over all introductions to it.
+	budget *budget
 	// usedTo is where the packets go directly, and usedFrom the address of this device from which they leave.
 	usedTo   netip.AddrPort
 	usedFrom netip.Addr
@@ -229,13 +257,23 @@ func Start(cfg Config, t tun.Device) (*Tunnel, error) {
 	}
 	w := &Tunnel{cfg: cfg, began: time.Now().Add(-time.Second), inner: cfg.Sockets, kick: make(chan struct{}, 1), came: make(chan []byte, 512),
 		replied: make(chan struct{}, 1), ready: make(chan struct{}),
-		homes: map[string]uint32{}, ends: map[netip.AddrPort]conn.Endpoint{}}
+		homes: map[string]uint32{}, ends: map[netip.AddrPort]conn.Endpoint{}, budget: newBudget()}
 	w.ctx, w.cancel = context.WithCancel(context.Background())
 	w.route.Store(&routes{changed: make(chan struct{})})
 	w.inside, w.since = cfg.Addresses(), uint32(time.Now().Unix())
 	w.bind = &bind{t: w}
-	w.line = newLine(cfg.Server, cfg.Credential, cfg.HomeID, cfg.Hide, cfg.HTTP, events{up: func() { w.tell(func(s *Status) { s.Server = true }) }, down: w.down, words: w.hear, packets: w.fromServer})
+	credential := cfg.Pass
+	if credential == nil {
+		credential = func() string { return cfg.Credential }
+	}
+	shows := func() string {
+		is := credential()
+		w.strangers.Store(isStrangers(is, cfg.Pass != nil))
+		return is
+	}
+	w.line = newLine(cfg.Server, shows, cfg.HomeID, cfg.Hide, cfg.HTTP, events{up: func() { w.tell(func(s *Status) { s.Server = true }) }, down: w.down, words: w.hear, packets: w.fromServer})
 	quiet := func(string, ...any) {}
+	w.line.renews = cfg.Pass != nil
 	w.dev = device.NewDevice(onlyAnswers(t), begin.Alone(w.bind), &device.Logger{Verbosef: quiet, Errorf: func(f string, a ...any) { cfg.Log.Debug("wireguard: " + fmt.Sprintf(f, a...)) }})
 	if err := w.dev.IpcSet("private_key=" + hex.EncodeToString(cfg.Key[:]) + "\n"); err != nil {
 		w.dev.Close()
@@ -310,12 +348,18 @@ func (t *Tunnel) Moved() {
 	now := t.now()
 	t.since = max(t.since+1, uint32(time.Now().Unix()))
 	t.inside = t.cfg.Addresses()
-	t.observed, t.stun.seen = nil, nil
+	t.observed, t.stun.seen, t.stun.reach = nil, nil, ""
 	t.closeFan()
 	t.fanAt = 0
 	for _, in := range t.intros() {
 		in.paths.weHaveMoved(now)
 	}
+	t.lostAt = 0
+	t.tellLocked(func(s *Status) {
+		if s.Problem == noWay {
+			s.Problem = ""
+		}
+	})
 	t.askSTUN(now)
 	t.settle(now)
 	t.mu.Unlock()
@@ -395,7 +439,12 @@ func (t *Tunnel) tellLocked(change func(*Status)) {
 
 func (t *Tunnel) down(err error) {
 	t.cfg.Log.Debug("the line to our server has ended", slog.Any("error", err))
-	t.tell(func(s *Status) { s.Server = false })
+	t.tell(func(s *Status) {
+		s.Server = false
+		if errors.Is(err, errPass) && !s.Connected {
+			s.Problem = "pass"
+		}
+	})
 }
 
 func (t *Tunnel) hear(w said) {
@@ -438,11 +487,23 @@ func (t *Tunnel) hear(w said) {
 	case "meet":
 		t.meet(w)
 	case "no":
-		t.tell(func(s *Status) { s.Problem = w.Why })
+		t.mu.Lock()
+		switch w.Why {
+		case noWay:
+			t.connectAt = t.now() + askAgain
+			t.wake()
+		case "pass":
+			t.connectAt = t.now() + newPass
+			t.wake()
+		}
+		if w.Why != noWay || t.route.Load().isNone() {
+			t.tellLocked(func(s *Status) { s.Problem = w.Why })
+		}
+		t.mu.Unlock()
 	case "gone":
 		if w.Why == "removed" {
 			t.mu.Lock()
-			t.cur, t.next = nil, nil
+			t.leave()
 			t.settle(t.now())
 			t.tellLocked(func(s *Status) { s.Connected, s.Problem = false, "removed" })
 			t.mu.Unlock()
@@ -483,7 +544,7 @@ func (t *Tunnel) meet(w said) {
 	if !isKey(w.Key) || !isKey(w.PSK) {
 		return
 	}
-	if t.cfg.Knows != nil && !t.cfg.Knows(w.Home, w.Key) {
+	if t.cfg.Computer != [32]byte{} && t.cfg.Computer != [32]byte(w.Key) || t.cfg.Knows != nil && !t.cfg.Knows(w.Home, w.Key) {
 		// Our server introduces a home; which key it has, this device remembers by itself.
 		t.cfg.Log.Warn("the home has another key than before")
 		t.tell(func(s *Status) { s.Problem = "other_key" })
@@ -511,7 +572,20 @@ func (t *Tunnel) meet(w said) {
 	t.mu.Lock()
 	now := t.now()
 	in := &intro{conn: w.Conn, home: w.Home, keys: k, paths: newPaths(now)}
-	t.next = in
+	if t.strangers.Load() {
+		speaksFrom, _ := netip.ParseAddr(w.At)
+		in.paths = strangerPaths(now, speaksFrom, t.budget)
+	}
+	in.over, in.end = context.WithCancel(t.ctx)
+	if was := t.newest(); was != nil {
+		was.end()
+	}
+	if t.cur != nil && t.cur.paths.used != nil {
+		// Where the packets go now is the first place to ask, by the same socket: behind some routers it cannot be found a
+		// second time.
+		in.paths.known(now, t.cur.paths.used.place).sure = true
+	}
+	t.next, t.connectAt = in, 0
 	t.settle(now)
 	t.sayWhere(in)
 	if t.stun.tries == 0 && t.stun.nextAt == 0 && len(t.stun.seen) == 0 {
@@ -524,38 +598,70 @@ func (t *Tunnel) meet(w said) {
 }
 
 // greet begins WireGuard's greeting under the new introduction. It takes none within 5 s after the last one, so it may
-// need some tries; the old session goes on for so long.
+// need some tries; the old session goes on for so long. The greeting leaves as soon as there is a way.
 func (t *Tunnel) greet(in *intro, peer *device.Peer) {
 	was := t.Greeted()
-	for range 100 {
-		if !in.greeted.Load() {
-			if err := peer.SendHandshakeInitiation(false); err != nil {
-				t.cfg.Log.Debug("no greeting", slog.Any("error", err))
-			}
+	pause := 100 * time.Millisecond
+	for {
+		t.mu.Lock()
+		isMade := in.greeting != nil
+		t.mu.Unlock()
+		if isMade {
+			pause = patience // WireGuard makes the next ones by itself
+		} else if err := peer.SendHandshakeInitiation(false); err != nil {
+			t.cfg.Log.Debug("no greeting", slog.Any("error", err))
 		}
+		looks := 1
 		select {
-		case <-t.ctx.Done():
+		case <-in.over.Done():
 			return
 		case <-t.replied:
-			// It is read by another part of WireGuard in this moment.
-			for range 50 {
-				if t.Greeted().After(was) {
-					t.readyOnce.Do(func() { close(t.ready) })
-					t.tell(func(s *Status) { s.Connected, s.Problem = true, "" })
-					return
-				}
+			looks = 50 // it is read by another part of WireGuard in this moment
+		case <-time.After(pause):
+		}
+		for range looks {
+			if !t.Greeted().After(was) {
 				time.Sleep(time.Millisecond)
+				continue
 			}
-		case <-time.After(100 * time.Millisecond):
+			t.mu.Lock()
+			in.answered, in.greetAt = true, 0
+			t.tellLocked(func(s *Status) { s.Connected, s.Problem = true, "" })
+			t.mu.Unlock()
+			t.readyOnce.Do(func() { close(t.ready) })
+			return
 		}
 	}
 }
 
+// greetings are the moments at which a greeting goes: one that is lost would cost the 5 s of WireGuard.
+var greetings = []time.Duration{300 * time.Millisecond, 700 * time.Millisecond}
+
+// sendGreeting: only by the way of the newest introduction. The home would take it for one of the introduction before.
+func (t *Tunnel) sendGreeting(now time.Duration) {
+	in := t.cur
+	if in == nil || t.next != nil || in.paths.used == nil || in.greetAt == 0 || now < in.greetAt {
+		return
+	}
+	_ = t.send(in.paths.used.place, in.greeting)
+	if in.greetAt = 0; !in.answered && in.greets < len(greetings) {
+		in.greetAt = now + greetings[in.greets]
+	}
+	in.greets++
+}
+
+// leave forgets the introductions.
+func (t *Tunnel) leave() {
+	for _, in := range t.intros() {
+		in.end()
+	}
+	t.cur, t.next = nil, nil
+}
+
+// fromServer takes what the home says through our server: sealed words. A packet of WireGuard never comes that way.
 func (t *Tunnel) fromServer(id uint32, packet []byte) {
 	if isSealed(packet) {
 		t.sealed(place{}, id, packet)
-	} else if isWireGuard(packet) {
-		t.pass(packet)
 	}
 }
 
@@ -594,11 +700,15 @@ func (t *Tunnel) sealed(from place, id uint32, message []byte) {
 		if !ok {
 			continue
 		}
+		if in.paths.stranger && !byServer && !isElsewhere(from.at.Addr(), t.inside) {
+			return // whoever can send from such an address wants an answer to go there
+		}
 		if w.kind == kindAsk && !in.came.isNew(w.number) {
 			return // somebody has kept it and sends it again
 		}
 		if w.kind == kindAsk || w.kind == kindHere {
-			t.homeIsThereSince(now, in, w.since, from, len(message) >= long)
+			// Of a stranger only the answer to a question of ours shows where he is.
+			t.homeIsThereSince(now, in, w.since, from, len(message) >= long && !in.paths.stranger)
 		}
 		t.heard(now, in, from, w, len(message))
 		t.settle(now)
@@ -641,7 +751,7 @@ func (t *Tunnel) heard(now time.Duration, in *intro, from place, w words, size i
 			return
 		}
 		in.paths.wasAnswered(now, from, w.question)
-		if w.seen.IsValid() && !slices.Contains(t.observed, w.seen) && from.socket == 0 {
+		if w.seen.IsValid() && !slices.Contains(t.observed, w.seen) && from.socket == 0 && !in.paths.stranger {
 			t.observed = append([]netip.AddrPort{w.seen}, t.observed[:min(len(t.observed), 3)]...)
 			t.lookWhere()
 		}
@@ -649,12 +759,17 @@ func (t *Tunnel) heard(now time.Duration, in *intro, from place, w words, size i
 		if t.cfg.Hide {
 			return // nobody goes there
 		}
+		if in.paths.stranger {
+			w.addresses = slices.DeleteFunc(w.addresses, func(a netip.AddrPort) bool { return !isElsewhere(a.Addr(), t.inside) })
+			w.addresses = w.addresses[:min(len(w.addresses), mostNamed)]
+		}
 		in.paths.theyAreAt(now, w.number, w.hard, w.many, w.addresses)
 		if w.hard {
 			return
 		}
 		t.planFan(now)
 	case kindBye:
+		in.end()
 		if in == t.cur {
 			t.cur = nil
 		}
@@ -663,6 +778,10 @@ func (t *Tunnel) heard(now time.Duration, in *intro, from place, w words, size i
 		}
 		if t.cur == nil && t.next == nil {
 			t.tellLocked(func(s *Status) { s.Connected, s.Problem = false, "home_off" })
+			if t.cfg.Pass != nil { // its time is over, and the computer stays here
+				t.connectAt = now + time.Second
+				t.wake()
+			}
 		}
 	}
 }
@@ -686,6 +805,7 @@ func (t *Tunnel) datagram(from place, message []byte) {
 		}
 		now := t.now()
 		t.stun.seen[server] = stunSeen{seen, now}
+		t.measured(false)
 		t.lookWhere()
 		t.planFan(now)
 		t.wake()
@@ -764,6 +884,11 @@ func (t *Tunnel) workSTUN(now time.Duration) {
 	if t.stun.nextAt == 0 || now < t.stun.nextAt || len(t.stun.servers) == 0 {
 		return
 	}
+	if t.stun.tries == stunTries {
+		t.stun.tries, t.stun.nextAt = 0, 0
+		t.measured(true)
+		return
+	}
 	for i, server := range t.stun.servers {
 		if seen, ok := t.stun.seen[i]; ok && t.stun.tries > 0 && now-seen.when < 2*time.Second {
 			continue
@@ -773,24 +898,53 @@ func (t *Tunnel) workSTUN(now time.Duration) {
 		_ = t.send(place{at: server}, q)
 	}
 	t.stun.tries++
-	switch t.stun.tries {
-	case 1:
-		t.stun.nextAt = now + 300*time.Millisecond
-	case 2:
-		t.stun.nextAt = now + 800*time.Millisecond
-	default:
-		t.stun.tries, t.stun.nextAt = 0, 0
-	}
+	t.stun.nextAt = now + stunPauses[t.stun.tries-1]
 }
 
-// addresses are all under which somebody may reach this device. hard: its router gives each other end a new port.
+// measured tells our server and the status how others can come to this device, as soon as that is known. over: nobody of
+// those who were asked will answer any more.
+func (t *Tunnel) measured(over bool) {
+	var seen []netip.AddrPort
+	asked := 0
+	for i, server := range t.stun.servers {
+		if !server.Addr().Is4() {
+			continue
+		}
+		asked++
+		if one, ok := t.stun.seen[i]; ok {
+			seen = append(seen, one.at)
+		}
+	}
+	if asked == 0 {
+		return
+	}
+	reach := reachOf(seen, over || len(seen) == asked)
+	if reach == "" || reach == t.stun.reach {
+		return
+	}
+	t.stun.reach = reach
+	if t.connectAt > 0 {
+		t.connectAt = t.now() // perhaps there is one now
+	}
+	t.line.reaches(reach, hasV6(t.cfg.LeavesFrom))
+	t.tellLocked(func(s *Status) { s.Reach = reach })
+}
+
+// addresses are all under which somebody may reach this device. hard: its router gives each other end a new port. A
+// stranger hears only what every website sees: not how it looks inside, and not that this computer has one more address.
 func (t *Tunnel) addresses() (hard bool, all []netip.AddrPort) {
 	add := func(a netip.AddrPort) {
 		if a.IsValid() && !slices.Contains(all, a) && len(all) < mostAddresses {
 			all = append(all, a)
 		}
 	}
-	for _, ip := range t.inside {
+	in := t.newest()
+	stranger := in != nil && in.paths.stranger
+	inside := t.inside
+	if stranger {
+		inside = []netip.Addr{sixFrom(t.cfg.LeavesFrom)}
+	}
+	for _, ip := range inside {
 		add(netip.AddrPortFrom(ip, uint16(t.port.Load())))
 	}
 	now := t.now()
@@ -808,6 +962,9 @@ func (t *Tunnel) addresses() (hard bool, all []netip.AddrPort) {
 	}
 	for _, a := range t.observed {
 		add(a)
+	}
+	if stranger {
+		all = slices.DeleteFunc(all, func(a netip.AddrPort) bool { return !isOutside(a.Addr()) })
 	}
 	return hard, all
 }
@@ -900,14 +1057,13 @@ func (t *Tunnel) workFan(now time.Duration) {
 		return
 	}
 	hard, _ := t.addresses()
-	var to []netip.AddrPort
-	for _, p := range in.paths.all {
-		if a := p.place.at; a.Addr().Is4() && isOutside(a.Addr()) && len(to) < 2 && !slices.Contains(to, a) {
-			to = append(to, a)
-		}
-	}
+	to := in.paths.outside()
 	if !hard || in.paths.theirHard || len(to) == 0 {
 		t.fanAt = 0
+		return
+	}
+	if in.paths.stranger && !t.budget.turns.take(now) {
+		t.fanAt = t.budget.nextTurn()
 		return
 	}
 	t.fanEnds = now + fanHolds
@@ -994,7 +1150,7 @@ func (t *Tunnel) run() {
 		select {
 		case <-t.ctx.Done():
 			t.mu.Lock()
-			t.cur, t.next = nil, nil
+			t.leave()
 			t.closeFan()
 			t.mu.Unlock()
 			return
@@ -1040,6 +1196,25 @@ func (t *Tunnel) work(now time.Duration) (wakes time.Duration) {
 		wakes = min(wakes, in.paths.wakes(now))
 	}
 	t.settle(now)
+	if t.cur != nil && t.cur.greetAt > 0 && t.cur.paths.used != nil && t.next == nil {
+		wakes = min(wakes, t.cur.greetAt)
+	}
+	if t.connectAt > 0 && now >= t.connectAt {
+		t.connectAt = now + askAgain
+		if t.cfg.Pass != nil {
+			t.line.again() // each line has the newest pass
+		} else {
+			t.line.say(said{T: "connect", Home: t.homeID()})
+		}
+	}
+	if t.connectAt > 0 {
+		wakes = min(wakes, t.connectAt)
+	}
+	if at := t.givesUpAt(now); at > now {
+		wakes = min(wakes, at)
+	} else if at > 0 {
+		t.tellLocked(func(s *Status) { s.Problem = noWay })
+	}
 	if t.stun.nextAt > 0 && len(t.stun.servers) > 0 {
 		wakes = min(wakes, t.stun.nextAt)
 	}
@@ -1051,27 +1226,38 @@ func (t *Tunnel) work(now time.Duration) (wakes time.Duration) {
 	return max(wakes, now+time.Millisecond)
 }
 
+const noWay = "no_direct_way"
+
+// givesUpAt is when it is said that there is no direct way; 0: there is one, or nobody wants it, or our server is away, so
+// that the two could not find each other.
+func (t *Tunnel) givesUpAt(now time.Duration) time.Duration {
+	in := t.newest()
+	if in == nil || t.lostAt == 0 || !t.status.Server || !slices.Contains([]string{"", "home_away", "home_off"}, t.status.Problem) || in.answered && !in.paths.inUse(now) {
+		return 0
+	}
+	return max(t.lostAt, in.paths.busySince) + patience
+}
+
 // settle makes the route of what the rules say now.
 func (t *Tunnel) settle(now time.Duration) {
 	if t.next != nil && (t.cur == nil || t.cur.paths.used == nil || t.next.paths.used != nil) {
 		t.cur, t.next = t.next, nil
 	}
 	was := t.route.Load()
-	is := routes{newest: t.newest(), older: t.next != nil}
-	if t.cur != nil {
-		// Our server knows the last introduction for sure, an older one perhaps not. The home takes the packets of an
-		// older session by a newer one, too.
-		is.conn = is.newest.conn
-		if u := t.cur.paths.used; u != nil {
-			is.doubtAt = u.answeredAt + doubt
-			if u.place.socket > 0 && u.place.socket <= len(t.fan) {
-				is.fan, is.fanTo = t.fan[u.place.socket-1], net.UDPAddrFromAddrPort(u.place.at)
-			} else {
-				is.direct = t.endpoint(u.place.at)
-			}
+	is := routes{}
+	if t.cur != nil && t.cur.paths.used != nil {
+		if at := t.cur.paths.used.place; at.socket > 0 && at.socket <= len(t.fan) {
+			is.fan, is.fanTo = t.fan[at.socket-1], net.UDPAddrFromAddrPort(at.at)
+		} else {
+			is.direct = t.endpoint(at.at)
 		}
 	}
-	direct := is.direct != nil || is.fan != nil
+	direct := !is.isNone()
+	if direct || t.cur == nil {
+		t.lostAt = 0
+	} else if t.lostAt == 0 {
+		t.lostAt = now
+	}
 	to := netip.AddrPort{}
 	if direct {
 		to = t.cur.paths.used.place.at
@@ -1082,18 +1268,25 @@ func (t *Tunnel) settle(now time.Duration) {
 			t.usedFrom = t.cfg.LeavesFrom(to)
 		}
 	}
-	if is.conn != was.conn || is.direct != was.direct || is.fan != was.fan || is.doubtAt != was.doubtAt || is.newest != was.newest {
+	if is.direct != was.direct || is.fan != was.fan {
 		is.changed = make(chan struct{})
 		t.route.Store(&is)
 		close(was.changed)
 	}
 	t.tellLocked(func(s *Status) {
-		s.Direct, s.RTT = direct, 0
+		s.Direct, s.Way, s.RTT = direct, "", 0
 		if direct {
+			s.Way = "direct"
 			s.RTT = t.cur.paths.used.rtt.Round(100 * time.Microsecond)
+			if s.Problem == noWay {
+				s.Problem = ""
+			}
 		}
 	})
+	t.sendGreeting(now)
 }
+
+func (r *routes) isNone() bool { return r.direct == nil && r.fan == nil }
 
 // traffic: a packet with something in it goes or has come.
 func (t *Tunnel) traffic(size int) {

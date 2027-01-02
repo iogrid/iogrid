@@ -32,6 +32,7 @@ spec:
         - podSelector: {matchLabels: {app.kubernetes.io/name: providers-svc}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: billing-svc}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: antiabuse-svc}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: program-gateway}}
       ports: [{protocol: TCP, port: 8080}]
     - to:
         - podSelector: {matchLabels: {app.kubernetes.io/name: nats}}

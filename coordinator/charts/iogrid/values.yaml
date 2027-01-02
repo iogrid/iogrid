@@ -189,7 +189,7 @@ services:
       tag: latest
     command: ["/usr/local/bin/program-gateway"]
     # 8443: a person's own devices, with TLS that ends in the pod (docs/contracts/vpn-v1.md).
-    allowFrom: [ingress, "ingress:8443", gateway-bff]
+    allowFrom: [ingress, "ingress:8443", gateway-bff, vpn-svc]
     allowTo: [postgres, providers-svc, billing-svc, vpn-svc]
     showsItselfTo: [billing-svc]
     replicaCount: 0

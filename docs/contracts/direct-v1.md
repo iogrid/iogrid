@@ -69,6 +69,7 @@ characters. Any other field, a field twice, or a missing one: refused.
 | `iat`, `exp` | seconds; `exp - iat` at most 600. A reader whose clock is up to 60 s behind `iat` takes it. From `exp` on nobody does |
 | `from`, `signs` | the two keys of the door |
 | `to` | the WireGuard key of the computer |
+| `to_id` | which computer that is, in 32 hex digits: the first 16 bytes of SHA-256 over `iogrid computer 1`, a zero byte, `jti` and the computer's id. It tells the id to nobody who does not know it. vpn-svc looks at it: any computer can name the key of another one, but only with its own credential |
 | `kind`, `run` | what the door may ask there, and for which run. For `web`, `run` is empty |
 | `most` | units (`ai`), bytes (`web`), 0 where time is charged (`program`, `build`) |
 | `own` | true: the customer's own computer. Free, no receipts, and `most` does not end it |
@@ -83,7 +84,8 @@ and lays it down through the tunnel (section 5). The tunnel stays. Each pass has
 
 ## 3. The introduction (added to `vpn-way-v1`)
 
-The door opens `way` with `Authorization: Bearer <pass>`. vpn-svc checks the pass and brings it to the computer with the key `to`.
+The door opens `way` with `Authorization: Bearer <pass>`. vpn-svc checks the pass and brings it to the one computer with the
+key `to` and the mark `to_id`. The line ends with the pass: the door comes again with its next one, and what goes directly stays.
 
 | Word | From | New fields |
 |---|---|---|

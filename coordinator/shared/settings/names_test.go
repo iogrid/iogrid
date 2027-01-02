@@ -42,6 +42,7 @@ var noSecret = map[string]string{
 	"USER_ROLE_ADMIN":               "no setting: a value of an enum",
 	"USER_ROLE_PROVIDER":            "no setting: a value of an enum",
 	"VPN_KEY_PATH":                  "a file already",
+	"VPN_WAY_PASS_KEYS":             "the address of public keys",
 }
 
 var (

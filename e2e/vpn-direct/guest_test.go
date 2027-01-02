@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -27,7 +26,7 @@ var shop = at(34, 80)
 
 // opens says for whom the home is open from now on.
 func (s *scene) opens(own bool, guests, rate int) {
-	_, _ = fmt.Fprintf(s.stdin, "{\"own\":%t,\"guests\":%d,\"rate\":%d}\n", own, guests, rate)
+	_, _ = fmt.Fprintf(s.stdin, "{\"own\":%t,\"guests\":%d,\"rate\":%d,\"customers\":true}\n", own, guests, rate)
 }
 
 // guest is somebody at the VPN whom our server sends to this home, as soon as it knows that the home is open.
@@ -186,8 +185,8 @@ func TestAGuest(t *testing.T) {
 	s.getAt(s.guest(p.phone), shop, 100_000, nil)
 }
 
-// Somebody who hides his address from the owner of the home goes out through it all the same, and nothing of his own network
-// is ever seen outside. When our server is away he waits, and takes no other way.
+// Somebody who hides his address from the owner of the home goes no direct way, and is told so. Nothing of his own network
+// is ever seen outside.
 func TestAGuestWhoHides(t *testing.T) {
 	// Both have IPv6, so everybody else has a direct way here at once.
 	w, s, p := pair(t, 50, 0, 2, 2)
@@ -203,29 +202,13 @@ func TestAGuestWhoHides(t *testing.T) {
 		return true
 	})
 	guest := s.oneMore(p.phone, true)
-	s.getAt(guest, shop, 3_000_000, nil)
+	s.until(5*time.Second, "the word that there is no way", func() bool { return guest.Status().Problem == "no_direct_way" })
 	guest.Moved()
-	const away = 3 * time.Second
-	var gone bool
-	var back atomic.Bool
-	g := s.getAt(guest, shop, 12_000_000, func(done int64) {
-		if done > 4_000_000 && !gone {
-			gone = true
-			s.toDevice.away(true)
-			time.AfterFunc(away, func() { back.Store(true); s.toDevice.away(false) })
-		}
-	})
-	t.Logf("our server was away for %v, and nothing came for %v", away, round(g.gap))
-	if g.gap < away-time.Second || !back.Load() {
-		t.Errorf("there was another way while our server was away: %v", g.gap)
+	time.Sleep(3 * time.Second)
+	if is := guest.Status(); guest.isReady() || is.Connected || is.Direct {
+		t.Errorf("he is in the home: %+v", is)
 	}
-	if g.gap > 20*time.Second {
-		t.Errorf("the line hung, and that was noticed after %v", g.gap)
-	}
-	if guest.Status().Direct {
-		t.Error("he says that he is straight there")
-	}
-	if all := s.says().Status.Guests; len(all) != 1 || all[0].Direct != nil && *all[0].Direct {
+	if all := s.says().Status.Guests; len(all) != 0 {
 		t.Errorf("the home says %+v", all)
 	}
 	p.mu.Lock()
@@ -241,47 +224,6 @@ func TestAGuestWhoHides(t *testing.T) {
 	s.until(5*time.Second, "a direct way", func() bool { return open.Status().Direct })
 	if seen.Load() == 0 {
 		t.Error("nobody sees anything here")
-	}
-}
-
-// What it costs to hide: a guest who fetches something, straight and through our server, for homes with lines of several
-// speeds. The line of the home is as quick on both ways.
-func TestWhatHidingCosts(t *testing.T) {
-	if os.Getenv("SPEED") == "" {
-		t.Skip("SPEED is not set")
-	}
-	const phones = 100 // Mbit/s
-	for _, c := range []struct{ line, owner int }{{10, 20}, {20, 20}, {50, 20}, {100, 20}, {50, 1000}, {100, 1000}} {
-		var speed [2]float64
-		var delay [2]time.Duration
-		for i, hides := range []bool{false, true} {
-			t.Run(fmt.Sprintf("line %d, owner %d, hides %v", c.line, c.owner, hides), func(t *testing.T) {
-				w := newWorld()
-				t.Cleanup(func() { close(w.ended) })
-				up, down := line(between/2, float64(c.line), 0)
-				s := setUp(t, w, homes[1].make(w, up, down), toServer)
-				s.toHome.slow(c.line)
-				s.toDevice.slow(phones)
-				s.opens(false, 1, c.owner*1e6/8)
-				up, down = line(between/2, phones, 0)
-				guest := s.oneMore(newPhone(devices[1].make(w, up, down)), hides)
-				s.echoesAt(guest, shop, 5)
-				if !hides {
-					s.until(5*time.Second, "a direct way", func() bool { return guest.Status().Direct })
-				}
-				delay[i] = s.echoesAt(guest, shop, 60)
-				done := s.takes(guest)
-				time.Sleep(9 * time.Second) // it begins with a part
-				before := done.Load()
-				time.Sleep(6 * time.Second)
-				speed[i] = mbit(done.Load()-before, 6*time.Second)
-				if guest.Status().Direct == hides {
-					t.Error("it went the other way")
-				}
-			})
-		}
-		t.Logf("line %d, owner %d: straight %.1f Mbit/s and %v there and back; hidden %.1f Mbit/s (%.0f%% less) and %v",
-			c.line, c.owner, speed[0], round(delay[0]), speed[1], 100*(1-speed[1]/speed[0]), round(delay[1]))
 	}
 }
 

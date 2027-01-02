@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdh"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -142,16 +143,17 @@ type far struct {
 	rate int
 	gone bool
 	free [2]time.Time
+	seen *seen
 }
 
-func newFar(t testing.TB, to string, delay time.Duration) *far {
+func newFar(t testing.TB, to string, delay time.Duration, seen *seen) *far {
 	t.Helper()
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = l.Close() })
-	f := &far{at: "http://" + l.Addr().String(), delay: delay}
+	f := &far{at: "http://" + l.Addr().String(), delay: delay, seen: seen}
 	go func() {
 		for {
 			a, err := l.Accept()
@@ -243,9 +245,13 @@ func (f *far) pump(to, from net.Conn, dead *atomic.Bool, way int) {
 		}
 	}()
 	defer close(parts)
+	hears := listener{to: f.seen}
 	for {
 		b := make([]byte, 32<<10)
 		n, err := from.Read(b)
+		if way == 1 {
+			hears.hears(b[:n])
+		}
 		if n > 0 {
 			parts <- part{f.leaves(way, n).Add(f.delay), b[:n]}
 		}
@@ -271,6 +277,11 @@ type scene struct {
 	toHome   *far
 	cfg      way.Config
 	owned    atomic.Pointer[ownhome.Computer]
+	seen     seen
+	// edge has for each credential from where it comes.
+	edge sync.Map
+	// signs is the key that passes are signed with.
+	signs ed25519.PrivateKey
 }
 
 // computer says whose the home's computer is from now on, and where.
@@ -290,7 +301,8 @@ type told struct {
 			Came   uint64 `json:"came"`
 			Went   uint64 `json:"went"`
 		} `json:"guests"`
-		GuestBytes uint64 `json:"guest_bytes"`
+		Customers  []struct{} `json:"customers"`
+		GuestBytes uint64     `json:"guest_bytes"`
 	} `json:"status"`
 	Processor int64 `json:"processor_ms"`
 	// Clock is the answer to the word "clock": the time of each step since the last one.
@@ -311,6 +323,12 @@ func (s *scene) clock() map[string]step {
 // way of each end to our server is.
 func setUp(t testing.TB, w *world, home *network, toServer time.Duration, changes ...func(*server.Config)) *scene {
 	t.Helper()
+	return setUpAlone(t, w, home, toServer, homeAlone, changes...)
+}
+
+// setUpAlone is for a home that goes on without our server for so long.
+func setUpAlone(t testing.TB, w *world, home *network, toServer, alone time.Duration, changes ...func(*server.Config)) *scene {
+	t.Helper()
 	program := os.Getenv("HOME_PROGRAM")
 	if program == "" {
 		t.Skip("HOME_PROGRAM is not set: cargo build --example made_up_home --features clock,pretend")
@@ -324,8 +342,12 @@ func setUp(t testing.TB, w *world, home *network, toServer time.Duration, change
 	log := slog.New(slog.DiscardHandler)
 	s := &scene{t: t, w: w, guests: &server.MemoryGuests{}, clocks: make(chan map[string]step, 1)}
 	s.computer(ownhome.Computer{Owner: "ann", Country: "DE"})
+	doors, err := server.Passes(t.Context(), s.signer(t))
+	if err != nil {
+		t.Fatal(err)
+	}
 	cfg := server.Config{Store: &server.Memory{}, ServiceToken: serviceToken, STUN: stun, Log: log,
-		NotOfferedIn: []string{"OM"}, Recheck: 500 * time.Millisecond, Guests: s.guests, Hosts: []string{server.Everybody},
+		NotOfferedIn: []string{"OM"}, Recheck: 500 * time.Millisecond, Guests: s.guests, Hosts: []string{server.Everybody}, Doors: doors,
 		Home:     func(_ context.Context, credential string) (string, error) { return credential, nil },
 		Computer: func(context.Context, string) (ownhome.Computer, error) { return *s.owned.Load(), nil }}
 	for _, change := range changes {
@@ -334,27 +356,29 @@ func setUp(t testing.TB, w *world, home *network, toServer time.Duration, change
 	s.hub = server.New(cfg)
 	r := chi.NewRouter()
 	s.hub.Mount(r)
-	// Our edge writes down which address it has seen.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		req.Header.Set("X-Forwarded-For", "203.0.113.1")
-		r.ServeHTTP(w, req)
-	}))
+	srv := httptest.NewServer(s.before(r))
 	t.Cleanup(srv.Close)
+	// What all of this is about: nobody's packets go through our server. Our own visit to a home is the one exception.
+	t.Cleanup(func() {
+		if n := s.seen.others.Load(); n != 0 && cfg.Visit == nil {
+			t.Errorf("%d packets have come to our server", n)
+		}
+	})
 
-	s.toHome = newFar(t, srv.Listener.Addr().String(), toServer)
+	s.toHome = newFar(t, srv.Listener.Addr().String(), toServer, &s.seen)
 	settings := map[string]any{"credential": "pc-1", "state": filepath.Join(t.TempDir(), "vpn.json"), "internet": internet(t),
-		"server": s.toHome.at, "alone": homeAlone / time.Second}
+		"server": s.toHome.at, "alone": alone / time.Second, "customers": true}
 	if home != nil {
 		through, end := home.entrance()
 		t.Cleanup(end)
 		settings["through"], settings["addresses"] = through, home.addresses()
+		s.comesFrom("pc-1", home.outer)
 	}
 	text, _ := json.Marshal(settings)
-	s.server, s.toDevice = srv.URL, newFar(t, srv.Listener.Addr().String(), toServer)
+	s.server, s.toDevice = srv.URL, newFar(t, srv.Listener.Addr().String(), toServer, &s.seen)
 	s.home = exec.Command(program, string(text))
 	s.home.Env = append(os.Environ(), "RUST_LOG="+os.Getenv("HOME_LOG"))
 	s.home.Stderr = os.Stderr
-	var err error
 	if s.stdin, err = s.home.StdinPipe(); err != nil {
 		t.Fatal(err)
 	}
@@ -458,6 +482,7 @@ func (s *scene) start(cfg way.Config, p *phone) *device {
 	if p != nil {
 		cfg.Sockets, cfg.Addresses, cfg.LeavesFrom = p, p.addresses, p.leavesFrom
 		cfg.More = func() (net.PacketConn, error) { return p.open(0), nil }
+		s.comesFrom(cfg.Credential, p.outer)
 	}
 	d := &device{net: n, began: time.Now()}
 	if d.Tunnel, err = way.Start(cfg, n); err != nil {

@@ -54,8 +54,17 @@ type words struct {
 	Home   string `json:"home,omitempty"`
 	Why    string `json:"why,omitempty"`
 	Direct *bool  `json:"direct,omitempty"`
-	// Hide: this device tells the home no address of its own, so it has no other way than ours.
+	// Hide: this device tells the home no address of its own, so no direct way leads there.
 	Hide bool `json:"hide,omitempty"`
+
+	// Reach and V6 are how an end looks from outside; Customers: the owner of this computer has said yes to customers;
+	// Pass is that of a customer's door, whole, for the computer that checks it once more; At is where the line of the other
+	// end comes from, when that is somebody else's.
+	Reach     string `json:"reach,omitempty"`
+	V6        bool   `json:"v6,omitempty"`
+	Customers bool   `json:"customers,omitempty"`
+	Pass      string `json:"pass,omitempty"`
+	At        string `json:"at,omitempty"`
 
 	// Guests: whom a home may have let in; Shares: we bring guests to a home like this one; Guest: this one is a guest;
 	// Takes: how many a home lets in now; OnlyGuests: it is not there for its owner's own devices; Waits: why it lets
@@ -88,6 +97,15 @@ func compare(a, b string) int { return cmp.Compare(a, b) }
 // it is.
 func (h *Hub) Mount(r chi.Router) {
 	r.Get("/v1/vpn/way", h.way)
+	r.Group(func(r chi.Router) {
+		r.Use(h.ours)
+		r.Get("/internal/v1/vpn/way/computers", h.computers)
+		r.Get("/internal/v1/vpn/way/carriers", h.carriers)
+	})
+	h.MountOff(r)
+	if h.cfg.OnlyDoors {
+		return
+	}
 	r.Post("/v1/vpn/devices", h.join)
 	r.Group(func(r chi.Router) {
 		r.Use(h.ours)
@@ -99,11 +117,9 @@ func (h *Hub) Mount(r chi.Router) {
 			r.Get("/internal/v1/vpn/accounts/{account}/shared", h.shared)
 		}
 	})
-	h.MountOff(r)
 }
 
-// MountOff adds the one route that is there while the direct way is off as well: whoever leaves us leaves no device
-// behind.
+// MountOff adds the one route that is there while everything else here is off: whoever leaves us leaves no device behind.
 func (h *Hub) MountOff(r chi.Router) {
 	r.With(h.ours).Delete("/internal/v1/vpn/accounts/{account}", h.removeAll)
 }
@@ -124,11 +140,19 @@ func hash(secret string) []byte {
 	return sum[:]
 }
 
-// way opens the line of a home or of a device.
+// way opens the line of a home, of a device or of a door.
 func (h *Hub) way(w http.ResponseWriter, r *http.Request) {
 	l, err := h.who(r)
 	if err != nil {
 		if providerauth.RefuseKind(w, err) {
+			return
+		}
+		if errors.Is(err, errOff) {
+			http.NotFound(w, r)
+			return
+		}
+		if errors.Is(err, ErrNoPass) {
+			svcauth.Error(w, http.StatusUnauthorized, "pass", "this pass does not count, or not any more")
 			return
 		}
 		if errors.Is(err, ErrNoDevice) || errors.Is(err, providerauth.ErrInvalid) {
@@ -163,14 +187,29 @@ func (h *Hub) way(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// errOff: a device comes while the VPN through a home is off. It hears what it hears where nothing of this is on, because a
+// device that is not known goes away for good.
+var errOff = errors.New("way: the VPN through a home is off")
+
 func (h *Hub) who(r *http.Request) (*line, error) {
 	token := svcauth.Bearer(r.Header)
-	if rest, ok := strings.CutPrefix(token, guestToken); ok {
-		return h.guest(r.Context(), token, rest)
+	if isPass(token) {
+		return h.door(r.Context(), token, h.caller(r))
 	}
+	guest, isGuest := strings.CutPrefix(token, guestToken)
 	rest, ok := strings.CutPrefix(token, deviceToken)
+	if h.cfg.OnlyDoors && (isGuest || ok) {
+		return nil, errOff
+	}
+	if isGuest {
+		l, err := h.guest(r.Context(), token, guest)
+		if err == nil {
+			l.address = h.caller(r)
+		}
+		return l, err
+	}
 	if !ok {
-		id, err := h.cfg.Home(r.Context(), token)
+		id, limited, err := h.shows(r.Context(), token)
 		if err != nil {
 			return nil, err
 		}
@@ -181,7 +220,7 @@ func (h *Hub) who(r *http.Request) (*line, error) {
 		if is.Owner == "" {
 			return nil, providerauth.ErrInvalid // nobody's computer has no devices
 		}
-		return &line{home: true, id: id, credential: token, account: is.Owner, address: h.caller(r), barred: h.bars(is.Owner, is),
+		return &line{home: true, id: id, credential: token, account: is.Owner, address: h.caller(r), limited: limited, barred: limited || h.bars(is.Owner, is),
 			country: strings.ToLower(is.Country), ready: make(chan struct{}, 1)}, nil
 	}
 	id, _, _ := strings.Cut(rest, "_")
@@ -218,8 +257,9 @@ func (l *line) hello(ctx context.Context) error {
 			return err
 		}
 		l.wants, l.onlyGuests, l.waits = min(max(said.Takes, 0), mostTakes), said.OnlyGuests, why(said.Waits)
-		l.hasLists = said.Lists
+		l.hasLists, l.customers = said.Lists, said.Customers
 	}
+	l.first = said
 	if said.T != want {
 		return fmt.Errorf("way: it is a %s and says %q", want, said.T)
 	}
@@ -245,7 +285,14 @@ func (h *Hub) hear(ctx context.Context, l *line, message []byte) error {
 		if err := l.asks.Wait(ctx); err != nil {
 			return err
 		}
+		if l.door != nil && !time.Now().Before(l.door.Expires) {
+			return ErrNoPass // as check says it, which may be a moment late
+		}
 		h.introduce(l, said.Home)
+	case said.T == "reach":
+		h.mu.Lock()
+		h.seenAs(l, said)
+		h.mu.Unlock()
 	case (said.T == "takes" || said.T == "stopped") && l.home:
 		if err := l.asks.Wait(ctx); err != nil {
 			return err
@@ -254,13 +301,18 @@ func (h *Hub) hear(ctx context.Context, l *line, message []byte) error {
 			h.homeStopped(ctx, l)
 		} else {
 			h.ownDevices(l, !said.OnlyGuests)
+			h.takesCustomers(l, said.Customers)
 			h.homeTakes(ctx, l, said.Takes, said.Waits)
 		}
 	case said.T == "no" && l.home:
 		// The home does not let it in: another key than before stands behind the name of the device.
 		h.mu.Lock()
 		if m := h.meetings[said.Conn]; m != nil && m.home == l {
-			m.device.say(words{T: "no", Conn: said.Conn, Why: "refused"})
+			why := "refused"
+			if m.device.door != nil && said.Why == "pass" {
+				why = said.Why
+			}
+			m.device.say(words{T: "no", Conn: said.Conn, Why: why})
 			delete(h.meetings, said.Conn)
 		}
 		h.mu.Unlock()
@@ -268,6 +320,10 @@ func (h *Hub) hear(ctx context.Context, l *line, message []byte) error {
 		h.mu.Lock()
 		if m := h.meetings[said.Conn]; m != nil && m.home == l && m.direct != *said.Direct {
 			m.direct = *said.Direct
+			if m.direct && !m.isCounted {
+				m.isCounted = true
+				h.opens.WithLabelValues(m.device.kind(), "direct").Inc()
+			}
 			h.ways.WithLabelValues(fmt.Sprint(m.direct)).Inc()
 		}
 		h.mu.Unlock()
@@ -503,7 +559,17 @@ func answer(w http.ResponseWriter, status int, body any) {
 // Homes says which computer shows a credential: providers-svc knows the keys, and which of them may give their
 // internet away at all.
 func Homes(providersURL, serviceToken string) func(ctx context.Context, credential string) (id string, err error) {
-	keys := providerauth.RemoteKeys(providersURL, serviceToken, providerauth.KindBandwidth)
+	return computers(providersURL, serviceToken, providerauth.KindBandwidth)
+}
+
+// Works says the same of every computer, whatever work it is there for. What it may do for a customer is asked where the
+// pass is given.
+func Works(providersURL, serviceToken string) func(ctx context.Context, credential string) (id string, err error) {
+	return computers(providersURL, serviceToken, providerauth.EveryKind)
+}
+
+func computers(providersURL, serviceToken, kind string) func(ctx context.Context, credential string) (id string, err error) {
+	keys := providerauth.RemoteKeys(providersURL, serviceToken, kind)
 	return func(ctx context.Context, credential string) (string, error) {
 		return providerauth.Verify(ctx, credential, keys)
 	}

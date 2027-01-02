@@ -218,8 +218,9 @@ spec:
     services:
     - name: vpn-svc
       port: 8080
-  # The direct way of the VPN (ADR 0024): a device joins with a code, and each end keeps one WebSocket open. No
-  # web page calls them, so no CORS. Both are 404 while VPN_DIRECT is off. Nothing is written down: a line here would say
+  # The direct way of the VPN (ADR 0024) and of a customer's program (ADR 0038): a device joins with a code, and each
+  # end keeps one WebSocket open. No web page calls them, so no CORS. Both are 404 while VPN_DIRECT is off; the WebSocket
+  # is there for customers' programs and computers once VPN_WAY_PASS_KEYS is set. Nothing is written down: a line here would say
   # from where somebody uses their home, and when.
   - kind: Rule
     match: Host(`api.iogrid.org`) && (Path(`/v1/vpn/way`) || Path(`/v1/vpn/devices`))

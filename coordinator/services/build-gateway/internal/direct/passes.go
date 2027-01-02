@@ -225,7 +225,7 @@ func (p *Passes) give(ctx context.Context, who auth.Identity, q question, from, 
 	text := ""
 	if err == nil && stands {
 		text, err = p.Signer.Sign(shared.Pass{
-			JTI: g.jti, From: from, Signs: signs, To: here.key, Kind: g.kind, Run: g.run, For: place.For, Most: g.most, Own: g.own, Issued: issued, Expires: g.expires,
+			JTI: g.jti, From: from, Signs: signs, To: here.key, ToID: shared.ComputerMark(g.jti, g.provider), Kind: g.kind, Run: g.run, For: place.For, Most: g.most, Own: g.own, Issued: issued, Expires: g.expires,
 		})
 	}
 	if err != nil || !stands || gone.Err() != nil { // or nobody is there any more to take it

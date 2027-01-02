@@ -122,6 +122,8 @@ connections:
   - {from: vpn-svc, to: providers-svc, port: 8080, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go"}
   - {from: vpn-svc, to: billing-svc, port: 8080, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go"}
   - {from: vpn-svc, to: nats, port: 4222, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go"}
+  # The keys that sign the passes with which a customer's program goes straight to a computer.
+  - {from: vpn-svc, to: program-gateway, port: 8080, at: "coordinator/services/vpn-svc/cmd/vpn-svc/direct.go"}
   # The hosts that nobody reaches through somebody's home.
   - {from: vpn-svc, to: antiabuse-svc, port: 8080, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go"}
 

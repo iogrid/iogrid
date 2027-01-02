@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Which way the packets go: directly, through our server, or for a moment both. The home's end has the same rules
+// Which way the packets go, and when there is none. The home's end has the same rules
 // (daemon/crates/home-vpn/src/paths.rs); docs/contracts/vpn-way-v1.md, section 5, tells them. No socket and no clock is
 // in here; a moment is the time since the program started.
 
@@ -16,7 +16,8 @@ const (
 	// keep it open: many forget it after 30 s.
 	beat = 500 * time.Millisecond
 	rest = 20 * time.Second
-	// Without an answer for doubt, packets go both ways; after gone only through our server.
+	// Without an answer for doubt, the way is asked often, and another one that answers takes its place; after gone it is
+	// left.
 	doubt = 1200 * time.Millisecond
 	gone  = 3 * time.Second
 	// busy: packets have gone lately.
@@ -26,11 +27,12 @@ const (
 	againAtMost = time.Minute
 	mostPaths   = 64
 	// guesses is how many random ports are asked when the other end's router gives each other end a new one and it has many
-	// sockets open; guessesAtOnce every guessEvery, and not again before guessAgain.
+	// sockets open; guessesAtOnce every guessEvery. Those sockets stay for a while, and for guessWaits this end waits for its
+	// turn.
 	guesses       = 1200
 	guessesAtOnce = 30
 	guessEvery    = 50 * time.Millisecond
-	guessAgain    = 20 * time.Second
+	guessWaits    = 10 * time.Second
 	// atMost: a place from which only a question seems to come gets at most so many times the bytes that came from there,
 	// as in RFC 9000, section 8.1. Whoever sends a question of the other end from a false address wins nothing by it.
 	atMost = 3
@@ -56,10 +58,12 @@ type asked struct {
 type path struct {
 	place place
 	asked []asked
-	// sure: the other end has named this place, or answered from it. room is how many bytes may still go there while that
-	// is not so.
+	// sure: the other end has named this place, or answered from it. Of a stranger only the answer counts. room is how many
+	// bytes may still go there while that is not so, for what came from there.
 	sure bool
 	room int
+	// named: a stranger has named it, and what goes there is taken from the budget.
+	named bool
 	// tries is how often it has been asked in this round, which began at roundAt.
 	tries      int
 	roundAt    time.Duration
@@ -83,29 +87,44 @@ type todo struct {
 	long     bool
 }
 
-// route is where a packet goes now.
+// route is where a packet goes now. doubt: nobody knows whether this way is still open.
 type route struct {
-	direct   bool
-	to       place
-	byServer bool
+	direct bool
+	to     place
+	doubt  bool
 }
 
 type paths struct {
-	all            []*path
-	used           *path
-	theirNumber    int64
-	theirHard      bool
-	nextRound      time.Duration // 0: none
-	nextWait       time.Duration
-	busySince      time.Duration
-	busyUntil      time.Duration
-	guesses        int
-	guessAt        time.Duration
-	guessNotBefore time.Duration
+	// stranger: the computer at the other end is somebody else's. speaksFrom is from where our server hears it; many
+	// packets go to no other address that it names.
+	stranger   bool
+	speaksFrom netip.Addr
+	budget     *budget
+
+	all         []*path
+	used        *path
+	theirNumber int64
+	theirHard   bool
+	nextRound   time.Duration // 0: none
+	nextWait    time.Duration
+	busySince   time.Duration
+	busyUntil   time.Duration
+	// guesses are left, or wait until guessWaits for their turn; 0: they do not.
+	guesses    int
+	guessWaits time.Duration
+	guessAt    time.Duration
 }
 
+// newPaths are those to a computer of one's own.
 func newPaths(now time.Duration) *paths {
-	return &paths{theirNumber: -1, busySince: now, busyUntil: now + busy}
+	return &paths{theirNumber: -1, busySince: now, busyUntil: now + busy, budget: newBudget()}
+}
+
+// strangerPaths are those to somebody else's, for whom the budget is there longer than one introduction.
+func strangerPaths(now time.Duration, speaksFrom netip.Addr, b *budget) *paths {
+	p := newPaths(now)
+	p.stranger, p.speaksFrom, p.budget = true, speaksFrom, b
+	return p
 }
 
 func (p *paths) find(at place) *path {
@@ -167,17 +186,28 @@ func (p *paths) theyAreAt(now time.Duration, number uint32, hard, many bool, add
 	news := false
 	for _, at := range addresses {
 		one := p.known(now, place{at: at})
-		news = news || !one.sure
-		one.sure = true
+		news = news || !one.sure && !one.named
+		one.sure, one.named = one.sure || !p.stranger, p.stranger
 	}
 	p.theirHard = hard
-	if many && p.used == nil && now >= p.guessNotBefore {
-		p.guesses, p.guessAt, p.guessNotBefore = guesses, now, now+guessAgain
+	if many && p.used == nil && p.guesses == 0 && len(p.outside()) > 0 {
+		p.guessWaits, p.guessAt = now+guessWaits, now
 	}
 	if news || p.used == nil {
 		p.round(now)
 	}
 	p.later(now+again, 2*again)
+}
+
+// outside is where the other end may be in the internet, IPv4 only, and many packets may go.
+func (p *paths) outside() (all []netip.AddrPort) {
+	for _, one := range p.all {
+		ip := one.place.at.Addr()
+		if one.place.socket == 0 && ip.Is4() && isOutside(ip) && (!p.stranger || ip == p.speaksFrom) && len(all) < 2 {
+			all = append(all, one.place.at)
+		}
+	}
+	return all
 }
 
 // weHaveMoved: our own network has changed, and what was open may be gone. All known places are asked at once.
@@ -257,6 +287,7 @@ func (p *paths) wasAnswered(now time.Duration, from place, q question) {
 	}
 	one.rtt, one.answered, one.answeredAt, one.sure = took, true, now, true
 	one.wide = one.wide || a.long
+	p.guesses, p.guessWaits = 0, 0
 	p.choose(now)
 }
 
@@ -293,17 +324,17 @@ func (p *paths) busy(now time.Duration) bool {
 
 func (p *paths) way(now time.Duration) route {
 	if p.used == nil {
-		return route{byServer: true}
+		return route{}
 	}
 	// After a rest nobody knows, until the first answer.
-	return route{direct: true, to: p.used.place, byServer: now-p.used.answeredAt > doubt}
+	return route{direct: true, to: p.used.place, doubt: now-p.used.answeredAt > doubt}
 }
 
 func (p *paths) every(one *path, now time.Duration) time.Duration {
 	if one != p.used || !p.inUse(now) {
 		return rest
 	}
-	if p.way(now).byServer {
+	if p.way(now).doubt {
 		return 200 * time.Millisecond
 	}
 	return beat
@@ -344,10 +375,11 @@ func (p *paths) tick(now time.Duration) (all []todo) {
 			if t.long {
 				size = long
 			}
-			if one.room < size {
+			if one.room >= size {
+				one.room -= size
+			} else if !one.named || !p.budget.questions.take(now) {
 				continue
 			}
-			one.room -= size
 		}
 		one.askedAt = max(now, 1)
 		one.asked = append(one.asked, asked{t.question, now, t.long})
@@ -356,19 +388,29 @@ func (p *paths) tick(now time.Duration) (all []todo) {
 		}
 		all = append(all, t)
 	}
-	if p.guesses == 0 || p.guessAt > now || p.used != nil {
-		return all
-	}
-	outside := slices.IndexFunc(p.all, func(o *path) bool { return o.place.at.Addr().Is4() && isOutside(o.place.at.Addr()) })
-	if outside < 0 {
+	if p.guesses == 0 && p.guessWaits == 0 || p.guessAt > now || p.used != nil {
 		return all
 	}
 	p.guessAt = now + guessEvery
+	outside := p.outside()
+	if len(outside) == 0 {
+		p.guesses, p.guessWaits = 0, 0
+		return all
+	}
+	switch {
+	case p.guessWaits == 0:
+	case now > p.guessWaits:
+		p.guessWaits = 0
+	case p.budget.turns.take(now):
+		p.guesses, p.guessWaits = guesses, 0
+	default:
+		p.guessAt = p.budget.nextTurn()
+	}
 	for range min(guessesAtOnce, p.guesses) {
 		p.guesses--
 		// What it finds asks us back, and that question names the place. So nothing is kept here.
 		port := uint16(1024 + rand.IntN(1<<16-1024))
-		all = append(all, todo{ask: true, guess: true, to: place{at: netip.AddrPortFrom(p.all[outside].place.at.Addr(), port)}, question: newQuestion()})
+		all = append(all, todo{ask: true, guess: true, to: place{at: netip.AddrPortFrom(outside[0].Addr(), port)}, question: newQuestion()})
 	}
 	return all
 }
@@ -388,7 +430,7 @@ func (p *paths) wakes(now time.Duration) time.Duration {
 	if p.nextRound > 0 && p.used == nil && inUse {
 		at = min(at, p.nextRound)
 	}
-	if p.guesses > 0 && p.used == nil {
+	if (p.guesses > 0 || p.guessWaits > 0) && p.used == nil {
 		at = min(at, p.guessAt)
 	}
 	if p.used != nil && inUse {

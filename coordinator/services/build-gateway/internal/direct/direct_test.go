@@ -114,7 +114,7 @@ func edKey(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 
 func aPass() shared.Pass {
 	now := time.Now().Truncate(time.Second).UTC()
-	return shared.Pass{JTI: strings.Repeat("a", 32), Signs: [32]byte{1}, From: [32]byte{2}, To: [32]byte{3}, Kind: "ai", Run: strings.Repeat("b", 32), For: strings.Repeat("c", 32), Most: 20, Issued: now, Expires: now.Add(shared.Longest)}
+	return shared.Pass{JTI: strings.Repeat("a", 32), Signs: [32]byte{1}, From: [32]byte{2}, To: [32]byte{3}, ToID: strings.Repeat("d", 32), Kind: "ai", Run: strings.Repeat("b", 32), For: strings.Repeat("c", 32), Most: 20, Issued: now, Expires: now.Add(shared.Longest)}
 }
 
 // A key goes out of use without a pass that nobody takes: the next one is known before it signs, the one before is

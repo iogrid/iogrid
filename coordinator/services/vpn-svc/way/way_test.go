@@ -167,14 +167,25 @@ func (e *end) next(t string) words {
 	}
 }
 
-func (e *end) packets(conn uint32, body string) {
+// packet is a sealed word as far as we see it: its length, and how it begins.
+func packet(body string) string { return carried("iog1" + body) }
+
+// carried is any packet with its length in front.
+func carried(body string) string {
+	return string(binary.BigEndian.AppendUint16(nil, uint16(len(body)))) + body
+}
+
+func (e *end) packets(conn uint32, body string) { e.t.Helper(); e.sends(conn, packet(body)) }
+
+// sends sends a message with just these bytes.
+func (e *end) sends(conn uint32, all string) {
 	e.t.Helper()
-	if err := e.ws.Write(e.t.Context(), websocket.MessageBinary, append(binary.BigEndian.AppendUint32(nil, conn), body...)); err != nil {
+	if err := e.ws.Write(e.t.Context(), websocket.MessageBinary, append(binary.BigEndian.AppendUint32(nil, conn), all...)); err != nil {
 		e.t.Fatal(err)
 	}
 }
 
-// binary reads the next message with packets, or "" when none comes.
+// binary reads what the next message with packets says behind "iog1", or "" when none comes.
 func (e *end) binary(wait time.Duration) string {
 	ctx, cancel := context.WithTimeout(e.t.Context(), wait)
 	defer cancel()
@@ -184,7 +195,7 @@ func (e *end) binary(wait time.Duration) string {
 			return ""
 		}
 		if kind == websocket.MessageBinary {
-			return string(message[4:])
+			return strings.TrimPrefix(string(message[6:]), "iog1")
 		}
 	}
 }
@@ -589,8 +600,8 @@ func TestSomebodyDeletesTheirAccount(t *testing.T) {
 	}
 }
 
-// Whoever sends more than they may waits; nothing is lost for it.
-func TestTheWayThroughUsHasALimitAndLosesNothingForIt(t *testing.T) {
+// Whoever sends more than they may waits, also with what goes nowhere.
+func TestWhatOneLineSendsUsHasALimit(t *testing.T) {
 	w := newWorld(t, &Memory{}, func(c *Config) { c.RelayRate = 1 << 20 })
 	_, credential := w.device("ann", "phone", 1)
 	home := w.home("pc-1", "ann", 9)
@@ -600,19 +611,15 @@ func TestTheWayThroughUsHasALimitAndLosesNothingForIt(t *testing.T) {
 	device.say(`{"t":"connect"}`)
 	conn := home.next("meet").Conn
 	const messages, size = 60, 32 << 10
+	began := time.Now()
 	go func() {
 		for range messages {
-			message := append(binary.BigEndian.AppendUint32(nil, conn), make([]byte, size-4)...)
-			if device.ws.Write(t.Context(), websocket.MessageBinary, message) != nil {
-				return
-			}
+			device.sends(conn, string(make([]byte, size-4)))
 		}
+		device.packets(conn, "at last")
 	}()
-	began := time.Now()
-	for i := range messages {
-		if len(home.binary(5*time.Second)) != size-4 {
-			t.Fatalf("message %d is lost", i)
-		}
+	if got := home.binary(10 * time.Second); got != "at last" {
+		t.Fatalf("%.50q", got)
 	}
 	// A quarter of a second's worth goes at once.
 	want := time.Duration(float64(messages*size-1<<18) / (1 << 20) * float64(time.Second))

@@ -30,7 +30,7 @@ const (
 	mostTakes = 50
 	// arrives is how long a place at a home is kept for somebody who has just been given it.
 	arrives = time.Minute
-	// tries is how long a home and a device try before it counts that they find each other only through us.
+	// tries is how long a home and a device try before it counts that they find no way to each other.
 	tries = 20 * time.Second
 	// enoughShared in the last sharedDays is what gives the owner's account the month of the VPN for nothing.
 	enoughShared = 24 * time.Hour
@@ -91,8 +91,11 @@ func (h *Hub) guest(ctx context.Context, token, rest string) (*line, error) {
 	return &line{id: g.Session, through: g.Computer, key: g.PublicKey, ready: make(chan struct{}, 1)}, nil
 }
 
-// sees says whether a device or a guest may know that this home is here.
+// sees says whether a device, a guest or a door may know that this home is here.
 func (l *line) sees(home *line) bool {
+	if l.door != nil {
+		return l.goesTo(home)
+	}
 	if home.barred {
 		return false
 	}
@@ -102,8 +105,11 @@ func (l *line) sees(home *line) bool {
 	return l.account == home.account && !home.onlyGuests
 }
 
-// calls is how a device or a guest names a home. A guest never learns which computer it is.
+// calls is how a device or a guest names a home. A guest never learns which computer it is, and a door knows its key.
 func (l *line) calls(home *line) string {
+	if l.door != nil {
+		return text32(home.key)
+	}
 	if l.through != "" {
 		return l.id
 	}
@@ -123,17 +129,17 @@ type Place struct {
 var ErrNoHome = errors.New("way: no home has a place for a guest now")
 
 // Pick chooses a home for somebody, in one country or anywhere (""). It is one that has room; those come last through
-// which nobody has got out yet, then those that have been reached only through us, then the ones with more guests. The
-// place is kept for this session for a minute.
+// which nobody has got out yet, then those to which the last ones have found no way or only some do, then the ones with more
+// guests. The place is kept for this session for a minute.
 func (h *Hub) Pick(ctx context.Context, session, country string) (Place, error) {
 	type choice struct {
 		Place
-		shut, us, guests, luck int
+		shut, far, guests, luck int
 	}
 	var all []choice
 	h.mu.Lock()
 	for id, l := range h.homes {
-		if l.barred || country != "" && country != l.country {
+		if l.barred || l.isOutOfReach() || country != "" && country != l.country {
 			continue
 		}
 		if n := h.guestsAt(l); n < l.takes {
@@ -141,15 +147,15 @@ func (h *Hub) Pick(ctx context.Context, session, country string) (Place, error) 
 			if !l.isOpen {
 				c.shut = 1
 			}
-			if l.byUs {
-				c.us = 1
+			if l.isFar || l.look.reach == "hard" && !l.look.v6 {
+				c.far = 1
 			}
 			all = append(all, c)
 		}
 	}
 	h.mu.Unlock()
 	slices.SortFunc(all, func(a, b choice) int {
-		return cmp.Or(cmp.Compare(a.shut, b.shut), cmp.Compare(a.us, b.us), cmp.Compare(a.guests, b.guests), cmp.Compare(a.luck, b.luck))
+		return cmp.Or(cmp.Compare(a.shut, b.shut), cmp.Compare(a.far, b.far), cmp.Compare(a.guests, b.guests), cmp.Compare(a.luck, b.luck))
 	})
 	for _, c := range all[:min(len(all), 5)] {
 		if h.cfg.Held != nil && h.cfg.Held(ctx, c.Computer) {
@@ -162,6 +168,9 @@ func (h *Hub) Pick(ctx context.Context, session, country string) (Place, error) 
 	return Place{}, ErrNoHome
 }
 
+// isOutOfReach: nobody comes straight to this home, so nobody is sent there.
+func (l *line) isOutOfReach() bool { return l.look.reach == "none" && !l.look.v6 }
+
 // Countries are those in which a home has room for a guest now, in two small letters. Anybody can read them, so they
 // do not say how many homes there are.
 func (h *Hub) Countries() []string {
@@ -169,7 +178,7 @@ func (h *Hub) Countries() []string {
 	defer h.mu.Unlock()
 	all := []string{}
 	for _, l := range h.homes {
-		if !l.barred && l.country != "" && !slices.Contains(all, l.country) && h.guestsAt(l) < l.takes {
+		if !l.barred && !l.isOutOfReach() && l.country != "" && !slices.Contains(all, l.country) && h.guestsAt(l) < l.takes {
 			all = append(all, l.country)
 		}
 	}
@@ -213,7 +222,7 @@ func (h *Hub) ownDevices(l *line, yes bool) {
 		return
 	}
 	l.onlyGuests = !yes
-	maps.DeleteFunc(h.meetings, func(_ uint32, m *meeting) bool { return m.home == l && m.device.through == "" })
+	maps.DeleteFunc(h.meetings, func(_ uint32, m *meeting) bool { return m.home == l && m.device.kind() == "own" })
 	h.tellHomes(l.account)
 }
 
@@ -384,12 +393,12 @@ func (h *Hub) checkGuests(ctx context.Context, home *line) {
 	before := slices.Clone(home.guests)
 	tried, direct := false, false
 	for _, m := range h.meetings {
-		// Whoever hides comes through us in any case, which says nothing about the home.
-		if m.home == home && !m.device.hides {
+		// A visit of ours comes through us in any case, which says nothing about the home.
+		if m.home == home && !m.device.visitor {
 			tried, direct = tried || time.Since(m.since) > tries, direct || m.direct
 		}
 	}
-	home.byUs = !direct && (home.byUs || tried)
+	home.isFar = !direct && (home.isFar || tried)
 	shared := h.sharedNow(home)
 	h.visitIfDue(ctx, home)
 	h.mu.Unlock()

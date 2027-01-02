@@ -285,6 +285,10 @@ func (s said) read(w *world) shared.Pass {
 	if err != nil {
 		w.t.Fatalf("the pass is not good: %v (%+v)", err, s)
 	}
+	at := slices.IndexFunc(w.places, func(at ai.Place) bool { return at.Run == p.Run })
+	if at < 0 || p.ToID != shared.ComputerMark(p.JTI, w.places[at].Provider) {
+		w.t.Errorf("the pass does not name the computer of its run: %+v", p)
+	}
 	return p
 }
 
