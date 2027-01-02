@@ -10,6 +10,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 published=${1:-0.1.24}
 next=0.1.99 # people have no such version
+# Another one of ours for the case without a ticket: what macOS has once said of a package it says again for a while, with the
+# ticket and without it.
+older=0.1.23
 made=$PWD/build/wrong
 P=/Library/PrivilegedHelperTools/io.iogrid.vpn
 log="/Library/Application Support/iogrid-vpn/earn/log"
@@ -79,7 +82,8 @@ rm -rf "$made"
 mkdir -p "$made/www"
 get right.pkg "https://releases.iogrid.org/v$published/iogrid.pkg"
 get small.pkg "https://releases.iogrid.org/v$published/iogrid-vpn.pkg"
-get no-ticket.pkg "https://github.com/iogrid/iogrid/releases/download/provider-v$published/iogrid-signed.pkg"
+get no-ticket.pkg "https://github.com/iogrid/iogrid/releases/download/provider-v$older/iogrid-signed.pkg"
+get unsigned.pkg "https://github.com/iogrid/iogrid/releases/download/provider-v$published/iogrid-unsigned.pkg"
 get other.pkg https://github.com/scriptingosx/desktoppr/releases/download/v0.5/desktoppr-0.5-218.pkg
 echo "1cfb67d7023bc6bc7b1e3c8ccf5c891a1bad22876df77f3fbc77d27877cc7b9d  $made/other.pkg" | shasum -a 256 -c -
 change list list.pkg
@@ -89,8 +93,7 @@ for one in list scripts payload; do check "$one.pkg has one other byte" is "$(cm
 # Not of the right one: once macOS has seen its ticket, it knows the same package without it.
 team=$(pkgutil --check-signature "$made/small.pkg" | sed -n 's/.*1\. Developer ID Installer: .* (\([A-Z0-9]*\))$/\1/p')
 check "the package that people have is signed" [ -n "$team" ]
-ours "$published"
-ours "$next"
+for one in "$older" "$published" "$next"; do ours "$one"; done
 /usr/bin/python3 -I -m http.server 8765 --bind 127.0.0.1 --directory "$made/www" >"$made/asked" 2>&1 &
 server=$!
 trap 'kill "$server" 2>/dev/null || true' EXIT
@@ -108,20 +111,20 @@ sudo cp /etc/hosts "$made/hosts"
 echo "127.0.0.1 $apple" | sudo tee -a /etc/hosts >/dev/null
 forget_names
 check "Apple cannot be asked" not curl -s -m 10 -o "$made/apple" "https://$apple/"
-refused "ours without Apple's ticket, and Apple cannot be asked" "$published" no-ticket.pkg "not signed by us"
+refused "ours without Apple's ticket, and Apple cannot be asked" "$older" no-ticket.pkg "not signed by us"
+# This Mac has not seen the right package yet. The reason is from behind Apple's part, so the ticket in it is enough for macOS.
+refused "our public $published in the place of $next, and Apple cannot be asked" "$next" right.pkg "there is something else in the package: .* \"$published\""
 sudo cp "$made/hosts" /etc/hosts
 forget_names
 refused "the small package under the name iogrid.pkg" "$published" small.pkg "the whole ioGrid is not in the package"
-refused "our public $published in the place of $next" "$next" right.pkg "there is something else in the package: .* \"$published\""
+refused "ours without a signature" "$published" unsigned.pkg "not signed by us"
 check "the package of another maker is good for macOS" spctl --assess --type install -vv "$made/other.pkg"
 refused "a notarized package of another maker" "$published" other.pkg "not signed by us"
 refused "ours with one other byte in its list" "$published" list.pkg .
 refused "ours with one other byte in its scripts" "$published" scripts.pkg .
 refused "ours with one other byte in its program" "$published" payload.pkg .
 echo
-echo "NOT TRIED ours that Apple has never seen: that needs our key. What macOS says of the one without its ticket, when Apple can be asked:"
-pkgutil --check-signature "$made/no-ticket.pkg" | grep -e Status -e Notarization || true
-spctl --assess --type install -vv "$made/no-ticket.pkg" || true
+echo "NOT TRIED ours with our signature that Apple has never seen: that needs our key"
 
 part "the right one"
 cp "$made/right.pkg" "$made/www/v$published/iogrid.pkg"
