@@ -1,6 +1,7 @@
 import Foundation
 
-/// A place where one can go out. Our server names it by two letters of the country and the city: "ch-zurich".
+/// A place where one can go out. Our server names it by two letters of the country and the city: "ch-zurich". A home of
+/// somebody who shares their connection has no city: it is "ch-home".
 struct Place: Identifiable, Hashable, Codable, Sendable {
     let id: String
     let city: String
@@ -22,10 +23,17 @@ struct Place: Identifiable, Hashable, Codable, Sendable {
         }
     }
 
+    static func home(in country: String) -> Place { Place(id: country.lowercased() + "-home") }
+
+    var isHome: Bool { id.hasSuffix("-home") }
+
     var countryName: String { Locale.current.localizedString(forRegionCode: country) ?? country }
 
     /// "Zurich" in the language of the reader, or the country where there is no city.
     var name: String { city.isEmpty ? countryName : Bundle.main.localizedString(forKey: city, value: city, table: nil) }
+
+    /// As in "You are in Zurich". A home has the name of every other home, so there it is the country.
+    var spoken: String { isHome ? countryName : name }
 
     var flag: String {
         guard country.count == 2 else { return "🌐" }
@@ -117,6 +125,16 @@ enum Shield: String, Codable, CaseIterable, Sendable {
         case .ads: ["94.140.14.14", "94.140.15.15"]
         case .threats: ["9.9.9.9", "149.112.112.112"]
         case .family: ["94.140.14.15", "94.140.15.16"]
+        }
+    }
+
+    /// The same one for questions that nobody on the way can read.
+    var encrypted: URL {
+        switch self {
+        case .off: URL(string: "https://cloudflare-dns.com/dns-query")!
+        case .ads: URL(string: "https://dns.adguard-dns.com/dns-query")!
+        case .threats: URL(string: "https://dns.quad9.net/dns-query")!
+        case .family: URL(string: "https://family.adguard-dns.com/dns-query")!
         }
     }
 }
