@@ -82,17 +82,42 @@ downloads=("$state/ai/models/trial/weights" "$state/tart/vms/iogridd-image-trial
 same_downloads() {
     sudo stat -f '%i %z %N' "${downloads[@]}" | sudo diff "$made/downloads" - && sudo shasum -a 256 -c "$made/sums" >/dev/null
 }
-# As the app does it, with the same line for macOS (Helper.script in Parts.swift). Nobody is here to give a password: where macOS
-# asks for one it ends after a minute, and that is no answer about ioGrid.
-as_the_app() { # <words...>
-    local line="'$P'" word
-    for word in "$@"; do line="$line '$word'"; done
-    /usr/bin/perl -e 'alarm 600; exec @ARGV' /usr/bin/osascript -e \
-        "do shell script \"$line\" with prompt \"A trial.\" with administrator privileges" </dev/null
+# As the app does it, with the same line for macOS (Helper.script in Parts.swift). launchd starts it, so macOS sees neither the
+# Terminal nor the program that runs this trial behind it, and what they may do counts for nothing.
+by_macos() { # <program> <words...>
+    local line="'$1'" word job="gui/$number/trial.by-macos" i code=
+    for word in "${@:2}"; do line="$line '$word'"; done
+    launchctl bootout "$job" 2>/dev/null || true
+    /usr/bin/python3 -I -c '
+import plistlib, sys
+script = "do shell script \"" + sys.argv[2] + "\" with prompt \"A trial.\" with administrator privileges"
+plistlib.dump({"Label": "trial.by-macos", "ProgramArguments": ["/usr/bin/osascript", "-e", script], "RunAtLoad": True,
+               "StandardOutPath": sys.argv[1] + ".out", "StandardErrorPath": sys.argv[1] + ".out"},
+              open(sys.argv[1] + ".plist", "wb"))' "$made/by-macos" "$line"
+    : >"$made/by-macos.out"
+    launchctl bootstrap "gui/$number" "$made/by-macos.plist"
+    for ((i = 0; i < ${patience:-600}; i++)); do
+        code=$(launchctl print "$job" 2>/dev/null | sed -n 's/^[[:space:]]*last exit code = \([0-9]*\).*/\1/p')
+        if [ -n "$code" ]; then break; fi
+        sleep 1
+    done
+    launchctl bootout "$job" 2>/dev/null || true
+    cat "$made/by-macos.out"
+    return "${code:-99}"
 }
-root_by_macos() { [ "$(/usr/bin/perl -e 'alarm 60; exec @ARGV' /usr/bin/osascript -e 'do shell script "id -u" with administrator privileges' 2>&1 </dev/null)" = 0 ]; }
-# The sign ends itself, as the app does when it has shown that all is gone.
-sign_ends() { launchctl bootout "gui/$number/io.iogrid.statusbar" 2>/dev/null || true; }
+# Nobody is here to give a password: where macOS asks for one, that is no answer about ioGrid.
+root_by_macos() { [ "$(patience=60 by_macos /usr/bin/id -u)" = 0 ]; }
+# The sign ends itself, as the app does when it has shown that all is gone, and takes its settings along: as long as it runs it
+# writes them again.
+sign_ends() {
+    launchctl bootout "gui/$number/io.iogrid.statusbar" 2>/dev/null || true
+    defaults delete org.iogrid.statusbar 2>/dev/null || true
+    rm -f "$HOME/Library/Preferences/org.iogrid.statusbar.plist"
+}
+# What macOS has written down about programs of ours that ended by a fault.
+faults() {
+    sudo find "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports -iname '*iogrid*' -newer "$made/before" 2>/dev/null || true
+}
 
 part "make it"
 rm -rf "$made"
@@ -221,7 +246,8 @@ part "something took a day to come"
 sudo -u _iogrid mkdir -p "$state/ai/models/trial" "$state/tart/vms/iogridd-image-trial"
 for file in "${downloads[@]}"; do sudo -u _iogrid dd if=/dev/urandom of="$file" bs=1m count=40 2>/dev/null; done
 for file in config.json nvram.bin; do sudo -u _iogrid touch "$state/tart/vms/iogridd-image-trial/$file"; done
-echo '{"xcode":"26.0","gb":1}' | sudo -u _iogrid tee "$state/tart/vms/iogridd-image-trial/iogrid.json" >/dev/null
+# As one that was made here: without that, or with an Xcode that the catalogue does not have, no build could start with it.
+echo '{"xcode":"26.6","build":"17G1","gb":1}' | sudo -u _iogrid tee "$state/tart/vms/iogridd-image-trial/iogrid.json" >/dev/null
 sudo stat -f '%i %z %N' "${downloads[@]}" >"$made/downloads"
 sudo shasum -a 256 "${downloads[@]}" >"$made/sums"
 keep=iphone,models
@@ -284,14 +310,23 @@ if [ "$keep" != iphone,models ]; then
 fi
 
 part "without a word nothing that took a day goes"
-by_macos=
-if root_by_macos; then by_macos=1; else skip "the removals as the app does it, by osascript: macOS gives no root here without a person"; fi
-remove() { if [ -n "$by_macos" ]; then as_the_app parts remove "$@"; else sudo "$P" parts remove "$@"; fi; }
+# A Mac of GitHub is thrown away after this, and nobody sits there: it gives root without a question.
+if [ "${GITHUB_ACTIONS:-}" = true ]; then sudo security authorizationdb write system.privilege.admin allow || true; fi
+as_app=
+if root_by_macos; then
+    as_app=1
+    echo "what this Mac lets osascript do, where others are asked: $(sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" \
+        "select service from access where client like '%osascript' and auth_value = 2" 2>&1 | tr '\n' ' ')"
+else
+    skip "the removals as the app does it, by osascript: macOS gives no root here without a person"
+    cat "$made/by-macos.out"
+fi
+remove() { if [ -n "$as_app" ]; then by_macos "$P" parts remove "$@"; else sudo "$P" parts remove "$@"; fi; }
 if answer=$(remove 2>&1); then code=0; else code=$?; fi
 echo "$answer"
-check "it has gone${by_macos:+, as the app does it}" is "$code" 0
+check "it has gone${as_app:+, as the app does it}" is "$code" 0
 sign_ends
-if [ -z "$by_macos" ]; then
+if [ -z "$as_app" ]; then
     check "the account of ioGrid is gone" not id _iogrid
 elif id _iogrid >/dev/null 2>&1; then
     echo "MEASURED by osascript the account _iogrid stays"
@@ -319,10 +354,15 @@ put "$small"
 check "the VPN answers" soon holds 'not a["whole"]["there"]'
 if answer=$(remove --forget 2>&1); then code=0; else code=$?; fi
 echo "$answer"
-check "it has gone${by_macos:+, as the app does it}" is "$code" 0
+check "it has gone${as_app:+, as the app does it}" is "$code" 0
 sign_ends
 check "what was downloaded too" not sudo test -e "$state"
 check "and its note" [ ! -e "$public" ]
+check "nothing of ioGrid has ended by a fault" [ -z "$(faults)" ]
+faults | while IFS= read -r report; do
+    echo "$report"
+    sudo head -c 6000 "$report"
+done
 left >"$made/after"
 check "nothing is left" diff "$made/before" "$made/after"
 

@@ -58,10 +58,10 @@ type pack struct {
 	identifier   string
 	// isOf says whether its program has answered "version" as the one of this version does.
 	isOf func(answer string, want release) bool
-	// further is asked before anything is taken out of it, and papers when everything is: for a package that no list of ours
+	// first is asked before anything else, and papers when everything is taken out of it: for a package that no list of ours
 	// names (whole.go).
-	further func(ctx context.Context, u *updates, file string) error
-	papers  func(folder string, want release) error
+	first  func(ctx context.Context, u *updates, file string) error
+	papers func(folder string, want release) error
 }
 
 var theVPN = pack{packageName, mostPackage, needed, payload, nextOne, nextApp, "io.iogrid.vpn",
@@ -337,17 +337,17 @@ func (u *updates) load(ctx context.Context, address, to string, most int64, tell
 // macOS and not by words. Then its version, which nothing else says: our own older package would pass all the rest. Nothing
 // but these two is ever taken out of it: codesign has not seen the rest.
 func (u *updates) unpack(ctx context.Context, p pack, file string, want release) error {
+	if p.first != nil {
+		if err := p.first(ctx, u, file); err != nil {
+			return err
+		}
+	}
 	words, code := hear(ctx, u.tool(pkgutil), "--check-signature", file)
 	if code < 0 {
 		return errors.New("macOS did not say whose the package is")
 	}
 	if code != 0 || !isFrom(u.team, words) {
 		return notOurs("the package is not signed by us. macOS says: " + whyNot(words))
-	}
-	if p.further != nil {
-		if err := p.further(ctx, u, file); err != nil {
-			return err
-		}
 	}
 	if words, code = hear(ctx, u.tool(pkgutil), "--expand-full", file, filepath.Join(u.folder, "new")); code != 0 {
 		return errors.New("it was not unpacked: " + whyNot(words))

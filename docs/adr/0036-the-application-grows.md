@@ -80,7 +80,8 @@ There it is one app, in Swift, that the person knows already from the top of his
 - **1, 2:** No panel. The app asks `iogrid-vpn parts`, which is the VPN's own program as the person himself, and only `parts add` and `parts remove` are root's, each once,
   behind macOS's question for the administrator. The VPN's service still installs nothing.
 - **3:** `parts add` takes no word at all. It fetches the package of exactly the version that it has itself, into a folder of root, and macOS says whose it is before anything of it is unpacked:
-  Apple's notarization, and our team. Then Apple's installer puts it in place. The signed list of ADR 0035 is not asked: it is for versions that come while nobody looks, and here a person has asked.
+  Apple's notarization, and our team. `spctl` is asked before `pkgutil`, because only it reads Apple's ticket in the package, and Apple may not answer at that minute (measured on a Mac).
+  Then Apple's installer puts it in place. The signed list of ADR 0035 is not asked: it is for versions that come while nobody looks, and here a person has asked.
 - **7:** Three more questions. `join` puts this Mac into an account, `sizes` says what could stay, and a yes to a part needs `agreed`.
 - **10:** No browser. The person is signed in to the app, so the app gets a pairing token for his account, good once and for half an hour. It goes over the standard input and the socket,
   and never stands on a command line or in a log. *Pattern: a one-time permission instead of a shared secret.*

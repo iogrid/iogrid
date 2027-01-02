@@ -73,7 +73,10 @@ func kindOf(err error) error {
 }
 
 // isAccepted: macOS would let a person install it. Where its owner has switched that question off, it says yes to everything
-// and adds so; then the signature and the yes of Apple count that pkgutil has read before.
+// and adds so; then the signature and the yes of Apple count that pkgutil reads next.
+//
+// It comes before pkgutil, because only this question makes macOS read Apple's ticket in the package. pkgutil asks Apple, and
+// where Apple does not answer it says no to ours as well, and macOS remembers that.
 func isAccepted(ctx context.Context, u *updates, file string) error {
 	words, code := hear(ctx, u.tool(spctl), "--assess", "--type", "install", "-vv", file)
 	if code < 0 {
