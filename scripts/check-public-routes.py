@@ -357,9 +357,9 @@ def too_open(rule, service):
 
 
 def of_a_customer(rule):
-    """What a Traefik rule lets through of what is a customer's own: to his program, to his Mac, about his month of the VPN and the end of his number. An example of each for each host."""
+    """What a Traefik rule lets through of what is a customer's own: to his program, to his Mac, about his month of the VPN, the end of his number and his way home. An example of each for each host."""
     named = {h.lower() for name, given in read(rule)[0] if name == "Host" for h in given}
-    for theirs in ("^/v1/programs/[^/]+/http", "^/v1/sign-in-help/", "^/v1/vpn/months", "^/v1/vpn/customers/[^/]+/plan", "^/v1/vpn/forget"):
+    for theirs in ("^/v1/programs/[^/]+/http", "^/v1/sign-in-help/", "^/v1/vpn/months", "^/v1/vpn/customers/[^/]+/plan", "^/v1/vpn/forget", "^/v1/vpn/way", "^/v1/vpn/devices"):
         for h in sorted(named | {"any.other.host"}):
             if path := beyond(lambda takes: takes(theirs) and matches(rule, h, takes), [*paths_in(rule), theirs], []):
                 yield h + path

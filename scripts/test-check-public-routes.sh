@@ -267,6 +267,9 @@ of_vpn fail "who is taken off a month, written down" 'lets the edge write down a
 of_vpn fail "what a customer has, beside his connections" 'lets the edge write down api.iogrid.org/v1/vpn/customers/a/plan' "$api"' && PathRegexp(`^/v1/vpn/customers/[^/]+/(plan|sessions)$`)'
 of_vpn pass "his connections alone" ", 0 wrong" "$api"' && PathRegexp(`^/v1/vpn/customers/[^/]+/sessions$`)'
 of_vpn fail "whose number is deleted, written down" 'lets the edge write down api.iogrid.org/v1/vpn/forget' "$api"' && Path(`/v1/vpn/forget`)'
+of_vpn pass "the way home that the edge does not write down" ", 0 wrong" "$api"' && (Path(`/v1/vpn/way`) || Path(`/v1/vpn/devices`))' "$silent"
+of_vpn fail "the way home, written down" 'lets the edge write down api.iogrid.org/v1/vpn/way' "$api"' && (Path(`/v1/vpn/way`) || Path(`/v1/vpn/devices`))'
+of_vpn fail "a device that joins, written down" 'lets the edge write down api.iogrid.org/v1/vpn/devices' "$api"' && Path(`/v1/vpn/devices`)' 'observability: {accessLogs: false},'
 written fail "a middleware that is in no file" "through late, which may change the path behind this check, or is in no file" "$built"' && Path(`/v1/builds`)' '' late
 for both in 'rateLimit: {average: 10}=stripPrefix: {prefixes: [/v1]}' 'stripPrefix: {prefixes: [/v1]}=rateLimit: {average: 10}'; do
   written fail "two middlewares of one name, first ${both%%:*}" "leads to a service through late, which may change the path" \
