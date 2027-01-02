@@ -58,6 +58,11 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 	case "on":
 		flags.BoolVar(&isYes, "yes", false, "do not ask, also over ssh")
 	case "off", "month", "month-off", "version", "install":
+	case "guard": // the service starts it when it hands over to its next version
+		if err := flags.Parse(args[1:]); err != nil {
+			return true, err
+		}
+		return true, computer.Guard(os.Stdin, flags.Arg(0))
 	case "container":
 		return true, container(ctx, args)
 	case "serve":
