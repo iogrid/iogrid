@@ -68,7 +68,7 @@ func TestTheDirectWayIsInNoTrace(t *testing.T) {
 		}
 	}
 	const account = "/internal/v1/vpn/accounts/somebody"
-	for _, route := range []string{"GET /v1/vpn/way", "POST /v1/vpn/devices", "GET " + account + "/devices", "DELETE " + account} {
+	for _, route := range []string{"GET /v1/vpn/way", "POST /v1/vpn/devices", "GET " + account + "/devices", "DELETE " + account, "GET /internal/v1/vpn/way/computers"} {
 		method, path, _ := strings.Cut(route, " ")
 		if code, err := ask(method, path); err != nil || code == http.StatusNotFound {
 			t.Errorf("%s: %d, %v", route, code, err)
@@ -145,6 +145,7 @@ func TestTheDirectWayIsOffUntilItIsSwitchedOn(t *testing.T) {
 		{"VPN_HOMES", "yes", "neither on nor off"},
 		{"VPN_HOMES", "on", "VPN_DIRECT must be on as well"},
 		{"VPN_HOMES_OF", "ann", "is no account"},
+		{"VPN_WAY_PASS_KEYS", "program-gateway", "is no address of keys"},
 	} {
 		t.Run(wrong.name, func(t *testing.T) {
 			t.Setenv(wrong.name, wrong.value)
@@ -153,6 +154,21 @@ func TestTheDirectWayIsOffUntilItIsSwitchedOn(t *testing.T) {
 			}
 		})
 	}
+	// With keys for passes only computers and customers' doors come in, and a device hears what it hears without them.
+	t.Setenv("VPN_WAY_PASS_KEYS", "http://127.0.0.1:1/v1/direct/keys")
+	for route, want := range map[string]int{"GET /v1/vpn/way": http.StatusUnauthorized, "GET /internal/v1/vpn/way/computers": http.StatusUnauthorized,
+		"GET /internal/v1/vpn/way/carriers": http.StatusUnauthorized, "DELETE " + account: http.StatusUnauthorized,
+		"POST /v1/vpn/devices": http.StatusNotFound, "GET " + account + "/devices": http.StatusNotFound} {
+		method, path, _ := strings.Cut(route, " ")
+		if got := code(method, path); got != want {
+			t.Errorf("only doors: %s: %d", route, got)
+		}
+	}
+	prometheus.DefaultRegisterer = prometheus.NewRegistry()
+	if _, _, err := buildDirect(nil, token, nil, slog.Default()); err == nil || !strings.Contains(err.Error(), "must be set") {
+		t.Errorf("doors without a database: %v", err)
+	}
+	t.Setenv("VPN_WAY_PASS_KEYS", "")
 	t.Setenv("VPN_DIRECT", "on")
 	prometheus.DefaultRegisterer = prometheus.NewRegistry()
 	if _, homes, err := buildDirect(pool, token, nil, slog.Default()); homes != nil || err != nil {

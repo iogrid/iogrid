@@ -23,10 +23,11 @@ import (
 // untraced are the beginnings of the paths of the direct way. A trace of them would tell from which internet address
 // somebody uses their VPN, when and for how long, and whose devices are looked at. Those of a paid month would stand
 // beside the trace of its payment, from the same address. And nothing says from where somebody had his number deleted.
-var untraced = []string{"/v1/vpn/months", "/v1/vpn/sessions/home", "/v1/vpn/customers/", "/v1/vpn/forget", "/v1/vpn/way", "/v1/vpn/devices", "/internal/v1/vpn/accounts/"}
+var untraced = []string{"/v1/vpn/months", "/v1/vpn/sessions/home", "/v1/vpn/customers/", "/v1/vpn/forget", "/v1/vpn/way", "/v1/vpn/devices", "/internal/v1/vpn/accounts/", "/internal/v1/vpn/way/"}
 
 // buildDirect returns the routes for the direct way between a person's own devices and their own computer
-// (docs/contracts/vpn-way-v1.md). While it is off, only the one is there that forgets a person who leaves.
+// (docs/contracts/vpn-way-v1.md), and between a customer's door and the computer that works for it (direct-v1.md). While
+// both are off, only the one is there that forgets a person who leaves.
 // At most one pod may have it on: the two ends of an introduction have to meet in one.
 //
 // homes is not nil when somebody can also go out through the home of somebody else (ADR 0033).
@@ -34,6 +35,8 @@ var untraced = []string{"/v1/vpn/months", "/v1/vpn/sessions/home", "/v1/vpn/cust
 //	VPN_DIRECT           on or off (default)
 //	VPN_HOMES            on or off (default); only together with VPN_DIRECT
 //	VPN_HOMES_OF         the accounts whose computers may be such a home, with commas; all: everybody's; empty: nobody's
+//	VPN_WAY_PASS_KEYS    the address of the keys that sign the passes of customers' doors; empty (default): there are no
+//	                     doors. It counts also while VPN_DIRECT is off, and then only computers and doors come in
 //	VPN_DIRECT_STUN      host:port with commas: the servers that tell an end its address outside. Two of them, on
 //	                     different addresses, else nobody sees what kind of router it is
 //	VPN_NOT_OFFERED_IN   countries, with commas, in place of the list in shared/ownhome
@@ -56,14 +59,22 @@ func buildDirect(pool *pgxpool.Pool, serviceToken string, computers *provideraut
 	if err != nil {
 		return nil, nil, fmt.Errorf("VPN_HOMES_OF: %w", err)
 	}
+	passKeys := os.Getenv("VPN_WAY_PASS_KEYS")
+	if passKeys != "" {
+		if cfg.Doors, err = way.Passes(passKeys); err != nil {
+			return nil, nil, fmt.Errorf("VPN_WAY_PASS_KEYS: %w", err)
+		}
+		cfg.Works = way.Works(providers, serviceToken)
+	}
 	switch v := os.Getenv("VPN_DIRECT"); {
 	case v != "on" && shared == "on":
 		return nil, nil, errors.New("VPN_HOMES is on: VPN_DIRECT must be on as well")
 	case v != "" && v != "off" && v != "on":
 		return nil, nil, fmt.Errorf("VPN_DIRECT=%q is neither on nor off", v)
-	case v == "on" && (pool == nil || providers == "" || serviceToken == ""):
-		return nil, nil, errors.New("VPN_DIRECT is on: DATABASE_URL, PROVIDERS_SVC_URL and IOGRID_SERVICE_TOKEN must be set")
-	case v == "on":
+	case (v == "on" || passKeys != "") && (pool == nil || providers == "" || serviceToken == ""):
+		return nil, nil, errors.New("VPN_DIRECT is on or VPN_WAY_PASS_KEYS is set: DATABASE_URL, PROVIDERS_SVC_URL and IOGRID_SERVICE_TOKEN must be set")
+	case v == "on" || passKeys != "":
+		cfg.OnlyDoors = v != "on"
 		for server := range strings.SplitSeq(os.Getenv("VPN_DIRECT_STUN"), ",") {
 			if server = strings.TrimSpace(server); server != "" {
 				cfg.STUN = append(cfg.STUN, server)
