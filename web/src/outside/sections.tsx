@@ -68,7 +68,7 @@ export const WhatWorksToday = ({ page }: { page?: boolean }) => (
       <div>
         <Title page={page}>What works today</Title>
         <Rows>
-          <Row mark="in" title={`The VPN on your ${all(["iPhone", macVpnDownloadUrl() && "Mac", windowsVpnDownloadUrl() && "Windows PC", androidVpnDownloadUrl() && "Android phone", "Linux"])}`} more={`Online from another country. ${VPN.freeGB} GB a month are free on each device.`}>
+          <Row mark="in" title={`The VPN on your ${all(["iPhone", macVpnDownloadUrl() && "Mac", windowsVpnDownloadUrl() && "Windows PC", androidVpnDownloadUrl() && "Android phone", "Linux"])}`} more={`Online from another country. Your first ${VPN.freeGB} GB are free.`}>
             {page ? (
               <Link className="txt" href={VPN.page as Route}>
                 See it

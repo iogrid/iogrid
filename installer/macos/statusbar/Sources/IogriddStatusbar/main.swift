@@ -10,9 +10,8 @@
 // then ends this app. launchd starts the app again at the next login, and the service when the
 // Mac starts.
 //
-// A Mac can have the VPN too, or the VPN alone: two packages bring this same app. Where the VPN is, a click opens
-// the panel with its switch (Panel.swift), and below it stand the lines of the menu, if iogridd is there. Where it
-// is not, the menu opens as ever.
+// A Mac can have the VPN too, or the VPN alone: two packages bring this same app. Where the VPN is, ioGrid has a window
+// (Window.swift), and a click on the sign opens the quick switch (Panel.swift). Where it is not, the menu opens as ever.
 //
 // NSStatusItem and NSMenu are used on the main thread only. The socket (IPC.swift) is asked on
 // a queue of its own, so a service that hangs does not freeze the menu.
@@ -37,6 +36,7 @@ private enum Connection {
     case stopped
 }
 
+@MainActor
 final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var changedItem: NSMenuItem!
@@ -55,17 +55,38 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
     private var question: Question?
     private var menu: NSMenu!
     private let vpn = VPN(kept: .standard)
-    private let today = Today()
-    private lazy var panel: PanelHost = PanelHost { [unowned self] in
-        Panel(vpn: vpn, today: today, ways: PanelWays(
-            earn: { NSWorkspace.shared.open(URL(string: "https://iogrid.org/providers")!); self.panel.close() },
-            signIn: { NSWorkspace.shared.open(VPNTrouble.signInPage); self.panel.close() },
-            press: { item in
-                self.panel.close()
-                if let action = item.action { NSApp.sendAction(action, to: item.target, from: item) }
-            },
-            more: { [unowned self] in self.more() }))
+    private let note = Note()
+    private lazy var account: Account = Account(vpn: vpn)
+    private let parts = Parts()
+    private lazy var ways: PanelWays = PanelWays(
+        open: { [unowned self] page in
+            self.panel.close()
+            self.window.open(page)
+        },
+        signIn: { [unowned self] in
+            NSWorkspace.shared.open(VPNTrouble.signInPage)
+            self.panel.close()
+        },
+        more: { [unowned self] in self.more() })
+    private lazy var panel: PanelHost = PanelHost { [unowned self] in Panel(vpn: vpn, account: account, note: note, ways: ways) }
+    private lazy var window: MainWindow = MainWindow(vpn: vpn, account: account, parts: parts, ways: ways)
+    /// Either of the two is open.
+    private var looks = (panel: false, window: false) {
+        didSet {
+            let isOpen = looks.panel || looks.window
+            guard isOpen != vpn.isOpen else { return }
+            vpn.isOpen = isOpen
+            guard isOpen else { return }
+            Task {
+                await parts.look()
+                show()
+                await account.settle()
+                await account.look()
+            }
+        }
     }
+    /// Everything has been said and done before the end.
+    private var isLeaving = false
     private var hasVPN = false
     /// The whole ioGrid, not only the VPN. The same path as in daemon/crates/platform-mac/src/service.rs.
     private var isWhole = true
@@ -95,22 +116,37 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         }
 
         menu = buildMenu()
+        NSApp.mainMenu = MainMenu.make(for: self, about: #selector(showAboutPanel(_:)), uninstall: #selector(uninstall(_:)))
+        NSApp.applicationIconImage = Icon.image
         panel.turned = { [unowned self] isOpen in
-            vpn.isOpen = isOpen
+            looks.panel = isOpen
             if isWhole { isOpen ? look() : hasSeen() }
         }
-        vpn.changed = { [unowned self] in show() }
+        window.turned = { [unowned self] in looks.window = $0 }
+        window.gone = { [unowned self] in
+            statusItem.isVisible = false
+            panel.close()
+            vpn.isThere = false
+        }
+        window.quit = { NSApp.terminate(nil) }
+        note.press = { [unowned self] in follow($0) }
+        vpn.changed = { [unowned self] in
+            account.follow()
+            window.openIfWasOn()
+            show()
+        }
         arrange()
         openOnce()
         // The page in the browser connects this Mac, and nobody tells this app.
         Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
-            self?.arrange()
+            Task { @MainActor [weak self] in self?.arrange() }
         }
         question = Question(service: service)
     }
 
     /// What is on this Mac can change while this runs: one of the two packages comes or goes.
     private func arrange() {
+        guard !window.isGone else { return }
         hasVPN = VPNService.isThere
         isWhole = !hasVPN || FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/org.iogrid.daemon.plist")
         // With a menu of its own the sign opens that, and without one it calls `turnPanel`.
@@ -126,32 +162,91 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         if let button = statusItem.button, hasVPN { panel.toggle(at: button) }
     }
 
-    /// Whoever has just installed the VPN sees where it is.
+    /// Whoever has just installed ioGrid, or opens it in the Finder, wants to see it. At each login launchd starts it, and
+    /// then only the sign comes.
     private func openOnce() {
-        guard hasVPN, !isWhole, !UserDefaults.standard.bool(forKey: "opened") else { return }
-        UserDefaults.standard.set(true, forKey: "opened")
-        // The sign needs a moment to get its place.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            if let self, let button = self.statusItem.button { self.panel.open(at: button) }
-        }
+        guard hasVPN else { return }
+        let isNew = !isWhole && !UserDefaults.standard.bool(forKey: "opened")
+        let isByHand = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] != "io.iogrid.statusbar"
+        if isNew { UserDefaults.standard.set(true, forKey: "opened") }
+        if isNew || isByHand { window.open() }
     }
 
-    /// Somebody opens the app in the Finder while it runs.
+    /// Somebody opens the app in the Finder, or clicks it in the Dock, while it runs.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if let button = statusItem.button, hasVPN { panel.open(at: button) }
+        if hasVPN { window.open() }
         return false
     }
 
     private func more() {
         let menu = NSMenu()
-        menu.addItem(withTitle: "Remove the VPN from this Mac…", action: #selector(removeVPN(_:)), keyEquivalent: "").target = self
-        // On a Mac with the whole ioGrid that stands below.
-        if !isWhole { menu.addItem(withTitle: "Quit", action: #selector(quitVPN(_:)), keyEquivalent: "q").target = self }
+        func add(_ title: String, _ action: Selector, _ key: String = "") { menu.addItem(withTitle: title, action: action, keyEquivalent: key).target = self }
+        add("Open ioGrid", #selector(openWindow(_:)))
+        // The app on the iPhone sends people to exactly this name.
+        if isWhole, hasPage, machine?.isEmpty == false { add("Help with signing in…", #selector(openHelp(_:))) }
+        add("About ioGrid", #selector(showAboutPanel(_:)))
+        menu.addItem(.separator())
+        add("Uninstall ioGrid…", #selector(uninstall(_:)))
+        add("Quit ioGrid", #selector(quitAll(_:)), "q")
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
-    @objc private func quitVPN(_ sender: Any?) {
-        if canLeaveVPN() { NSApp.terminate(nil) }
+    @objc private func openWindow(_ sender: Any?) { ways.open(nil) }
+
+    @objc private func uninstall(_ sender: Any?) {
+        panel.close()
+        window.uninstall()
+    }
+
+    /// The uninstall leaves this app running, so that it can say that it is done. What launchd still knows of it goes here.
+    private func forgetJob() {
+        let it = Process()
+        it.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        it.arguments = ["bootout", "gui/\(getuid())/io.iogrid.statusbar"]
+        try? it.run()
+    }
+
+    /// The uninstall has deleted them, and this app has written them again since, because it was still running.
+    static func forgetSettings(of name: String) {
+        UserDefaults.standard.removePersistentDomain(forName: name)
+        CFPreferencesAppSynchronize(name as CFString)
+        try? FileManager.default.removeItem(at: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences/\(name).plist"))
+    }
+
+    @objc private func quitAll(_ sender: Any?) {
+        panel.close()
+        NSApp.terminate(nil)
+    }
+
+    /// The end of this app is the end of the whole ioGrid: nobody could switch it off without the sign.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if window.isGone {
+            Self.forgetSettings(of: Bundle.main.bundleIdentifier ?? "org.iogrid.statusbar")
+            forgetJob()
+            return .terminateNow
+        }
+        if window.removal?.isWorking == true { return .terminateCancel }
+        // Nobody is asked when he logs out or restarts the Mac.
+        let isEndOfSession = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) != nil
+        guard hasVPN, !isLeaving, !isEndOfSession else { return .terminateNow }
+        let isOn = vpn.status.map { $0.state == .on || $0.state == .connecting } ?? false
+        let isSharing = isWhole && machine?.dropFirst().isEmpty == false
+        if isOn || isSharing {
+            let alert = NSAlert()
+            alert.messageText = "Quit ioGrid?"
+            alert.informativeText = [isOn ? "The VPN goes off." : "", isSharing ? "Sharing stops until this Mac starts again." : ""].filter { !$0.isEmpty }.joined(separator: " ")
+            alert.addButton(withTitle: "Quit")
+            alert.addButton(withTitle: "Cancel")
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        }
+        guard canLeaveVPN() else { return .terminateCancel }
+        guard isWhole else { return .terminateNow }
+        stopService { [weak self] in
+            self?.isLeaving = true
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     /// Without its sign nobody could switch it off, so it ends with it, and the sign stays when that fails.
@@ -164,31 +259,6 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         alert.addButton(withTitle: "Quit anyway")
         NSApp.activate(ignoringOtherApps: true)
         return alert.runModal() == .alertSecondButtonReturn
-    }
-
-    @objc private func removeVPN(_ sender: Any?) {
-        panel.close()
-        let alert = NSAlert()
-        alert.messageText = "Remove the VPN from this Mac?"
-        alert.informativeText = "This Mac goes back to its own connection. Only its number stays here: a month that is paid now goes on when you install the VPN again. For a later one you enter its code again. The device that paid shows it."
-        alert.addButton(withTitle: "Remove")
-        alert.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let script = Process()
-        script.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        script.arguments = ["-e", VPNService.removal]
-        let errors = Pipe()
-        script.standardError = errors
-        script.terminationHandler = { script in
-            let said = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            DispatchQueue.main.async { [weak self] in
-                // -128: he has changed his mind.
-                if script.terminationStatus != 0, !said.contains("(-128)") { Self.say("The VPN is still there", said) }
-                self?.arrange()
-            }
-        }
-        do { try script.run() } catch { Self.say("The VPN is still there", error.localizedDescription) }
     }
 
     private func buildMenu() -> NSMenu {
@@ -269,7 +339,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
     /// Put the state into the menu, and next to the icon as long as something is left to do.
     private func show() {
         guard isWhole else {
-            today.show(NSMenu())
+            note.show([])
             return showSign("")
         }
         let (words, canOpen) = { () -> (String, Bool) in
@@ -309,8 +379,13 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
 
         var beside = changed ? "Changed" : update?.can == true ? "Update" : ""
         if case .missing = connection { beside = "Connect" }
+        if hasVPN {
+            // There the window connects this Mac.
+            if case .missing = connection { beside = "" }
+            note.show(Note.lines(isIn: self.account.isSignedIn, isOld: vpn.isOld, parts: parts, others: IogriddIPC.forOthers(machine), isChanged: changed,
+                                 update: update?.can == true ? update?.version : nil))
+        }
         showSign(beside)
-        today.show(menu)
     }
 
     /// Ask the service whether this Mac is connected.
@@ -351,6 +426,35 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
     private func hasSeen() {
         if let machine = machine { seen = machine }
         show()
+    }
+
+    /// Somebody has clicked a line of the panel.
+    private func follow(_ way: Note.Way) {
+        switch way {
+        case .window: ways.open(nil)
+        case .mac: ways.open(.mac)
+        case .pages: openPages()
+        case .update: takeUpdate(nil)
+        case .vpn:
+            NSWorkspace.shared.open(URL(string: "https://iogrid.org/vpn")!)
+            panel.close()
+        }
+    }
+
+    /// Where what is on goes off without the page "This Mac".
+    private func openPages() {
+        let on = IogriddIPC.services.filter { IogriddIPC.forOthers(machine).contains($0.0) }
+        let here = on.filter { IogriddIPC.onThisMac.contains($0.0) }, there = on.filter { !IogriddIPC.onThisMac.contains($0.0) }
+        guard !here.isEmpty, !there.isEmpty else {
+            panel.close()
+            return here.isEmpty ? openPage(nil) : openWhat(nil)
+        }
+        let menu = NSMenu()
+        for (services, action) in [(there, #selector(openPage(_:))), (here, #selector(openWhat(_:)))] {
+            let names = services.map { $0.1 }.joined(separator: ", ")
+            menu.addItem(withTitle: "For others: \(names)…", action: action, keyEquivalent: "").target = self
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
     @objc private func openPage(_ sender: Any?) {
@@ -417,27 +521,30 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
 
     @objc private func showAboutPanel(_ sender: Any?) {
         NSApp.activate(ignoringOtherApps: true)
-        NSApp.orderFrontStandardAboutPanel(sender)
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "ioGrid", .applicationIcon: Icon.image])
     }
 
     @objc private func quitDaemon(_ sender: Any?) {
-        guard !hasVPN || canLeaveVPN() else { return }
+        // Also without an answer: whoever clicks this wants it gone.
+        stopService { NSApp.terminate(nil) }
+    }
+
+    private func stopService(_ then: @escaping () -> Void) {
         service.async {
             // Into the log of the LaunchAgent.
             switch IogriddIPC.ask("quit") {
             case .success: fputs("[iogridd-statusbar] iogridd stops\n", stderr)
             case .failure(let why): fputs("[iogridd-statusbar] iogridd was not stopped: \(why)\n", stderr)
             }
-            // Also without an answer: whoever clicks this wants it gone.
-            DispatchQueue.main.async { NSApp.terminate(nil) }
+            DispatchQueue.main.async(execute: then)
         }
     }
 }
 
 let app = NSApplication.shared
-let delegate = IogriddStatusbarAppDelegate()
+let delegate = MainActor.assumeIsolated { IogriddStatusbarAppDelegate() }
 app.delegate = delegate
-// Accessory activation policy: menu-bar item, no Dock icon, no app
-// switcher entry. Same as `LSUIElement` in Info.plist.
+// Without a window only the sign at the top of the screen: no Dock icon, no app switcher entry. Same as `LSUIElement`
+// in Info.plist.
 app.setActivationPolicy(.accessory)
 app.run()

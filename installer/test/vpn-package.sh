@@ -5,8 +5,10 @@
 #
 #   vpn-package.sh [address of a release that has iogrid.pkg and iogridd for both kinds of Mac]
 #
-# ARM64 and AMD64 are the files of the real iogrid-vpn, with their whole paths. Then the way out of this Mac has to
-# change too, and the menu is tried with it. Without them the package carries the stand-in.
+# ARM64 and AMD64 are the files of the real iogrid-vpn, with their whole paths. Without them the package carries the
+# stand-in, which switches for everybody. The real one switches only for who has signed in: SIGN_IN is a file with the line
+# that the app then sends, {"do":"sign-in",...}. With it the way out of this Mac has to change too, and the menu is tried
+# with it. There is a key in that file, so nothing here prints it or names it in a command.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 release=${1:-https://github.com/iogrid/iogrid/releases/download/provider-v0.1.21}
@@ -43,6 +45,10 @@ goes_out_elsewhere() {
 }
 # One line to the service, and its answer, as the menu does it.
 says() { printf '{"do":"%s"}\n' "$1" | nc -U -w 3 /var/run/iogrid-vpn.sock; }
+is_real=${ARM64:-}
+goes_on=1
+[ -z "$is_real" ] || [ -n "${SIGN_IN:-}" ] || goes_on=
+signs_in() { [ -z "${SIGN_IN:-}" ] || nc -U -w 3 /var/run/iogrid-vpn.sock <"$SIGN_IN" | grep -q '"signed_in" *: *true'; }
 state_is() { says status 2>/dev/null | grep -q "\"state\" *: *\"$1\""; }
 sign_runs() { launchctl print "gui/$number/io.iogrid.statusbar" 2>/dev/null | grep -q 'state = running'; }
 vpn_runs() { sudo launchctl print system/io.iogrid.vpn 2>/dev/null | grep -q 'state = running'; }
@@ -104,15 +110,22 @@ check "the script for its end too" [ "$(stat -f %Su:%Lp "$folder/uninstall")" = 
 check "nothing of the package lies around" [ ! -e "$folder/package" ]
 ls -ld /Library/PrivilegedHelperTools "/Library/Application Support" /usr/local "$folder" "$app"
 check "its panel has opened once" soon has_opened
-if [ -n "${ARM64:-}" ]; then
+if [ -n "$is_real" ]; then
+    says on | grep -q '"signed_out"' && asks=0 || asks=1
+    check "nobody switches it on before they have signed in" [ "$asks" = 0 ]
+fi
+check "a person signs in" signs_in
+if [ -n "$is_real" ] && [ -n "$goes_on" ]; then
     mkdir -p build/pictures
     check "the menu switches it: on, another place, off" env REAL=1 PICTURES="$PWD/build/pictures" \
         swift test --package-path installer/macos/statusbar --filter testTheRealService
     check "then this Mac goes out as before" goes_out_at_home
 fi
-says on
-check "it goes on" soon state_is on || says status
-if [ -n "${ARM64:-}" ]; then check "a website sees another address" goes_out_elsewhere; fi
+if [ -n "$goes_on" ]; then
+    says on
+    check "it goes on" soon state_is on
+fi
+if [ -n "$is_real" ] && [ -n "$goes_on" ]; then check "a website sees another address" goes_out_elsewhere; fi
 check "the sign is still there" sign_runs
 
 part "the same once more, as an update"
@@ -124,7 +137,7 @@ says on
 
 part "an update that macOS does not let start"
 sudo launchctl disable system/io.iogrid.vpn
-if [ -n "${ARM64:-}" ]; then
+if [ -n "$is_real" ] && [ -n "$goes_on" ]; then
     # Nor does the old one end as it should, so its rules are still in the firewall.
     check "the VPN is on" soon state_is on
     sudo pkill -STOP -f 'io.iogrid.vpn serve'
@@ -133,7 +146,7 @@ sudo installer -pkg installer/macos/vpn/dist/iogrid-vpn.pkg -target / && failed=
 check "the installer says that it has failed" [ "$failed" = 1 ]
 check "and that the VPN does not run now" grep -q 'iogrid-vpn. The VPN does not run now' /var/log/install.log
 check "so it is" not vpn_runs
-if [ -n "${ARM64:-}" ]; then
+if [ -n "$is_real" ] && [ -n "$goes_on" ]; then
     check "and this Mac goes out as before" goes_out_at_home
     check "as it has said" grep -q 'this computer is on its own connection' /var/log/install.log
 fi

@@ -44,8 +44,7 @@ describe("the VPN of a Mac that fetches its next version itself", () => {
     vi.stubEnv("IOGRID_MAC_VPN_UPDATES_ITSELF", "true");
     const page = shown(<MacSteps />);
     expect(page).toHaveTextContent("New versions come by themselves");
-    expect(page).toHaveTextContent("The menu shows its number beside “ioGrid VPN”.");
-    expect(page).toHaveTextContent("If there is no number, yours is an older one: download the package and open it over the old one, this one time.");
+    expect(page).toHaveTextContent("Is yours still called “ioGrid VPN”? Download the package and open it over the old one, this one time.");
   });
 });
 
