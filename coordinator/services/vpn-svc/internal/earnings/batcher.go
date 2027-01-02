@@ -219,9 +219,10 @@ func buildEvent(s *store.Session) Event {
 		providerID = s.CurrentProvider.String()
 	}
 	// A customer who is only the number of a phone stays in this service, and the connection stands in his place: nobody asks
-	// billing-svc what he has used, and a message that waits there would bring him back after he was deleted.
+	// billing-svc what he has used, and a message that waits there would bring him back after he was deleted. What a
+	// signed-in device uses is in the books there by the day: when each connection ended is nothing for them to keep.
 	workspace := s.CustomerID
-	if store.IsNumber(workspace) {
+	if store.IsNumber(workspace) || s.KeyID.Valid {
 		workspace = s.ID
 	}
 	return Event{

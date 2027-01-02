@@ -112,6 +112,8 @@ func Mount(deps Deps) func(chi.Router) {
 	pairingLimiter := ratelimit.NewPer(10, time.Hour)
 	// Whoever guesses the code of a program that waits has so many tries. One yes takes two calls.
 	connectLimiter := ratelimit.NewPer(20, 10*time.Minute)
+	// Keys of the VPN, one for each device that somebody signs in.
+	deviceLimiter := ratelimit.NewPer(20, time.Hour)
 	// The proofs of Ping, on each replica: many phones may share the address of one carrier, and
 	// one ask needs one proof, or a few when an answer was lost.
 	proofsOfCaller, proofsOfAsk := ratelimit.NewPer(60, 10*time.Minute), ratelimit.NewPer(10, time.Minute)
@@ -519,6 +521,7 @@ func Mount(deps Deps) func(chi.Router) {
 				// payload) straight to the browser.
 				r.Get("/config-for-platform", api.GetVPNConfigForPlatform)
 				api.MountVPNHome(r)
+				api.MountVPNAccount(r, ratelimit.PerUser(deviceLimiter))
 			})
 		})
 	}

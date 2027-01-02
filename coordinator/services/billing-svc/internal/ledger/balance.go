@@ -22,7 +22,7 @@ type Balance struct {
 type Line struct {
 	ID      int64
 	At      time.Time
-	Kind    string     // grant, topup, takeback, refund, close: what a build used, storage, earned, vpn, or send and send_back
+	Kind    string     // grant, topup, takeback, refund, close: what a build used, storage, earned, vpn, vpn_gb: the VPN of one day, or send and send_back
 	Amount  int64      // less than nothing for what went out
 	Minutes int        // of a build, a phone or a program
 	GB      int        // of storage: so much was kept for a phone on that day
@@ -77,10 +77,13 @@ func (l *Ledger) Balance(ctx context.Context, workspace uuid.UUID) (Balance, err
 			  LEFT JOIN wallet_send s ON s.id = CASE WHEN e.kind IN ('send', 'send_back') THEN e.reference::uuid END
 			  LEFT JOIN owner_payout p ON p.id = s.payout_id
 			 WHERE e.id IN ((SELECT id FROM credit_entry
-			                  WHERE workspace_id = $1 AND available + reserved <> 0 AND kind NOT IN ('storage', 'earned') ORDER BY id DESC LIMIT 50)
+			                  WHERE workspace_id = $1 AND available + reserved <> 0 AND kind NOT IN ('storage', 'earned', 'vpn_gb') ORDER BY id DESC LIMIT 50)
 			                UNION ALL -- the data of a few phones, day after day, would push out what he bought
 			                (SELECT id FROM credit_entry
-			                  WHERE workspace_id = $1 AND kind = 'storage' ORDER BY id DESC LIMIT 50))
+			                  WHERE workspace_id = $1 AND kind = 'storage' ORDER BY id DESC LIMIT 50)
+			                UNION ALL -- and so would the VPN
+			                (SELECT id FROM credit_entry
+			                  WHERE workspace_id = $1 AND kind = 'vpn_gb' ORDER BY id DESC LIMIT 50))
 			UNION ALL -- what he earned comes in many times a day: one line for a day
 			SELECT d.id, d.at, 'earned', d.amount, 0, 0, false, false, NULL, '', '', NULL, '', n.builds, n.phones, false, n.programs, n.ai
 			  FROM (SELECT max(id) AS id, max(created_at) AS at, sum(available)::bigint AS amount, array_agg(reference::uuid) AS credits

@@ -14,6 +14,7 @@ const ConnectionsKnownFor = 31 * 24 * time.Hour
 // ForgetConnections deletes what the use of the VPN says about connections that ended long ago. How much a computer has
 // passed on stands in vpn-svc, without the customer. A connection with a price stays, for what its computer has passed
 // on, with its own number in place of the customer and with the day: every connection of more than some megabytes has one.
+// How much is counted of a connection that is paid by the gigabyte goes too.
 func (s *Store) ForgetConnections(ctx context.Context) (n int64, err error) {
 	err = s.pool.QueryRow(ctx, `
 		WITH old AS (
@@ -25,8 +26,10 @@ func (s *Store) ForgetConnections(ctx context.Context) (n int64, err error) {
 		), nobody AS (
 			UPDATE usage_event u SET workspace_id = workload_id, recorded_at = date_trunc($3, recorded_at, $4)
 			  FROM old WHERE u.id = old.id AND NOT old.free RETURNING 1
+		), counted AS (
+			DELETE FROM vpn_use WHERE day < ((now() - $2::interval) AT TIME ZONE 'UTC')::date RETURNING 1
 		)
-		SELECT (SELECT count(*) FROM gone) + (SELECT count(*) FROM nobody)`,
+		SELECT (SELECT count(*) FROM gone) + (SELECT count(*) FROM nobody) + (SELECT count(*) FROM counted)`,
 		"BANDWIDTH_VPN", ConnectionsKnownFor, "day", "UTC").Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("forget the connections: %w", err)

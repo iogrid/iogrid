@@ -71,6 +71,23 @@ func (s *Services) FirstWorkspace(ctx context.Context, owner uuid.UUID) (uuid.UU
 	return workspace.UUID, nil
 }
 
+// Mailbox returns the fingerprint of the mailbox that a person signs in with, or "" for somebody who has none.
+func (s *Services) Mailbox(ctx context.Context, person uuid.UUID) (string, error) {
+	if s.identity == "" {
+		return "", errors.New("IDENTITY_SVC_URL is not set")
+	}
+	var answer struct {
+		Mailbox *string `json:"mailbox"`
+	}
+	if err := get(ctx, s.askIdentity, s.identity+"/internal/v1/users/"+person.String()+"/mailbox", &answer); err != nil {
+		return "", fmt.Errorf("ask identity-svc for a mailbox: %w", err)
+	}
+	if answer.Mailbox == nil {
+		return "", errors.New("identity-svc did not say which mailbox a person has")
+	}
+	return *answer.Mailbox, nil
+}
+
 // GoodMac says whether what a Mac earned goes into its owner's balance: all of it, or what it had begun to earn by a
 // time, or with the zero time nothing.
 func (s *Services) GoodMac(ctx context.Context, mac uuid.UUID) (all bool, until time.Time, err error) {

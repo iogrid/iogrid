@@ -333,8 +333,8 @@ Each container with `--network container:vpn --cap-drop NET_RAW` in its command 
 - **A paid month:** `docker exec -it vpn iogrid-vpn month` asks for its code. Where nobody can type it, it is a file:
   `-v "$PWD/month:/run/secrets/iogrid-vpn-month:ro"`, which the account 10001 has to be allowed to read. In the environment the program refuses it.
 - **The volume `iogrid-vpn`** has the number that the free amount and a paid month belong to, and a newer program.
-- **New versions** come by themselves, and the one of the image stays for the day when a new one does not work. The others keep their
-  network meanwhile. The certificates are renewed with a newer file, as above, and a new container.
+- **New versions** come by themselves: once a day it asks GitHub, outside the tunnel. The one of the image stays for the day when a new
+  one does not work. The others keep their network meanwhile. The certificates are renewed with a newer file, as above, and a new container.
 - **A new container of the VPN** is only for such a newer file, for a port, or for a month as a file. The others need new ones then, too,
   and they go first: `docker rm -f my-app`, then `docker rm -f vpn`. Now start the VPN with its command as you want it, and the others
   with theirs. The volume keeps the number, the month, and the country unless the command has another one than before. In Docker with a

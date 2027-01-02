@@ -85,7 +85,8 @@ func (a *API) CreateAPIKey(w http.ResponseWriter, r *http.Request) {
 }
 
 // ListAPIKeys returns every key for a workspace (plaintexts stripped). "no_maker" marks one from before
-// ioGrid wrote down who makes a key: it does not end when its maker goes.
+// ioGrid wrote down who makes a key: it does not end when its maker goes. The devices that the owner has signed in for the
+// VPN are not among them: a team sees the keys of its work, and not what its owner has at home.
 //
 //	GET /api/v1/customer/api-keys?workspace_id=<UUID>
 func (a *API) ListAPIKeys(w http.ResponseWriter, r *http.Request) {
@@ -105,6 +106,7 @@ func (a *API) ListAPIKeys(w http.ResponseWriter, r *http.Request) {
 		writeFault(w, r, err)
 		return
 	}
+	keys = slices.DeleteFunc(keys, func(k APIKey) bool { return k.Scope == scopeVPN })
 	var made struct {
 		Keys []uuid.UUID `json:"keys"`
 	}

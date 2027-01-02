@@ -137,6 +137,8 @@ export const NO: Record<string, string> = {
   no_peer: "no computer was there",
   no_kind: "no computer of the kind that was asked for was there",
   share_used: "the free share of the month was used up",
+  balance_empty: "the balance of somebody signed in was empty",
+  account_frozen: "we have stopped the account",
   too_many_new: "too many new numbers came from the same network at once",
   network_stopped: "we have stopped new free numbers from the network",
   internal_error: "a fault of ours",

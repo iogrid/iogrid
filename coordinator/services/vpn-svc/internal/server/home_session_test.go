@@ -58,7 +58,7 @@ func bootHomes(t *testing.T, m *madeUpHomes) (url string, customer uuid.UUID, st
 		keyOne: {customer.String(), customer.String(), "SUBSCRIPTION_TIER_UNSPECIFIED"},
 		keyTwo: {"w", "no uuid", "SUBSCRIPTION_TIER_UNSPECIFIED"},
 	}}
-	access := Access{ServiceToken: svcToken, Customers: v}
+	access := Access{ServiceToken: svcToken, Customers: v, IsExit: anyExit}
 	if m != nil {
 		access.Homes, access.OwnHome = m.homes(), m.ownHome
 	}

@@ -18,19 +18,7 @@ import (
 
 // A key for one thing is good for nothing else, and a service that does not say what it is for never takes it.
 func TestAKeyForOneThing(t *testing.T) {
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		t.Skip("DATABASE_URL is not set")
-	}
-	if err := shareddb.MigrateUpFS(t.Context(), dsn, store.Migrations, "migrations"); err != nil {
-		t.Fatal(err)
-	}
-	pool, err := pgxpool.New(t.Context(), dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
-	h := NewApiKeyHandler(store.New(pool))
+	h := keysOf(t)
 	workspace, person := &commonv1.UUID{Value: uuid.NewString()}, &commonv1.UUID{Value: uuid.NewString()}
 	create := func(scope string, by *commonv1.UUID) (*billingv1.CreateApiKeyResponse, error) {
 		resp, err := h.CreateApiKey(t.Context(), connect.NewRequest(&billingv1.CreateApiKeyRequest{WorkspaceId: workspace, Label: "a key", Scope: scope, UserId: by}))
@@ -117,4 +105,63 @@ func TestAKeyForOneThing(t *testing.T) {
 			t.Errorf("made by %s: %v", nobody, err)
 		}
 	}
+}
+
+// Somebody with many devices can list and end every one of them: page after page, each key once.
+func TestTheListOfKeysHasPages(t *testing.T) {
+	h, workspace := keysOf(t), &commonv1.UUID{Value: uuid.NewString()}
+	made := map[string]bool{}
+	for range 5 {
+		resp, err := h.CreateApiKey(t.Context(), connect.NewRequest(&billingv1.CreateApiKeyRequest{WorkspaceId: workspace, Label: "one",
+			Scope: "vpn", UserId: &commonv1.UUID{Value: uuid.NewString()}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		made[resp.Msg.GetApiKey().GetId().GetValue()] = true
+	}
+	page := func(size int32, token string) *billingv1.ListApiKeysResponse {
+		t.Helper()
+		resp, err := h.ListApiKeys(t.Context(), connect.NewRequest(&billingv1.ListApiKeysRequest{WorkspaceId: workspace,
+			Page: &commonv1.PageRequest{PageSize: size, PageToken: token}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.Msg
+	}
+	token := ""
+	for _, want := range []int{2, 2, 1} {
+		got := page(2, token)
+		if len(got.GetApiKeys()) != want {
+			t.Fatalf("a page of %d, wanted %d", len(got.GetApiKeys()), want)
+		}
+		for _, k := range got.GetApiKeys() {
+			delete(made, k.GetId().GetValue())
+		}
+		token = got.GetPage().GetNextPageToken()
+	}
+	if len(made) != 0 || token != "" {
+		t.Errorf("%d were on no page, and after the last one comes %q", len(made), token)
+	}
+	for _, token := range []string{"", "-1", "nothing", "99999999999999999999"} {
+		if got := page(2, token); len(got.GetApiKeys()) != 2 {
+			t.Errorf("from %q: %d", token, len(got.GetApiKeys()))
+		}
+	}
+}
+
+func keysOf(t *testing.T) *ApiKeyHandler {
+	t.Helper()
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		t.Skip("DATABASE_URL is not set")
+	}
+	if err := shareddb.MigrateUpFS(t.Context(), dsn, store.Migrations, "migrations"); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.New(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return NewApiKeyHandler(store.New(pool))
 }

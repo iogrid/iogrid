@@ -29,8 +29,13 @@ func TestPostgresTerminateAllForCustomer_OnlyHis(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for call, want := range []int{2, 0} {
-		n, err := p.TerminateAllForCustomer(ctx, his, "account_deleted")
+	// The second is that of a signed-in device.
+	if _, err := p.pool.Exec(ctx, `UPDATE vpn_sessions SET key_id = gen_random_uuid() WHERE id = $1`, ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	for call, andDevices := range []bool{false, false, true, true} {
+		want := 1 - call%2
+		n, err := p.TerminateAllForCustomer(ctx, his, "account_deleted", andDevices)
 		if err != nil || n != want {
 			t.Fatalf("call %d: ended %d of %d connections (%v)", call+1, n, want, err)
 		}

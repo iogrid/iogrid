@@ -81,7 +81,11 @@ func (l *Ledger) Sending(ctx context.Context, workspace, by uuid.UUID) (Sending,
 		if out.Today, err = l.roomToSend(ctx, tx, by); err != nil {
 			return err
 		}
-		out.Most = max(min(available-out.Waits, out.Today), 0)
+		stays, err := startLeft(ctx, tx, workspace, available)
+		if err != nil {
+			return err
+		}
+		out.Most = max(min(available-out.Waits-stays, out.Today), 0)
 		out.Last, err = sent(ctx, tx, `WHERE s.workspace_id = $1 AND p.owner_user_id = $2 ORDER BY p.created_at DESC LIMIT 1`, workspace, by)
 		return err
 	})
@@ -199,6 +203,13 @@ func (l *Ledger) againstSend(ctx context.Context, tx pgx.Tx, id, workspace, by u
 	}
 	if amount > a.available-waits {
 		return &Refusal{Code: TokensTooNew, Message: "of the balance " + GridText(waits) + " were bought a moment ago and can be sent a little later"}, nil
+	}
+	stays, err := startLeft(ctx, tx, workspace, a.available)
+	if err != nil {
+		return nil, err
+	}
+	if amount > a.available-waits-stays {
+		return &Refusal{Code: NotPossible, Message: "of the balance " + GridText(stays) + " are a present for the VPN and cannot be sent"}, nil
 	}
 	room, err := l.roomToSend(ctx, tx, by)
 	if err != nil {

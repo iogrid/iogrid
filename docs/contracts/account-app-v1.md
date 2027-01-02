@@ -17,7 +17,7 @@ POST /api/v1/vpn/devices   {"name": "MacBook Air"}
 201  {"id": "0b9c…", "name": "MacBook Air", "created_at": "2027-01-02T09:00:00Z", "key": "iog_…", "customer_id": "5d1f…"}
 ```
 
-`key` is there this one time, so keep it where the system keeps passwords. `name` has 1 to 60 characters. Two devices may have the same name. When the answer is lost, ask again: the key that never arrived is of no use to anybody, and it stands in the list until somebody ends it. `400` `invalid_argument`: the name is empty or too long. `429`: too many keys in a short time.
+`key` is there this one time, so keep it where the system keeps passwords. `name` has 1 to 60 characters. Two devices may have the same name. When the answer is lost, ask again: the key that never arrived is of no use to anybody, and it stands in the list until somebody ends it. `400` `invalid_argument`: the name is empty or too long. `429`: too many keys in a short time. `409` `no_workspace`, here and at the balance: the person owns no workspace that could pay, which happens only to somebody who deleted it or came by an invitation; show the `message`.
 
 **List the devices:**
 
@@ -42,7 +42,7 @@ GET /api/v1/vpn/balance
 200 {"available": "1600000000", "price_per_gb": "1000000000", "gift": "given"}
 ```
 
-`price_per_gb` can change, so never write it into a program. `gift` is about the 2 GRID that each person gets once: `given`: they are in the balance, or were, whichever device asked for them; `waiting`: they are not there yet, because many people signed in today. Each call of this kind asks for them again, and so does the first key. `"frozen": true` stands there only when we have stopped the account.
+`price_per_gb` can change, so never write it into a program. `gift` is about the 2 GRID that each person gets once: `given`: they are in the balance, or were, whichever device asked for them, or another account with the same mailbox has had them; `waiting`: they are not there yet, because many people signed in today. Somebody who signs in with a wallet and no mail address does not get them. Each call of this kind asks for them again, and so does the first key. `"frozen": true` stands there only when we have stopped the account.
 
 ## 2. With the key of the device
 

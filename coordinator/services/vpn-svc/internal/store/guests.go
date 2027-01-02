@@ -8,8 +8,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// mostGuestsOfOne is how many connections through homes one customer has at the same time. Homes have few places, and
-// nobody is to be at all of them.
+// mostGuestsOfOne is how many connections through homes one customer has at the same time, or one device of somebody who
+// is signed in. Homes have few places, and nobody is to be at all of them.
 const mostGuestsOfOne = 3
 
 // AddGuest makes the connection of somebody who goes out through a home that is somebody else's (package way): the
@@ -27,12 +27,12 @@ func AddGuest(ctx context.Context, pool *pgxpool.Pool, session *Session, homeKey
 		rows, err := tx.Query(ctx, `
 			UPDATE vpn_sessions SET terminated_at = now(), exit_reason = $3, state = 'TERMINATING', last_activity_at = now()
 			 WHERE id IN (SELECT id FROM (
-				SELECT s.id, g.public_key = $2 AS same,
-				       row_number() OVER (PARTITION BY g.public_key = $2 ORDER BY s.created_at DESC, s.id) AS newer
+				SELECT s.id, g.public_key = $2 AS same, s.key_id IS NOT DISTINCT FROM $5 AS of_key,
+				       row_number() OVER (PARTITION BY g.public_key = $2, s.key_id ORDER BY s.created_at DESC, s.id) AS newer
 				  FROM vpn_way_guests g JOIN vpn_sessions s ON s.id = g.session_id
 				 WHERE s.customer_id = $1 AND s.terminated_at IS NULL) open
-			 WHERE same OR newer >= $4)
-			RETURNING id::text`, session.CustomerID, publicKey, ExitReasonReplaced, mostGuestsOfOne)
+			 WHERE same OR of_key AND newer >= $4)
+			RETURNING id::text`, session.CustomerID, publicKey, ExitReasonReplaced, mostGuestsOfOne, session.KeyID)
 		if err != nil {
 			return err
 		}

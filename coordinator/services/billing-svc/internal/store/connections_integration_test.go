@@ -46,8 +46,15 @@ func TestForgetConnections(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n, err := s.ForgetConnections(ctx); err != nil || n != 3 {
-		t.Fatalf("%d forgotten, %v; want 3", n, err)
+	// How much is counted of a connection that is paid by the gigabyte: the first two are gone, the others can still be counted.
+	for _, ago := range []int{400, 32, 31, 0} {
+		if _, err := pool.Exec(ctx, `INSERT INTO vpn_use (connection, workspace_id, bytes, day)
+			VALUES (gen_random_uuid(), $1, 1, (now() AT TIME ZONE 'UTC')::date - $2::int)`, customer, ago); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := s.ForgetConnections(ctx); err != nil || n != 5 {
+		t.Fatalf("%d forgotten, %v; want 5", n, err)
 	}
 	if n, err := s.ForgetConnections(ctx); err != nil || n != 0 {
 		t.Fatalf("%d more, %v", n, err)
