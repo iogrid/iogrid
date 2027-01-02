@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -32,16 +33,22 @@ func (s *scene) opens(own bool, guests, rate int) {
 // guest is somebody at the VPN whom our server sends to this home, as soon as it knows that the home is open.
 func (s *scene) guest(p *phone) *device {
 	s.t.Helper()
+	return s.oneMore(p, false)
+}
+
+// oneMore is a guest who hides his address from the home, or does not.
+func (s *scene) oneMore(p *phone, hides bool) *device {
+	s.t.Helper()
 	var d *device
 	s.until(5*time.Second, "a place for a guest", func() bool {
 		var err error
-		d, err = s.comes(p)
+		d, err = s.comes(p, hides)
 		return err == nil
 	})
 	return d
 }
 
-func (s *scene) comes(p *phone) (*device, error) {
+func (s *scene) comes(p *phone, hides bool) (*device, error) {
 	session := rand.Text()
 	key, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
@@ -53,7 +60,7 @@ func (s *scene) comes(p *phone) (*device, error) {
 	}
 	credential, hash := server.Credential(session)
 	s.guests.Add(server.Guest{Session: session, Computer: place.Computer, PublicKey: key.PublicKey().Bytes(), SecretHash: hash})
-	return s.start(way.Config{Server: s.toDevice.at, Credential: credential, Key: [32]byte(key.Bytes()), Log: s.cfg.Log,
+	return s.start(way.Config{Server: s.toDevice.at, Credential: credential, Key: [32]byte(key.Bytes()), Hide: hides, Log: s.cfg.Log,
 		Knows: func(_ string, home []byte) bool { return base64.StdEncoding.EncodeToString(home) == place.Key }}, p), nil
 }
 
@@ -98,7 +105,7 @@ func TestAGuest(t *testing.T) {
 	s.getAt(guest, shop, 3_000_000, nil)
 	s.get(own, 3_000_000, nil)
 	s.until(5*time.Second, "two direct ways", func() bool { return guest.Status().Direct && own.Status().Direct })
-	if _, err := s.comes(p.phone); err == nil {
+	if _, err := s.comes(p.phone, false); err == nil {
 		t.Error("there is a place for a second one")
 	}
 
@@ -172,11 +179,110 @@ func TestAGuest(t *testing.T) {
 		t.Errorf("%+v", is)
 	}
 	// Our server takes the owner's yes again only when it is a new one.
-	if _, err := s.comes(p.phone); err == nil {
+	if _, err := s.comes(p.phone, false); err == nil {
 		t.Error("there is a place after the no")
 	}
 	s.opens(true, 1, 10_000_000)
 	s.getAt(s.guest(p.phone), shop, 100_000, nil)
+}
+
+// Somebody who hides his address from the owner of the home goes out through it all the same, and nothing of his own network
+// is ever seen outside. When our server is away he waits, and takes no other way.
+func TestAGuestWhoHides(t *testing.T) {
+	// Both have IPv6, so everybody else has a direct way here at once.
+	w, s, p := pair(t, 50, 0, 2, 2)
+	s.opens(true, 2, 10_000_000)
+	var seen atomic.Int64
+	his := func(at netip.AddrPort) bool {
+		return at.Addr() == p.first.v6 || at.Addr() == p.first.routers[0].outer
+	}
+	w.onTheWay(func(from, to netip.AddrPort, _ []byte) bool {
+		if his(from) || his(to) {
+			seen.Add(1)
+		}
+		return true
+	})
+	guest := s.oneMore(p.phone, true)
+	s.getAt(guest, shop, 3_000_000, nil)
+	guest.Moved()
+	const away = 3 * time.Second
+	var gone bool
+	var back atomic.Bool
+	g := s.getAt(guest, shop, 12_000_000, func(done int64) {
+		if done > 4_000_000 && !gone {
+			gone = true
+			s.toDevice.away(true)
+			time.AfterFunc(away, func() { back.Store(true); s.toDevice.away(false) })
+		}
+	})
+	t.Logf("our server was away for %v, and nothing came for %v", away, round(g.gap))
+	if g.gap < away-time.Second || !back.Load() {
+		t.Errorf("there was another way while our server was away: %v", g.gap)
+	}
+	if g.gap > 20*time.Second {
+		t.Errorf("the line hung, and that was noticed after %v", g.gap)
+	}
+	if guest.Status().Direct {
+		t.Error("he says that he is straight there")
+	}
+	if all := s.says().Status.Guests; len(all) != 1 || all[0].Direct != nil && *all[0].Direct {
+		t.Errorf("the home says %+v", all)
+	}
+	p.mu.Lock()
+	sockets := len(p.ports)
+	p.mu.Unlock()
+	if sockets != 0 || seen.Load() != 0 {
+		t.Errorf("%d sockets and %d packets of somebody who hides", sockets, seen.Load())
+	}
+
+	// The same phone without it is straight there, so this world would have shown it.
+	open := s.guest(p.phone)
+	s.getAt(open, shop, 1_000_000, nil)
+	s.until(5*time.Second, "a direct way", func() bool { return open.Status().Direct })
+	if seen.Load() == 0 {
+		t.Error("nobody sees anything here")
+	}
+}
+
+// What it costs to hide: a guest who fetches something, straight and through our server, for homes with lines of several
+// speeds. The line of the home is as quick on both ways.
+func TestWhatHidingCosts(t *testing.T) {
+	if os.Getenv("SPEED") == "" {
+		t.Skip("SPEED is not set")
+	}
+	const phones = 100 // Mbit/s
+	for _, c := range []struct{ line, owner int }{{10, 20}, {20, 20}, {50, 20}, {100, 20}, {50, 1000}, {100, 1000}} {
+		var speed [2]float64
+		var delay [2]time.Duration
+		for i, hides := range []bool{false, true} {
+			t.Run(fmt.Sprintf("line %d, owner %d, hides %v", c.line, c.owner, hides), func(t *testing.T) {
+				w := newWorld()
+				t.Cleanup(func() { close(w.ended) })
+				up, down := line(between/2, float64(c.line), 0)
+				s := setUp(t, w, homes[1].make(w, up, down), toServer)
+				s.toHome.slow(c.line)
+				s.toDevice.slow(phones)
+				s.opens(false, 1, c.owner*1e6/8)
+				up, down = line(between/2, phones, 0)
+				guest := s.oneMore(newPhone(devices[1].make(w, up, down)), hides)
+				s.echoesAt(guest, shop, 5)
+				if !hides {
+					s.until(5*time.Second, "a direct way", func() bool { return guest.Status().Direct })
+				}
+				delay[i] = s.echoesAt(guest, shop, 60)
+				done := s.takes(guest)
+				time.Sleep(9 * time.Second) // it begins with a part
+				before := done.Load()
+				time.Sleep(6 * time.Second)
+				speed[i] = mbit(done.Load()-before, 6*time.Second)
+				if guest.Status().Direct == hides {
+					t.Error("it went the other way")
+				}
+			})
+		}
+		t.Logf("line %d, owner %d: straight %.1f Mbit/s and %v there and back; hidden %.1f Mbit/s (%.0f%% less) and %v",
+			c.line, c.owner, speed[0], round(delay[0]), speed[1], 100*(1-speed[1]/speed[0]), round(delay[1]))
+	}
 }
 
 // Two guests have the speed that the owner gives them, both about the same of it, and the own device has all of its own.

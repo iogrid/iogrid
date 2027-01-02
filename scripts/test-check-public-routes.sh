@@ -266,6 +266,7 @@ of_vpn fail "a paid month that it writes down" 'lets the edge write down api.iog
 of_vpn fail "who is taken off a month, written down" 'lets the edge write down api.iogrid.org/v1/vpn/months/take-off' "$api"' && Path(`/v1/vpn/months/take-off`)'
 of_vpn fail "what a customer has, beside his connections" 'lets the edge write down api.iogrid.org/v1/vpn/customers/a/plan' "$api"' && PathRegexp(`^/v1/vpn/customers/[^/]+/(plan|sessions)$`)'
 of_vpn pass "his connections alone" ", 0 wrong" "$api"' && PathRegexp(`^/v1/vpn/customers/[^/]+/sessions$`)'
+of_vpn fail "whose number is deleted, written down" 'lets the edge write down api.iogrid.org/v1/vpn/forget' "$api"' && Path(`/v1/vpn/forget`)'
 written fail "a middleware that is in no file" "through late, which may change the path behind this check, or is in no file" "$built"' && Path(`/v1/builds`)' '' late
 for both in 'rateLimit: {average: 10}=stripPrefix: {prefixes: [/v1]}' 'stripPrefix: {prefixes: [/v1]}=rateLimit: {average: 10}'; do
   written fail "two middlewares of one name, first ${both%%:*}" "leads to a service through late, which may change the path" \
@@ -334,7 +335,7 @@ open_at "an internal path on a host of staging" build-gateway 'PathPrefix(`/inte
 open_at "another service on a host of staging" telemetry-svc 'Path(`/v1/builds`)' build.staging.iogrid.org/v1/builds
 open_at "a staging that is not ours" build-gateway 'Path(`/v1/builds`)' build.staging.example.org/v1/builds
 
-mark='{requestHeaderModifier: {set: [{name: X-Iogrid-From-Outside, value: "1"}], remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip]}}'
+mark='{requestHeaderModifier: {set: [{name: X-Iogrid-From-Outside, value: "1"}], remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip, X-Real-Ip]}}'
 expect pass "an HTTPRoute with the filter" ", 0 wrong" "$(http_route "$mark")"
 expect fail "an HTTPRoute without it" "without the headers of from-outside" "$(http_route '')"
 paths='/logs|/source|/artifacts(-on-failure)?/[^/]+|/signed/[^/]+|/testflight|/install-links(/[0-9a-f]{32})?|/demo-links(/[^/]+)?'

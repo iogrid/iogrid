@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/legal-page";
-import { EXITS_ARE, VPN, VPN_MONTH } from "@/content/products";
+import { exitsAre, VPN, VPN_MONTH } from "@/content/products";
+import { homesArePlaces } from "@/lib/hosts";
 
 export const metadata: Metadata = {
   title: { absolute: "iogrid mobile — end-user license agreement" },
@@ -35,7 +36,7 @@ export default function MobileEulaPage() {
       <h3>1. Service description</h3>
       <p>
         iogrid is a VPN: your network traffic leaves from another computer (a
-        &quot;provider&quot;). That is {EXITS_ARE} You agree that:
+        &quot;provider&quot;). That is {exitsAre(homesArePlaces())} You agree that:
       </p>
       <ul>
         <li>

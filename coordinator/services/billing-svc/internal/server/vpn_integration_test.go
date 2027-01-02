@@ -80,6 +80,77 @@ func TestAMonthOfTheVPN(t *testing.T) {
 	ask("/paid", `{"paid":"`+open+`"}`, 200, `{"paid":false}`)
 }
 
+// Somebody has the number of his device deleted. Nothing says any more which connections were his, other uses and the
+// keys of others stay, and his device can come back with the same number.
+func TestANumberOfTheVPNIsDeleted(t *testing.T) {
+	l, pool := testDatabase(t)
+	d, s := &CreditDeps{ServiceToken: "token", Ledger: l}, store.New(pool)
+	h := NewApiKeyHandler(s)
+	digits := func() string {
+		return strings.Map(func(r rune) rune { return '0' + r%10 }, strings.ReplaceAll(uuid.NewString(), "-", "")[:16])
+	}
+	register := func(number string, created bool) {
+		t.Helper()
+		if a, err := h.RegisterConsumerAccount(t.Context(), connect.NewRequest(&billingv1.RegisterConsumerAccountRequest{AccountNumber: number})); err != nil || a.Msg.GetCreated() != created {
+			t.Fatalf("registered: %v, %v; want a new one: %v", a, err, created)
+		}
+	}
+	ask := func(body string, code int, want string) {
+		t.Helper()
+		if w := asService(d, "POST", "/v1/credit/vpn-numbers/delete", body); w.Code != code || !strings.Contains(w.Body.String(), want) {
+			t.Errorf("%s: %d %s, want %d %s", body, w.Code, w.Body, code, want)
+		}
+	}
+	use := func(number, kind string, cost int64) uuid.UUID {
+		t.Helper()
+		e := store.UsageEvent{WorkspaceID: deriveConsumerWorkspaceID(number), WorkloadID: uuid.New(), WorkloadType: kind, CostCents: cost, Quantity: 1, RecordedAt: time.Now()}
+		if err := s.RecordUsageEvent(t.Context(), e); err != nil {
+			t.Fatal(err)
+		}
+		return e.WorkloadID
+	}
+	whose := func(id uuid.UUID) (customer uuid.UUID) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT workspace_id FROM usage_event WHERE workload_id = $1`, id).Scan(&customer); err != nil {
+			t.Fatal(err)
+		}
+		return customer
+	}
+
+	hers, his := digits(), digits()
+	register(hers, true)
+	register(his, true)
+	free, priced, build, of := use(hers, "BANDWIDTH_VPN", 0), use(hers, "BANDWIDTH_VPN", 9), use(hers, "IOS_BUILD", 9), use(his, "BANDWIDTH_VPN", 0)
+	// A key that somebody made on the website is no number of a device, whatever it looks like.
+	laptop := digits()
+	if err := s.InsertApiKey(t.Context(), store.ApiKey{WorkspaceID: uuid.New(), Label: "a laptop", KeyHash: hashKey(laptop), Tier: "free"}); err != nil {
+		t.Fatal(err)
+	}
+
+	customer := `"customer":"` + deriveConsumerWorkspaceID(hers).String() + `"`
+	ask(`{"number":"12345"}`, 400, `"bad_request"`)
+	ask(`{"number":"`+hers+`"}`, 200, `{`+customer+`,"known":true}`)
+	ask(`{"number":"`+hers+`"}`, 200, `{`+customer+`,"known":false}`)
+	ask(`{"number":"`+laptop+`"}`, 200, `"known":false`)
+	if a, err := h.ValidateApiKey(t.Context(), connect.NewRequest(&billingv1.ValidateApiKeyRequest{ApiKey: hers})); err == nil && a.Msg.GetValid() {
+		t.Error("her number is still known")
+	}
+	for _, id := range []uuid.UUID{free, priced} {
+		if got := whose(id); got != id {
+			t.Errorf("a connection of hers is of %s", got)
+		}
+	}
+	if whose(build) != deriveConsumerWorkspaceID(hers) || whose(of) != deriveConsumerWorkspaceID(his) {
+		t.Error("more has lost its customer than her connections")
+	}
+	for _, key := range []string{his, laptop} {
+		if _, err := s.LookupApiKeyByHash(t.Context(), hashKey(key)); err != nil {
+			t.Errorf("the key of somebody else is gone: %v", err)
+		}
+	}
+	register(hers, true)
+}
+
 // Of a customer of the VPN the books keep the day on which he came and nothing else: beside the time of a payment, more
 // would say whose number it is. Of any other key they keep when it was last used.
 func TestACustomerOfTheVPNLeavesNoTime(t *testing.T) {

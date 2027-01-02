@@ -40,6 +40,9 @@ import (
 	"github.com/iogrid/iogrid/coordinator/shared/natsconn"
 )
 
+// theVPN is the workload_type of a connection of the VPN.
+const theVPN = "BANDWIDTH_VPN"
+
 // Event is the on-wire JSON envelope. The pointers tell a number that is missing from a 0.
 type Event struct {
 	WorkloadID   string `json:"workload_id"`
@@ -65,6 +68,11 @@ func (e *Event) ToStoreEvent() (store.UsageEvent, error) {
 	workspaceID, err := uuid.Parse(e.WorkspaceID)
 	if err != nil {
 		return store.UsageEvent{}, errors.New("workspace_id is not a UUID")
+	}
+	// A number of the VPN (a UUID of version 5) is nobody's account, and no row needs it. vpn-svc leaves it out as well, but a
+	// message from before that, or a dead letter that is played in again, would bring back a customer who was deleted.
+	if e.WorkloadType == theVPN && workspaceID.Version() == 5 {
+		workspaceID = workloadID
 	}
 	var providerID *uuid.UUID
 	if e.ProviderID != "" {

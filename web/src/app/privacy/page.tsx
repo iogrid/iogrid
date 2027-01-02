@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
-import { EXITS_ARE } from "@/content/products";
+import { exitsAre } from "@/content/products";
 import { Outside } from "@/outside/frame";
 import { Head } from "@/design";
+import { homesArePlaces } from "@/lib/hosts";
 
 export const metadata: Metadata = {
   title: "Privacy notice",
@@ -12,9 +13,13 @@ export const metadata: Metadata = {
 // /privacy (Closes #462). Plain-language privacy notice describing
 // each data flow + the GDPR / CCPA / Turkish KVKK obligations attached.
 
-const LAST_UPDATED = "2027-01-01";
+const LAST_UPDATED = "2027-01-02";
 
-const SECTIONS = [
+/** What holds of a home beside the sentence that exitsAre() has for all. */
+const HIDDEN =
+  " The iPhone app keeps your address from a home: what you send goes there by way of our server, which has no key to open it.";
+
+const sections = (homes: boolean) => [
   {
     h: "1. Who we are",
     body: "ioGrid is a product of Manassa Technologies LLC, Muscat, Oman. Contact for any privacy question: privacy@iogrid.org.",
@@ -25,7 +30,7 @@ const SECTIONS = [
   },
   {
     h: "3. What we collect — customers",
-    body: `Your mail address and your workspaces. If others use a balance with you, they see your address and you see theirs, and we keep who asked whom into the team, and which keys you made. For each sign-in the IP address and the browser, so that you can see it and end it. After a sign-in with a code a cookie remembers for 180 days that this browser was in, so that somebody who asks for codes for your address does not keep you out of it. API keys that you make on the website, as hashes. The source, the settings and the results of your builds, and the apps that you send for your phones. If you send an app to TestFlight: the key of your own Apple account that you give us for it, which we save encrypted, show to nobody and give to no Mac, and which app went to Apple when, with what Apple said. Of a program that you start: its image, its settings, which we save encrypted, and what it writes. Whoever owns the computer that it runs on could look at it while it is there. How long they ran, and how much traffic your VPN carried, when and over which computer. For the VPN you are a number and no name to us, and we count how much goes through, not what. The computer that you go out through is ${EXITS_ARE} That computer sees which servers you reach and from which address you come, as your internet provider does without a VPN. What you read and write on websites with a lock stays closed to it. If a device of yours goes into the internet through your own computer at home: the name you gave it, when it was last used and how much went through it that day. Our server sees which websites it connects to while it passes them on, and writes none of them down. What you do in a phone of yours, where its card says that it is saved: what its apps and the phone itself keep, and with it what you typed into them. We save it encrypted, with a key of its own for each phone. Whoever owns the machine that your phone runs on could look at it while the phone is open. Your balance and your payments, and the address of a Solana wallet if you connect one.`,
+    body: `Your mail address and your workspaces. If others use a balance with you, they see your address and you see theirs, and we keep who asked whom into the team, and which keys you made. For each sign-in the IP address and the browser, so that you can see it and end it. After a sign-in with a code a cookie remembers for 180 days that this browser was in, so that somebody who asks for codes for your address does not keep you out of it. API keys that you make on the website, as hashes. The source, the settings and the results of your builds, and the apps that you send for your phones. If you send an app to TestFlight: the key of your own Apple account that you give us for it, which we save encrypted, show to nobody and give to no Mac, and which app went to Apple when, with what Apple said. Of a program that you start: its image, its settings, which we save encrypted, and what it writes. Whoever owns the computer that it runs on could look at it while it is there. How long they ran, and how much traffic your VPN carried, when and over which computer. For the VPN you are a number and no name to us, and we count how much goes through, not what. The computer that you go out through is ${exitsAre(homes)} That computer sees which servers you reach and from which address you come, as your internet provider does without a VPN.${homes ? HIDDEN : ""} What you read and write on websites with a lock stays closed to it. If a device of yours goes into the internet through your own computer at home: the name you gave it, when it was last used and how much went through it that day. Our server sees which websites it connects to while it passes them on, and writes none of them down. What you do in a phone of yours, where its card says that it is saved: what its apps and the phone itself keep, and with it what you typed into them. We save it encrypted, with a key of its own for each phone. Whoever owns the machine that your phone runs on could look at it while the phone is open. Your balance and your payments, and the address of a Solana wallet if you connect one.`,
   },
   {
     h: "4. What we collect — visitors",
@@ -41,7 +46,7 @@ const SECTIONS = [
   },
   {
     h: "7. Retention",
-    body: "Your account: until you delete it, on the page about you or by asking us. You have seven days to change your mind. Then this goes from all of our services, within hours: every key, your address, your name, your phones, your builds with their files, your programs with their settings and what they wrote, the links that you made, and the names and fingerprints of your computers. What stays has a number and no name: what was charged, earned and paid with the wallets that it went to, how long something ran, and that this number is used up. For 30 days we also keep a fingerprint of the address you gave up, made by a one-way formula, so that every part of ioGrid forgets it. A mail that we wrote to you: 90 days, without the address once it has left. The address with which you asked for an invitation, or to hear when something opens: until you ask us to delete it. That somebody asked for a sign-in code for an address: one day. A device that goes through your own computer: until you end it, and how much it used until that day is over. The files of a build: 3 days after its end, and an app to which you have made a link as long as the link is good. The key of your Apple account: until you delete it or give another one. That you have sent an app to TestFlight: 90 days after Apple has answered. The app of a phone, and what is saved of what you do in it: as long as the phone, and 7 days after you delete it. Whose a connection of the VPN was, and at what time of the day: about a month after its end, and 34 days at the most. The day, the computer and how much it was stay. The public address of a computer in ioGrid: as long as it has it, and 31 days longer, so that we can find out which computer it was when somebody reports a misuse. Such a report, with the address of whoever told us: until 90 days after we have decided on it, or until they ask us to forget them. That there was one, and what we did, stays. A program: 30 days after its end. The values of its settings go when it ends, and what it wrote 7 days later. A sound or a text for one of our AI models, which are not open to everybody yet, and the answer: only while it takes, on a computer that ioGrid has checked. What stays is when it was and for whom, which model and which computer answered, how much it was and what it cost. Records of checked and refused connections: 90 days. Copies of our databases, made to repair them after a failure: up to 37 days, and what you delete is in the older ones until then. Records of payments stay as long as the law asks for.",
+    body: "Your account: until you delete it, on the page about you or by asking us. You have seven days to change your mind. Then this goes from all of our services, within hours: every key, your address, your name, your phones, your builds with their files, your programs with their settings and what they wrote, the links that you made, and the names and fingerprints of your computers. What stays has a number and no name: what was charged, earned and paid with the wallets that it went to, how long something ran, and that this number is used up. For 30 days we also keep a fingerprint of the address you gave up, made by a one-way formula, so that every part of ioGrid forgets it. A mail that we wrote to you: 90 days, without the address once it has left. The address with which you asked for an invitation, or to hear when something opens: until you ask us to delete it. That somebody asked for a sign-in code for an address: one day. A device that goes through your own computer: until you end it, and how much it used until that day is over. The files of a build: 3 days after its end, and an app to which you have made a link as long as the link is good. The key of your Apple account: until you delete it or give another one. That you have sent an app to TestFlight: 90 days after Apple has answered. The app of a phone, and what is saved of what you do in it: as long as the phone, and 7 days after you delete it. Whose a connection of the VPN was: about a month after its end, and 34 days at the most, or until you have the number of your device deleted, at iogrid.org/vpn/delete. At what time of the day it was: the same month. The day, the computer and how much it was stay. The public address of a computer in ioGrid: as long as it has it, and 31 days longer, so that we can find out which computer it was when somebody reports a misuse. Such a report, with the address of whoever told us: until 90 days after we have decided on it, or until they ask us to forget them. That there was one, and what we did, stays, and for a year also the number of the customer whom we stopped because of it. What the people who look after ioGrid do there, and whose account or connections they look at: one year, with numbers and no names. A program: 30 days after its end. The values of its settings go when it ends, and what it wrote 7 days later. A sound or a text for one of our AI models, which are not open to everybody yet, and the answer: only while it takes, on a computer that ioGrid has checked. What stays is when it was and for whom, which model and which computer answered, how much it was and what it cost. Records of checked and refused connections: 90 days. Copies of our databases, made to repair them after a failure: up to 37 days, and what you delete is in the older ones until then. Records of payments stay as long as the law asks for.",
   },
   {
     h: "8. Your rights (GDPR / CCPA / KVKK)",
@@ -58,6 +63,7 @@ const SECTIONS = [
 ];
 
 export default function PrivacyPage() {
+  const homes = homesArePlaces();
   return (
     <Outside>
       <Head
@@ -67,7 +73,7 @@ export default function PrivacyPage() {
       <section className="border-b border-border">
         <div className="mx-auto max-w-3xl px-6 py-16">
           <dl className="space-y-10">
-            {SECTIONS.map((s) => (
+            {sections(homes).map((s) => (
               <div key={s.h}>
                 <dt className="text-base font-semibold text-foreground">
                   {s.h}

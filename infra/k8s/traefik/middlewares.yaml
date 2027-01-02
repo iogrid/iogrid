@@ -28,6 +28,24 @@ spec:
     addVaryHeader: true
 
 ---
+# The page on which somebody has the number of his device deleted. It sends the number alone, without cookies.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: cors-website-forget
+  namespace: iogrid
+spec:
+  headers:
+    accessControlAllowHeaders:
+    - content-type
+    accessControlAllowMethods:
+    - POST
+    accessControlAllowOriginList:
+    - https://iogrid.org
+    accessControlMaxAge: 600
+    addVaryHeader: true
+
+---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
@@ -86,6 +104,7 @@ spec:
       Forwarded: ""
       True-Client-Ip: ""
       Cf-Connecting-Ip: ""
+      X-Real-Ip: ""
       X-Iogrid-From-Outside: "1"
 
 ---

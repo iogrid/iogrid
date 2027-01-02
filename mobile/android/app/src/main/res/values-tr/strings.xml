@@ -8,6 +8,7 @@
     <string name="looking_for_another_way">Başka bir yol aranıyor</string>
     <string name="one_moment">Bir saniye</string>
     <string name="stay_protected">Yol boyunca korunuyorsun</string>
+    <string name="open_for_a_moment">Kısa bir an korunmuyorsun</string>
     <string name="protected_">Korunuyorsun</string>
     <string name="not_protected">Şu anda korunmuyorsun</string>
     <string name="through">%1$s üzerinden</string>
@@ -42,8 +43,14 @@
     <string name="no_entry">İlk bilgisayar yok</string>
     <string name="stopped">VPN’ini durdurduk</string>
     <string name="stopped_advice">Soruların mı var? support@iogrid.org adresine yaz.</string>
+    <string name="many_new">Şu anda çok kişi katılıyor</string>
+    <string name="many_new_advice">Birkaç dakika sonra yeniden dene ya da Wi-Fi ile mobil veri arasında geçiş yap.</string>
     <string name="suggested">Önerilen</string>
     <string name="nearest_hub">En yakın merkez</string>
+    <string name="kind_home">ev</string>
+    <string name="kind_datacenter">veri merkezi</string>
+    <string name="kind_both">ev ve veri merkezi</string>
+    <string name="who_needs_which">Bazı siteler yalnızca bir evden çalışır; diğerleri için bir veri merkezi de yeterlidir.</string>
     <string name="favourites">Favoriler</string>
     <string name="recent">Son kullanılanlar</string>
     <string name="found">Bulunanlar</string>
@@ -77,6 +84,8 @@
     <string name="copied">Kopyalandı</string>
     <string name="version">Sürüm</string>
     <string name="number_note">Destek bu numarayı sorar. VPN adını bilmez.</string>
+    <string name="privacy">Gizlilik</string>
+    <string name="delete_number">Numaranı sil</string>
     <string name="your_connection">Bağlantın</string>
     <string name="all_through">Her şey VPN’den geçiyor</string>
     <string name="in_at">Giriş %1$s: %2$s konumundaki bilgisayar adresini görmez</string>
@@ -93,6 +102,7 @@
     <string name="welcome_no_name">Kayıt yok, isim yok, e-posta yok</string>
     <string name="welcome_free">Her ay 2 GB ücretsiz</string>
     <string name="welcome_no_list">ioGrid ne açtığının listesini tutmaz</string>
+    <string name="we_get">ioGrid, bu uygulamanın uydurduğu bir numarayı ve her bağlantı için bilgisayarı, saati ve miktarı alır. Bir ay sonra hangi bilgisayar olduğunu artık bilmez.</string>
     <string name="start">Başla</string>
     <string name="globe_hint">Aynı yerler aşağıdaki listede.</string>
     <string name="free_this_month">Bu ay ücretsiz</string>
@@ -130,7 +140,7 @@
     <string name="double_">Ek gizlilik</string>
     <string name="double_text">VPN’in zaten şifreli. Bu, ikinci bir durak ekler.</string>
     <string name="always_on">Her zaman açık</string>
-    <string name="always_on_note">Uygulama kendiliğinden durursa, VPN geri gelene kadar geçen birkaç saniyede telefonundan hiçbir şey çıkmaz. Telefon açılırken ya da uygulama güncellenirken bunu yalnızca Android sağlayabilir: Orada ioGrid VPN’in yanındaki çarka dokun ve ikisini de aç.</string>
+    <string name="always_on_note">VPN düşerse, geri gelene kadar telefonundan hiçbir şey çıkmaz. Uygulama bunu telefon açılırken, uygulama güncellenirken, Android uygulamanın tamamını kapattığında (bir dakika ya da daha uzun sürer ve bildirim hâlâ “Korunuyorsun” diyebilir) ve neyin engelleneceğini değiştirdiğinde kısa bir an için sağlayamaz. Android sağlayabilir: Orada ioGrid VPN’in yanındaki çarka dokun ve ikisini de aç.</string>
     <string name="add_tile">Hızlı ayarlara bir düğme ekle</string>
     <string name="welcome_note">İlk bağlantıda Android, ioGrid’in VPN kurmasına izin verip vermediğini sorar. Tamam’ı seç.</string>
     <string name="nothing_found">Bu adla bir yer yok</string>

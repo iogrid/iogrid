@@ -166,6 +166,7 @@ func (a *API) Computers(w http.ResponseWriter, r *http.Request) {
 //	GET /api/v1/admin/network/connections[?open=yes&customer=&machine=&before=]
 //	GET /api/v1/admin/network/traffic[?days=]
 //	GET /api/v1/admin/network/health                                             how many connections worked, and how fast
+//	GET /api/v1/admin/network/used-up                                            the networks that very many new numbers came from
 func (a *API) Network(what string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !mustAdmin(w, r) {

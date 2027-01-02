@@ -361,6 +361,9 @@ func runSessionCleaner(ctx context.Context, st *store.Store, logger *slog.Logger
 			if err := st.PurgeMisuse(ctx); err != nil {
 				logger.Warn("purge old reports of misuse failed", slog.String("error", err.Error()))
 			}
+			if err := st.PurgeActs(ctx); err != nil {
+				logger.Error("what administrators did is kept for too long", slog.String("error", err.Error()))
+			}
 		}
 	}
 }

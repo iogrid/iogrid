@@ -43,7 +43,7 @@ API, BUILD, STATUS = "api.iogrid.org", "build.iogrid.org", "status.iogrid.org"
 # What the edge says about a request from outside, and what it does not let in.
 OUTSIDE = {
     **dict.fromkeys(("X-Iogrid-User-Id", "X-Iogrid-User-Roles", "X-Iogrid-User-Email", "X-Iogrid-Session-Id",
-                     "X-Iogrid-Workload", "Forwarded", "True-Client-Ip", "Cf-Connecting-Ip"), ""),
+                     "X-Iogrid-Workload", "Forwarded", "True-Client-Ip", "Cf-Connecting-Ip", "X-Real-Ip"), ""),
     "X-Iogrid-From-Outside": "1",
 }
 # They build their own requests to the services and pass on no header of a client.
@@ -112,6 +112,7 @@ PUBLISHED = {
         "/v1/vpn/customers/{id}/sessions",
         "/v1/vpn/customers/{id}/sessions/terminate-all",
         "/v1/vpn/customers/{id}/plan", "/v1/vpn/months", "/v1/vpn/months/take-off", # a month that is paid (ADR 0004, section 10)
+        "/v1/vpn/forget", # the number of a device, deleted without an account (the same section)
         *(f"/v1/vpn/providers/{{id}}/{m}" for m in (
             "register", "candidates", "health", "offline", "assigned-sessions", "bound-sessions", "traffic")),
         "/v1/vpn/way", "/v1/vpn/devices", # the direct way to one's own computer (ADR 0024)
@@ -356,9 +357,9 @@ def too_open(rule, service):
 
 
 def of_a_customer(rule):
-    """What a Traefik rule lets through of what is a customer's own: to his program, to his Mac, about his month of the VPN. An example of each for each host."""
+    """What a Traefik rule lets through of what is a customer's own: to his program, to his Mac, about his month of the VPN and the end of his number. An example of each for each host."""
     named = {h.lower() for name, given in read(rule)[0] if name == "Host" for h in given}
-    for theirs in ("^/v1/programs/[^/]+/http", "^/v1/sign-in-help/", "^/v1/vpn/months", "^/v1/vpn/customers/[^/]+/plan"):
+    for theirs in ("^/v1/programs/[^/]+/http", "^/v1/sign-in-help/", "^/v1/vpn/months", "^/v1/vpn/customers/[^/]+/plan", "^/v1/vpn/forget"):
         for h in sorted(named | {"any.other.host"}):
             if path := beyond(lambda takes: takes(theirs) and matches(rule, h, takes), [*paths_in(rule), theirs], []):
                 yield h + path

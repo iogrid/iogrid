@@ -10,6 +10,7 @@ import android.icu.util.MeasureUnit
 import android.icu.util.ULocale
 import androidx.annotation.StringRes
 import io.iogrid.vpn.R
+import io.iogrid.vpn.core.Kind
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Problem
 import io.iogrid.vpn.core.Refusal
@@ -34,6 +35,13 @@ private val CITIES = mapOf(
     "jp-tokyo" to R.string.city_tokyo, "us-virginia" to R.string.city_virginia, "es-zaragoza" to R.string.city_zaragoza, "ch-zurich" to R.string.city_zurich,
 )
 
+val Kind.word: Int
+    @StringRes get() = when (this) {
+        Kind.HOME -> R.string.kind_home
+        Kind.DATACENTER -> R.string.kind_datacenter
+        Kind.BOTH -> R.string.kind_both
+    }
+
 /** What stands under the title of the page. */
 val Standing.line: Int
     @StringRes get() = when (this) {
@@ -44,6 +52,7 @@ val Standing.line: Int
         Standing.OFFLINE -> R.string.goes_on
         Standing.OPEN -> R.string.not_protected
         Standing.MOVING -> R.string.stay_protected
+        Standing.CHANGING -> R.string.open_for_a_moment
         Standing.CHECKING -> R.string.checking
         Standing.PROTECTED -> R.string.protected_
         Standing.SILENT -> R.string.silent
@@ -79,6 +88,7 @@ val Problem.title: Int
         Problem.SILENT -> R.string.silent
         Problem.NO_ENTRY -> R.string.no_entry
         Problem.STOPPED -> R.string.stopped
+        Problem.MANY_NEW -> R.string.many_new
         Problem.NO_KEY -> R.string.no_key
         Problem.TAKEN -> R.string.taken
     }
@@ -95,6 +105,7 @@ val Problem.advice: Int
         Problem.SILENT -> R.string.silent_advice
         Problem.NO_ENTRY -> R.string.no_entry_advice
         Problem.STOPPED -> R.string.stopped_advice
+        Problem.MANY_NEW -> R.string.many_new_advice
         Problem.NO_KEY -> R.string.no_key_advice
         Problem.TAKEN -> R.string.taken_advice
     }

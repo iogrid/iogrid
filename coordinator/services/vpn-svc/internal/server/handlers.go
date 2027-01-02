@@ -194,14 +194,14 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusUnauthorized, "api_key required")
 			return
 		}
-		key, err := h.validator.Validate(r.Context(), req.APIKey)
+		key, err := h.validator.Validate(from(r), req.APIKey)
 		if err != nil && !errors.Is(err, errInvalidKey) {
 			respondFault(w, r, err)
 			return
 		}
 		if err != nil {
 			h.logger.Warn("api key rejected",
-				slog.String("customer_id", req.CustomerID),
+				someone(customerUUID),
 				slog.String("error", err.Error()))
 			respondError(w, http.StatusUnauthorized, "invalid api_key")
 			return
@@ -220,12 +220,12 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 		used, quota, err = share(r.Context(), h.st, customerUUID, key.Tier)
 		if err != nil {
 			h.logger.Warn("free-tier quota query failed (allowing through)",
-				slog.String("customer_id", customerUUID.String()),
+				someone(customerUUID),
 				slog.String("error", err.Error()))
 		}
 		if quota == pb.QuotaState_QUOTA_STATE_EXHAUSTED {
 			h.logger.Info("free-tier quota exhausted",
-				slog.String("customer_id", customerUUID.String()),
+				someone(customerUUID),
 				slog.Uint64("used_bytes", used),
 				slog.Uint64("quota_bytes", FreeTierQuotaBytes))
 			respondShareUsed(w, used)
@@ -567,11 +567,11 @@ func (h *TerminateAllForCustomer) Handle(w http.ResponseWriter, r *http.Request)
 	}
 	n, err := h.st.TerminateAllForCustomer(r.Context(), customerID, req.Reason)
 	if err != nil {
-		respondFault(w, r, fmt.Errorf("terminate all, customer %v: %w", customerID, err))
+		respondFault(w, r, fmt.Errorf("terminate all, %v: %w", someone(customerID), err))
 		return
 	}
 	h.logger.Info("customer sessions terminated",
-		slog.String("customer_id", customerID.String()),
+		someone(customerID),
 		slog.String("reason", req.Reason),
 		slog.Int("terminated", n))
 	w.Header().Set("Content-Type", "application/json")
@@ -1286,7 +1286,7 @@ func (h *ListSessionsByCustomer) Handle(w http.ResponseWriter, r *http.Request) 
 	}
 	sessions, err := h.st.ListSessionsByCustomer(r.Context(), customerID)
 	if err != nil {
-		respondFault(w, r, fmt.Errorf("list sessions, customer %v: %w", customerID, err))
+		respondFault(w, r, fmt.Errorf("list sessions, %v: %w", someone(customerID), err))
 		return
 	}
 	// Wire format: only ACTIVE (non-terminated) sessions, with the fields
@@ -1323,10 +1323,12 @@ func (h *ListSessionsByCustomer) Handle(w http.ResponseWriter, r *http.Request) 
 type ListRegions struct {
 	st     store.Store
 	logger *slog.Logger
+	homes  *Homes
 }
 
-func NewListRegions(st store.Store, logger *slog.Logger) *ListRegions {
-	return &ListRegions{st: st, logger: logger}
+// NewListRegions: homes is nil while homes are no places of the VPN. Then the answer does not speak of them.
+func NewListRegions(st store.Store, homes *Homes, logger *slog.Logger) *ListRegions {
+	return &ListRegions{st: st, homes: homes, logger: logger}
 }
 
 func (h *ListRegions) Handle(w http.ResponseWriter, r *http.Request) {
@@ -1344,11 +1346,12 @@ func (h *ListRegions) Handle(w http.ResponseWriter, r *http.Request) {
 			"kinds":             s.Uplinks,
 		})
 	}
+	answer := map[string]interface{}{"regions": out, "count": len(out)}
+	if h.homes != nil {
+		answer["homes"] = h.homes.Countries()
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
-		"regions": out,
-		"count":   len(out),
-	})
+	_ = json.NewEncoder(w).Encode(answer)
 }
 
 // Track 3 (#588): mobile PacketTunnelProvider session bring-up.
@@ -1468,11 +1471,13 @@ func (h *RequestMobileSession) letIn(w http.ResponseWriter, r *http.Request, req
 		respondError(w, http.StatusUnauthorized, "api_key required")
 		return customer, quota, false, false
 	}
-	key, vErr := h.validator.Validate(r.Context(), req.APIKey)
+	key, vErr := h.validator.Validate(from(r), req.APIKey)
 	if vErr != nil && !errors.Is(vErr, errInvalidKey) {
 		why := store.RefusedFault
 		if _, ok := isStopped(vErr); ok {
 			why = store.RefusedStopped
+		} else if errors.Is(vErr, errTooManyNew) {
+			why = store.RefusedTooManyNew
 		}
 		h.refused(r, req.Region, why)
 		respondFault(w, r, vErr)
@@ -1480,8 +1485,9 @@ func (h *RequestMobileSession) letIn(w http.ResponseWriter, r *http.Request, req
 	}
 	if vErr != nil {
 		MobileSessionRequests.WithLabelValues("unauthorized").Inc()
+		claimed, _ := uuid.Parse(req.CustomerID)
 		h.logger.Warn("mobile session: api key rejected",
-			slog.String("customer_id", req.CustomerID),
+			someone(claimed),
 			slog.String("error", vErr.Error()))
 		respondError(w, http.StatusUnauthorized, "invalid api_key")
 		return customer, quota, false, false
@@ -1491,8 +1497,7 @@ func (h *RequestMobileSession) letIn(w http.ResponseWriter, r *http.Request, req
 	customer, vErr = uuid.Parse(key.Customer)
 	if vErr != nil {
 		MobileSessionRequests.WithLabelValues("unauthorized").Inc()
-		h.logger.Warn("mobile session: api key has no customer",
-			slog.String("customer_id", req.CustomerID))
+		h.logger.Warn("mobile session: api key has no customer")
 		respondError(w, http.StatusUnauthorized, "invalid api_key")
 		return customer, quota, false, false
 	}

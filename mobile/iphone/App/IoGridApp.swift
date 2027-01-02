@@ -54,12 +54,14 @@ enum Pictures {
 
     static var isPlaying: Bool { scene != nil }
 
+    static var place: Place { Place(id: UserDefaults.standard.string(forKey: "at") ?? "ch-zurich") }
+
     @MainActor
     static func play(_ vpn: VPN, _ world: World, open: (HomeView.Sheet) -> Void) {
         #if targetEnvironment(simulator)
         guard let name = scene else { return }
         Choices.shared.welcomed = name != "welcome"
-        let place = Place(id: UserDefaults.standard.string(forKey: "at") ?? "ch-zurich")
+        let place = place
         Choices.shared.isDouble = name.hasPrefix("two")
         Choices.shared.isDisguised = name == "disguise"
         switch name {
@@ -67,7 +69,7 @@ enum Pictures {
         case "on": vpn.play(.on, at: place)
         case "moving": vpn.play(.moving, at: place)
         case "problem": vpn.play(.off, at: place, problem: .noAnswer)
-        case "places": open(.places)
+        case "places", "found": open(.places)
         case "protection": open(.protection)
         case "wallet", "buy", "month", "month-ask", "month-code", "month-one", "month-new", "month-enter", "month-full":
             let all = ["iphone", "mac", "windows", "iphone", "android"]

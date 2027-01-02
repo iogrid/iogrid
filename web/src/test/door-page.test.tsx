@@ -201,6 +201,12 @@ describe("somebody who is signed in asks for the app of the iPhone", () => {
     expect(screen.getByText(/^A Windows PC and a computer with Linux can have the VPN at once\./)).toBeVisible();
   });
 
+  it("hears of Android too, once there is an app for it", async () => {
+    vi.stubEnv("IOGRID_ANDROID_VPN_DOWNLOAD_URL", "https://releases.example.org/latest/iogrid-vpn.apk");
+    await open(AskPage, { for: "vpn" });
+    expect(screen.getByText(/^An Android phone and a computer with Linux can have the VPN at once\./)).toBeVisible();
+  });
+
   it("hears it when it was not written down, and can try again", async () => {
     now.leaveWish.mockResolvedValue("away");
     await open(AskPage, { for: "vpn" });

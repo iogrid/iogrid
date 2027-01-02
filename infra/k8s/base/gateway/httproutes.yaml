@@ -32,7 +32,7 @@ spec:
             set:
               - name: X-Iogrid-From-Outside
                 value: "1"
-            remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip]
+            remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip, X-Real-Ip]
       backendRefs:
         - name: gateway-bff
           port: 8080
@@ -51,7 +51,7 @@ spec:
             set:
               - name: X-Iogrid-From-Outside
                 value: "1"
-            remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip]
+            remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip, X-Real-Ip]
       backendRefs:
         - name: program-gateway
           port: 8080
@@ -201,7 +201,7 @@ spec:
             set:
               - name: X-Iogrid-From-Outside
                 value: "1"
-            remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip]
+            remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip, X-Real-Ip]
       backendRefs:
         - name: build-gateway
           port: 8080
@@ -222,7 +222,7 @@ spec:
             set:
               - name: X-Iogrid-From-Outside
                 value: "1"
-            remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip]
+            remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip, X-Real-Ip]
       backendRefs:
         - name: demo-gateway
           port: 8080
@@ -248,7 +248,7 @@ spec:
             set:
               - name: X-Iogrid-From-Outside
                 value: "1"
-            remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip]
+            remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip, X-Real-Ip]
       backendRefs:
         - name: program-gateway
           port: 8080

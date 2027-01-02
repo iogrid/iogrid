@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -57,12 +58,21 @@ type Config struct {
 	// Server is ours, with https:// before it, and Credential what it gave to this device when it joined.
 	Server     string
 	Credential string
+	// At are addresses of our server. They are tried before its name: a phone whose names go through this tunnel cannot
+	// ask for one while nobody is at its other end.
+	At []netip.Addr
 	// Key is this device's WireGuard key. It never leaves it.
 	Key [32]byte
 	// HomeID is the computer to go through; empty: the only one there is.
 	HomeID string
+	// Any: one of the others will do as well when that one is not there, or when there are several and none is named. It
+	// is chosen at the beginning: a tunnel that stands stays at its computer, because websites see the address of that.
+	Any bool
 	// Knows says whether this home has always had this key. The first time it is remembered.
 	Knows func(home string, key []byte) bool
+	// Hide keeps every address of this device from the home: it opens no socket, asks no STUN server, and all packets go
+	// through our server. While that is not there, there is no way at all.
+	Hide bool
 	// Watch: look for another network by oneself. Without it somebody calls Moved.
 	Watch bool
 	Log   *slog.Logger
@@ -76,6 +86,7 @@ type Config struct {
 	// LeavesFrom is the address of this device from which packets leave for there.
 	LeavesFrom func(to netip.AddrPort) netip.Addr
 	HTTP       *http.Client
+	LookUp     func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
 // Status is how it is now.
@@ -165,6 +176,8 @@ type Tunnel struct {
 	next     *intro            // a newer one, while the direct way of cur is better than none
 	homes    map[string]uint32 // by id, the number of its line
 	metLine  uint32            // the one of our home when we were introduced
+	taken    string            // the computer that Any has come to
+	looks    int               // how often we were told whom to ask for our address
 	stun     stunState
 	inside   []netip.Addr
 	observed []netip.AddrPort
@@ -195,14 +208,22 @@ func Start(cfg Config, t tun.Device) (*Tunnel, error) {
 	if cfg.More == nil {
 		cfg.More = func() (net.PacketConn, error) { return net.ListenPacket("udp4", ":0") }
 	}
+	if cfg.Hide {
+		cfg.Sockets, cfg.More = noSockets{cfg.Sockets.BatchSize()}, func() (net.PacketConn, error) { return nil, net.ErrClosed }
+	}
 	if cfg.HTTP == nil {
-		cfg.HTTP = ourClient()
+		cfg.HTTP = ourClient(cfg.At)
 	}
 	if cfg.Addresses == nil {
 		cfg.Addresses = ownAddresses
 	}
 	if cfg.LeavesFrom == nil {
 		cfg.LeavesFrom = leavesFrom
+	}
+	if cfg.LookUp == nil {
+		cfg.LookUp = func(ctx context.Context, host string) ([]netip.Addr, error) {
+			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		}
 	}
 	w := &Tunnel{cfg: cfg, began: time.Now().Add(-time.Second), inner: cfg.Sockets, kick: make(chan struct{}, 1), came: make(chan []byte, 512),
 		replied: make(chan struct{}, 1), ready: make(chan struct{}),
@@ -211,9 +232,9 @@ func Start(cfg Config, t tun.Device) (*Tunnel, error) {
 	w.route.Store(&routes{changed: make(chan struct{})})
 	w.inside, w.since = cfg.Addresses(), uint32(time.Now().Unix())
 	w.bind = &bind{t: w}
-	w.line = newLine(cfg.Server, cfg.Credential, cfg.HomeID, cfg.HTTP, events{up: func() { w.tell(func(s *Status) { s.Server = true }) }, down: w.down, words: w.hear, packets: w.fromServer})
+	w.line = newLine(cfg.Server, cfg.Credential, cfg.HomeID, cfg.Hide, cfg.HTTP, events{up: func() { w.tell(func(s *Status) { s.Server = true }) }, down: w.down, words: w.hear, packets: w.fromServer})
 	quiet := func(string, ...any) {}
-	w.dev = device.NewDevice(t, w.bind, &device.Logger{Verbosef: quiet, Errorf: func(f string, a ...any) { cfg.Log.Debug("wireguard: " + fmt.Sprintf(f, a...)) }})
+	w.dev = device.NewDevice(onlyAnswers(t), w.bind, &device.Logger{Verbosef: quiet, Errorf: func(f string, a ...any) { cfg.Log.Debug("wireguard: " + fmt.Sprintf(f, a...)) }})
 	if err := w.dev.IpcSet("private_key=" + hex.EncodeToString(cfg.Key[:]) + "\n"); err != nil {
 		w.dev.Close()
 		return nil, err
@@ -272,8 +293,8 @@ func (t *Tunnel) wireGuard(what string) (n int64) {
 	return n
 }
 
-// greetedAt is when the last greeting was finished.
-func (t *Tunnel) greetedAt() time.Time {
+// Greeted is when the last greeting was finished; before the first one it is 1970.
+func (t *Tunnel) Greeted() time.Time {
 	return time.Unix(t.wireGuard("last_handshake_time_sec"), t.wireGuard("last_handshake_time_nsec"))
 }
 
@@ -384,14 +405,21 @@ func (t *Tunnel) hear(w said) {
 			t.homes[h.ID] = h.Line
 		}
 		if w.T == "welcome" {
-			t.lookUp(w.STUN)
+			if !t.cfg.Hide {
+				t.lookUp(w.STUN)
+			}
 			// The wish to be introduced has gone out already, with the first words.
-			t.metLine = t.homes[t.homeID()]
+			t.metLine = t.homes[t.named(t.line.wish())]
 		}
-		is, here := t.homes[t.homeID()]
+		home := t.homeID()
+		is, here := t.homes[home]
 		if here && is != t.metLine {
 			t.metLine = is
-			t.line.say(said{T: "connect", Home: t.homeID()})
+			t.line.say(said{T: "connect", Home: home})
+		}
+		if here && t.cfg.Any {
+			t.taken = home
+			t.line.wishFor(home)
 		}
 		if !here {
 			t.metLine = 0
@@ -420,15 +448,33 @@ func (t *Tunnel) hear(w said) {
 	}
 }
 
-// homeID is the computer to go through: the one of the settings, or the only one that is there.
-func (t *Tunnel) homeID() string {
-	if t.cfg.HomeID != "" || len(t.homes) != 1 {
-		return t.cfg.HomeID
-	}
-	for id := range t.homes {
+// named is the computer of this name, or without one the only one that is there.
+func (t *Tunnel) named(id string) string {
+	if id != "" || len(t.homes) != 1 {
 		return id
 	}
-	return ""
+	for id = range t.homes {
+	}
+	return id
+}
+
+// homeID is the computer to go through.
+func (t *Tunnel) homeID() string {
+	if !t.cfg.Any {
+		return t.named(t.cfg.HomeID)
+	}
+	if t.cur != nil {
+		return t.cur.home
+	}
+	for _, id := range []string{t.taken, t.cfg.HomeID} {
+		if _, here := t.homes[id]; here {
+			return id
+		}
+	}
+	if len(t.homes) == 0 {
+		return ""
+	}
+	return slices.Min(slices.Collect(maps.Keys(t.homes)))
 }
 
 func (t *Tunnel) meet(w said) {
@@ -478,7 +524,7 @@ func (t *Tunnel) meet(w said) {
 // greet begins WireGuard's greeting under the new introduction. It takes none within 5 s after the last one, so it may
 // need some tries; the old session goes on for so long.
 func (t *Tunnel) greet(in *intro, peer *device.Peer) {
-	was := t.greetedAt()
+	was := t.Greeted()
 	for range 100 {
 		if !in.greeted.Load() {
 			if err := peer.SendHandshakeInitiation(false); err != nil {
@@ -491,7 +537,7 @@ func (t *Tunnel) greet(in *intro, peer *device.Peer) {
 		case <-t.replied:
 			// It is read by another part of WireGuard in this moment.
 			for range 50 {
-				if t.greetedAt().After(was) {
+				if t.Greeted().After(was) {
 					t.readyOnce.Do(func() { close(t.ready) })
 					t.tell(func(s *Status) { s.Connected, s.Problem = true, "" })
 					return
@@ -598,6 +644,9 @@ func (t *Tunnel) heard(now time.Duration, in *intro, from place, w words, size i
 			t.lookWhere()
 		}
 	case kindHere:
+		if t.cfg.Hide {
+			return // nobody goes there
+		}
 		in.paths.theyAreAt(now, w.number, w.hard, w.many, w.addresses)
 		if w.hard {
 			return
@@ -647,35 +696,60 @@ func isWireGuard(b []byte) bool {
 
 // ---- Addresses ----
 
+// lookUp finds the STUN servers. A phone may have nobody to ask for a name before the tunnel stands, so it is tried
+// again until there is one.
 func (t *Tunnel) lookUp(names []string) {
 	names = names[:min(len(names), 4)]
+	t.looks++
+	mine := t.looks
 	go func() {
-		var all []netip.AddrPort
-		for _, name := range names {
-			host, port, err := net.SplitHostPort(name)
-			if err != nil {
-				continue
+		for pause := time.Second; ; pause = min(2*pause, 30*time.Second) {
+			all := t.addressesOf(names)
+			t.mu.Lock()
+			if mine != t.looks {
+				t.mu.Unlock()
+				return
 			}
-			number, err := net.LookupPort("udp", port)
-			if err != nil {
-				continue
-			}
-			found, _ := net.DefaultResolver.LookupNetIP(t.ctx, "ip", host)
-			// One address of each kind is enough.
-			for _, v4 := range []bool{true, false} {
-				if i := slices.IndexFunc(found, func(a netip.Addr) bool { return a.Unmap().Is4() == v4 }); i >= 0 {
-					all = append(all, netip.AddrPortFrom(found[i].Unmap(), uint16(number)))
+			if len(all) > 0 || len(names) == 0 {
+				if !slices.Equal(all, t.stun.servers) {
+					t.stun = stunState{servers: all}
 				}
+				t.askSTUN(t.now())
+				t.mu.Unlock()
+				t.wake()
+				return
+			}
+			t.mu.Unlock()
+			select {
+			case <-t.ctx.Done():
+				return
+			case <-time.After(pause):
 			}
 		}
-		t.mu.Lock()
-		if !slices.Equal(all, t.stun.servers) {
-			t.stun = stunState{servers: all}
-		}
-		t.askSTUN(t.now())
-		t.mu.Unlock()
-		t.wake()
 	}()
+}
+
+func (t *Tunnel) addressesOf(names []string) (all []netip.AddrPort) {
+	for _, name := range names {
+		host, port, err := net.SplitHostPort(name)
+		if err != nil {
+			continue
+		}
+		number, err := net.LookupPort("udp", port)
+		if err != nil {
+			continue
+		}
+		limited, stop := context.WithTimeout(t.ctx, 10*time.Second)
+		found, _ := t.cfg.LookUp(limited, host)
+		stop()
+		// One address of each kind is enough.
+		for _, v4 := range []bool{true, false} {
+			if i := slices.IndexFunc(found, func(a netip.Addr) bool { return a.Unmap().Is4() == v4 }); i >= 0 {
+				all = append(all, netip.AddrPortFrom(found[i].Unmap(), uint16(number)))
+			}
+		}
+	}
+	return all
 }
 
 // askSTUN begins to ask under which address we are seen. The answers are only needed to be found, so nobody is asked
@@ -749,6 +823,9 @@ func (t *Tunnel) lookWhere() {
 }
 
 func (t *Tunnel) sayWhere(in *intro) {
+	if t.cfg.Hide {
+		return
+	}
 	hard, all := t.addresses()
 	t.wasHere = fmt.Sprint(hard, all)
 	t.number++
