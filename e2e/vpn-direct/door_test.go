@@ -17,6 +17,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -230,7 +231,8 @@ func TestNewDoorsBringNoNewGuesses(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	t.Logf("%d ports are asked in 17 s", len(ports))
-	if n := len(ports); n < 1000 || n > 1400 {
+	// A door that goes takes along what is left of its turn.
+	if n := len(ports); n < 500 || n > 1400 {
 		t.Errorf("%d ports are asked, and one turn has 1200", n)
 	}
 }
@@ -240,7 +242,12 @@ func TestAPassHasAnEnd(t *testing.T) {
 	_, s, p := pair(t, 50, 0, 0, 0)
 	const good = 8 * time.Second
 	first := time.Now().Truncate(time.Second).Add(good)
-	door := s.door(p.phone, func(p *direct.Pass) { p.Expires = p.Issued.Add(good) })
+	var renewed atomic.Bool
+	door := s.door(p.phone, func(p *direct.Pass) {
+		if p.Expires = p.Issued.Add(good); !renewed.Load() {
+			p.Issued, p.Expires = first.Add(-good), first
+		}
+	})
 	c := s.askAt(door, desk, "echo")
 	defer func() { _ = c.Close() }()
 	if !answers(c, 3*time.Second) {
@@ -253,6 +260,7 @@ func TestAPassHasAnEnd(t *testing.T) {
 	if after := last.Sub(first); after > 2*time.Second || after < -time.Second {
 		t.Errorf("the last answer came %v after the end of the pass", after)
 	}
+	renewed.Store(true)
 	began := time.Now()
 	for {
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
