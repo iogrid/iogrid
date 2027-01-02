@@ -4,7 +4,7 @@ struct HomeView: View {
     @State private var vpn = VPN.shared
     @State private var world = World.shared
     @State private var choices = Choices.shared
-    @State private var wallet = Wallet.shared
+    @State private var account = Account.shared
     @State private var sheet: Sheet?
     /// The height between the words above and the buttons below, for the globe.
     @State private var free = 0.0...600.0
@@ -18,6 +18,9 @@ struct HomeView: View {
         return world.place(choices.place) ?? world.suggested
     }
 
+    /// Nobody has signed in. The globe and its places are there all the same.
+    private var isAsking: Bool { !account.isIn && account.isKnown && vpn.isKnown && vpn.phase == .off }
+
     var body: some View {
         screen
             .preferredColorScheme(.look)
@@ -30,18 +33,13 @@ struct HomeView: View {
                     await vpn.look()
                     vpn.watch(true)
                 }
-                await world.refresh()
-                // What a picture shows is not from the server.
-                guard !Pictures.isPlaying else { return }
-                await Pass.shared.refresh()
-                await wallet.refresh()
+                async let places: Void = world.refresh()
+                await account.refresh()
+                await places
             }
-            // The refusal has no words for the app, and a VPN that was on only falls silent: the plan says why. Or another
-            // device has paid the next month, and nothing is used up.
-            .task(id: vpn.problem) {
-                guard !Pictures.isPlaying, [.stopped, .silent, .shareUsed].contains(vpn.problem) else { return }
-                await Pass.shared.refresh()
-            }
+            // A VPN that was on only falls silent when somebody has ended its key on another device.
+            .task(id: vpn.problem) { if vpn.problem == .silent { await account.refresh() } }
+            .onChange(of: account.isIn) { if !$1 { sheet = nil } }
             .sensoryFeedback(trigger: vpn.phase) { (_: Phase, now: Phase) -> SensoryFeedback? in
                 switch now {
                 case .on: .success
@@ -58,7 +56,7 @@ struct HomeView: View {
             LinearGradient(colors: [.night, Color.dusk.opacity(vpn.isOn ? 0.75 : 0.45), .night], startPoint: .top, endPoint: .bottom)
                 .animation(.easeInOut(duration: 1.2), value: vpn.isOn)
                 .ignoresSafeArea()
-            Globe(places: world.places, chosen: place, over: through, here: world.here, phase: vpn.phase, flow: vpn.speed.down + vpn.speed.up, free: free, isIdle: !choices.welcomed, pick: go)
+            Globe(places: world.places, chosen: place, over: through, here: world.here, phase: vpn.phase, flow: vpn.speed.down + vpn.speed.up, free: free, isIdle: isAsking && choices.place == nil, pick: go)
                 .ignoresSafeArea()
             VStack(spacing: 0) {
                 top
@@ -68,13 +66,15 @@ struct HomeView: View {
                         let frame = $0.frame(in: .global)
                         return Double(frame.minY + 10)...Double(max(frame.minY + 11, frame.maxY))
                     } action: { free = $0 }
-                chips.padding(.bottom, 12)
-                plate
+                if isAsking {
+                    SignIn().padding(20).plate().padding(.horizontal, 12).transition(.opacity)
+                } else {
+                    chips.padding(.bottom, 12)
+                    plate
+                }
             }
             .padding(.bottom, 6)
-            .opacity(choices.welcomed ? 1 : 0)
-            .accessibilityHidden(!choices.welcomed)
-            if !choices.welcomed { Welcome().transition(.opacity) }
+            .animation(.smooth(duration: 0.6), value: isAsking)
         }
     }
 
@@ -90,19 +90,24 @@ struct HomeView: View {
 
     private func go(to place: Place) {
         sheet = nil
-        Task { await vpn.go(to: place) }
+        // Without a sign-in there is nothing to switch on yet.
+        if isAsking { choices.place = place.id } else { Task { await vpn.go(to: place) } }
     }
 
     // MARK: above
 
     private var top: some View {
         HStack {
-            Button { sheet = .wallet } label: {
-                Label(wallet.balance.map { "\($0.available.text(digits: 0)) GRID" } ?? "GRID", systemImage: "circle.hexagongrid.fill")
-                    .font(.subheadline.weight(.semibold)).monospacedDigit().padding(.horizontal, 14).frame(height: 44)
+            if account.isIn {
+                Button { sheet = .wallet } label: {
+                    Label(left, systemImage: "circle.hexagongrid.fill")
+                        .font(.subheadline.weight(.semibold)).monospacedDigit().contentTransition(.numericText()).padding(.horizontal, 14).frame(height: 44)
+                }
+                .bead()
+                .animation(.smooth, value: left)
+                .accessibilityLabel("Wallet")
+                .accessibilityValue(left)
             }
-            .bead()
-            .accessibilityLabel("Wallet")
             Spacer()
             Button { sheet = .protection } label: {
                 Image(systemName: choices.shield == .off && choices.always == .off ? "shield" : "shield.lefthalf.filled")
@@ -115,18 +120,40 @@ struct HomeView: View {
         .padding(.horizontal, 18)
     }
 
+    /// "1.6 GRID". Of much nobody counts the hundredths.
+    private var left: String {
+        guard let much = account.left?.available else { return "GRID" }
+        return "\(much.text(digits: much.nano < 100_000_000_000 ? 2 : 0)) GRID"
+    }
+
     private var headline: some View {
         VStack(spacing: 6) {
-            Text(title)
+            Text(isAsking ? "Be anywhere." : title)
                 .font(.display(34)).multilineTextAlignment(.center).minimumScaleFactor(0.6).lineLimit(2)
                 .contentTransition(.opacity)
                 .accessibilityAddTraits(.isHeader)
-            subtitle.font(.subheadline.weight(.medium)).foregroundStyle(Color.soft)
+            if isAsking { choice } else { subtitle.font(.subheadline.weight(.medium)).foregroundStyle(Color.soft) }
         }
         .padding(.horizontal, 24)
         .shadow(color: .night.opacity(0.8), radius: 12)
         .animation(.smooth(duration: 0.4), value: vpn.phase)
         .animation(.smooth(duration: 0.4), value: vpn.place)
+    }
+
+    @ViewBuilder
+    private var choice: some View {
+        if let place {
+            Button { sheet = .places } label: {
+                HStack(spacing: 8) {
+                    Text(place.flag)
+                    Text(place.name).lineLimit(1)
+                    Image(systemName: "chevron.up").imageScale(.small).foregroundStyle(Color.soft)
+                }
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink).padding(.horizontal, 14).frame(height: 44)
+            }
+            .bead()
+            .accessibilityHint("Choose another place")
+        }
     }
 
     private var title: LocalizedStringKey {
@@ -192,7 +219,7 @@ struct HomeView: View {
 
     private var plate: some View {
         VStack(spacing: 14) {
-            if let problem = vpn.problem { trouble(stop == nil ? problem : .stopped) }
+            if let problem { trouble(problem) }
             if let place { row(place) } else if world.isLate { Text(Problem.serviceDown.title).foregroundStyle(Color.soft).padding() } else { ProgressView().padding() }
             if vpn.phase == .on { live }
             button
@@ -201,7 +228,7 @@ struct HomeView: View {
         .plate()
         .padding(.horizontal, 12)
         .animation(.spring(duration: 0.5, bounce: 0.15), value: vpn.phase)
-        .animation(.spring(duration: 0.4), value: vpn.problem)
+        .animation(.spring(duration: 0.4), value: problem)
     }
 
     private func row(_ place: Place) -> some View {
@@ -283,8 +310,12 @@ struct HomeView: View {
     private var button: some View {
         switch vpn.phase {
         case .off:
-            Button("Connect") { if let place { go(to: place) } }
-                .buttonStyle(MainButton()).disabled(place == nil).accessibilityIdentifier("connect")
+            if account.isUsedUp {
+                Button("Get more") { sheet = .wallet }.buttonStyle(MainButton()).accessibilityIdentifier("more")
+            } else {
+                Button("Connect") { if let place { go(to: place) } }
+                    .buttonStyle(MainButton()).disabled(place == nil).accessibilityIdentifier("connect")
+            }
         case .connecting:
             Button("Cancel") { Task { await vpn.leave() } }.buttonStyle(MainButton(isQuiet: true))
         case .on, .moving:
@@ -294,25 +325,30 @@ struct HomeView: View {
         }
     }
 
-    private var stop: Plan.Stop? { Pass.shared.plan?.stopped }
+    /// What our server says of the account. It stays until it is no longer so.
+    private var lasting: Problem? { vpn.phase != .off ? nil : account.isFrozen ? .frozen : account.isUsedUp ? .usedUp : nil }
+
+    private var problem: Problem? {
+        // There is GRID again.
+        lasting ?? (vpn.problem == .usedUp && !account.isGiftWaiting ? nil : vpn.problem)
+    }
 
     private func trouble(_ problem: Problem) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.trouble)
             VStack(alignment: .leading, spacing: 3) {
-                Text(problem.title).font(.subheadline.weight(.semibold))
-                if problem == .stopped, let stop { Text(verbatim: stop.reason).font(.footnote).foregroundStyle(Color.ink) }
-                Text(problem.advice).font(.footnote).foregroundStyle(Color.soft)
+                Text(problem == .usedUp && account.isGiftWaiting ? String(localized: "More is on the way") : problem.title).font(.subheadline.weight(.semibold))
+                if !problem.advice.isEmpty { Text(problem.advice).font(.footnote).foregroundStyle(Color.soft) }
                 if problem.elsewhere, let next = world.suggested(besides: vpn.place) {
                     Button { go(to: next) } label: { Text("Go to \(next.name) instead").multilineTextAlignment(.leading) }
                         .font(.footnote.weight(.semibold)).padding(.top, 4)
-                } else if problem.endsWithAMonth {
-                    Button("Open the wallet") { sheet = .wallet }.font(.footnote.weight(.semibold)).padding(.top, 4)
                 }
             }
             Spacer(minLength: 0)
-            Button { vpn.problem = nil } label: { Image(systemName: "xmark").font(.footnote.weight(.bold)).foregroundStyle(Color.soft).frame(width: 30, height: 30) }
-                .accessibilityLabel("Close")
+            if lasting == nil {
+                Button { vpn.problem = nil } label: { Image(systemName: "xmark").font(.footnote.weight(.bold)).foregroundStyle(Color.soft).frame(width: 30, height: 30) }
+                    .accessibilityLabel("Close")
+            }
         }
         .padding(12)
         .background(Color.trouble.opacity(0.12), in: .rect(cornerRadius: 18))

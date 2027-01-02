@@ -73,8 +73,15 @@ actor Engine {
     /// Of our server, for the time when nobody at the other end leads to a name server.
     private var addresses: [String] = []
 
+    /// The last way, as our server knows it.
+    private var session = ""
+
     /// A way is good for 24 hours at our server.
     private static let lasts: TimeInterval = 23 * 3600
+    /// So often our server says what is left.
+    private static let tells: TimeInterval = 60
+    /// The key of this iPhone, in the keychain of the tunnel: iOS starts it without the app, too.
+    private static let kept = "iogrid.tunnel.device"
 
     init(provider: PacketTunnelProvider) { self.provider = provider }
 
@@ -86,6 +93,9 @@ actor Engine {
         let mine = latest
         isBusy = true
         defer { isBusy = false }
+        keep(order)
+        var order = order
+        if order.account.isEmpty, order.deviceKey == nil { order = order.with(kept: try Keychain.read(Self.kept)) }
         var (way, settings) = try await search(for: order)
         // As long as the tunnel is not up the name is still found.
         await lookUp()
@@ -125,7 +135,9 @@ actor Engine {
     }
 
     func answer(_ message: Message) async -> Report {
-        if case .go(let order) = message {
+        if case .go(var order, let key) = message {
+            order.deviceKey = key
+            keep(order)
             do {
                 try await move(to: order)
                 report.problem = nil
@@ -136,6 +148,17 @@ actor Engine {
         }
         await count()
         return report
+    }
+
+    private func keep(_ order: Order) { if let kept = order.kept { Keychain.keep(kept, as: Self.kept) } }
+
+    /// It goes off by itself, and iOS tells the app why.
+    private func end(_ why: Problem) async {
+        log.info("it ends: \(String(describing: why), privacy: .public)")
+        isStopped = true
+        watch = nil
+        await halt()
+        provider.cancelTunnelWithError(why)
     }
 
     // MARK: from one place to another
@@ -188,17 +211,21 @@ actor Engine {
     }
 
     private func search(for order: Order) async throws -> (Way, Settings) {
+        guard order.isAllowed else { throw Problem.signInFirst }
         let asked = Task { try await look(for: order) }
         question = asked
         defer { question = nil }
-        return try await asked.value
+        do { return try await asked.value } catch Problem.signedOut {
+            if let kept = order.kept, kept == (try? Keychain.read(Self.kept)) { Keychain.remove(Self.kept) }
+            throw Problem.signedOut
+        }
     }
 
     private func look(for order: Order) async throws -> (Way, Settings) {
         if Place(id: order.place).isHome { return try await home(for: order) }
         do {
             let (first, last) = try await hops(for: order)
-            let way = Way(order: order, place: last.session.place, entry: first?.session.place, hasSecondKey: last.secondKey != nil)
+            let way = Way(order: order, session: last.session.id, place: last.session.place, left: last.session.balance, entry: first?.session.place, hasSecondKey: last.secondKey != nil)
             let tunnel = try tunnel(to: last)
             tunnel.entry = try first.map { try self.tunnel(to: $0) }
             return (way, .place(dressed(tunnel, for: order)))
@@ -279,7 +306,8 @@ actor Engine {
         untried = nil
         (report.place, report.entry, report.hasSecondKey) = (way.place, way.entry, way.hasSecondKey)
         report.isDisguised = isDisguised && !Place(id: way.place).isHome
-        ends = way.ends
+        report.left = way.left ?? report.left
+        (session, ends) = (way.session, way.ends)
         log.info("through \(self.report.entry ?? "", privacy: .public) \(self.report.place, privacy: .public)")
     }
 
@@ -299,7 +327,9 @@ actor Engine {
     /// What one order has come to.
     private struct Way: Sendable {
         let order: Order
+        let session: String
         let place: String
+        let left: Left?
         /// Where to go in when there are two computers.
         var entry: String?
         var hasSecondKey = false
@@ -310,16 +340,14 @@ actor Engine {
     private enum Settings { case place(TunnelConfiguration), home(Coordinator.Home, PrivateKey, Shield) }
 
     private func home(for order: Order) async throws -> (Way, Settings) {
-        var way = Way(order: order, place: order.place)
         if !isLost, case .home(let now) = line, self.order?.place == order.place {
             // Only the shield is another one. A second place at the home is not to be had for that.
-            way.ends = ends
-            return (way, .home(now.home, now.key, order.shield))
+            return (Way(order: order, session: now.home.id, place: order.place, left: nil, ends: ends), .home(now.home, now.key, order.shield))
         }
         // A new key for each way: a home cannot tell that it has had this phone before.
         let key = PrivateKey()
         let home = try await ask { try await Coordinator.home(for: order, key: key.publicKey.base64Key, at: $0) }
-        return (way, .home(home, key, order.shield))
+        return (Way(order: order, session: home.id, place: order.place, left: home.balance), .home(home, key, order.shield))
     }
 
     /// The computer to go out at, and the one to go in at when there are two.
@@ -419,6 +447,7 @@ actor Engine {
     private func keepWatch() async {
         var pulse = Pulse()
         var pause: TimeInterval = 5
+        var told = Date.now
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(5))
             if addresses.isEmpty { await lookUp() }
@@ -431,6 +460,13 @@ actor Engine {
                 isLost = true
             }
             show(moving: isLost)
+            // The paid month of the old number is over.
+            guard order.isAllowed else { return await end(.signInFirst) }
+            if !isLost, let key = order.deviceKey, Date.now.timeIntervalSince(told) > Self.tells {
+                told = .now
+                if let why = await hear(key) { return await end(why) }
+                continue
+            }
             // Two computers that nobody wants any more: our server had no answer when somebody switched them off.
             guard isLost || Date.now > ends || (order.entry == nil && report.entry != nil) else { continue }
             log.info("looking for another way")
@@ -440,11 +476,24 @@ actor Engine {
                 pulse = Pulse()
                 pause = 5
             } catch {
+                if Problem(error).isFinal { return await end(Problem(error)) }
                 log.error("none yet: \(String(describing: error), privacy: .public)")
                 try? await Task.sleep(for: .seconds(pause))
                 pause = min(pause * 2, 20)
             }
         }
+    }
+
+    /// Asks our server what is left. A problem: it goes no further with this key. Without an answer nothing changes.
+    private func hear(_ key: String) async -> Problem? {
+        let why: Problem?
+        do {
+            let state = try await Coordinator.state(of: session, key: key)
+            report.left = state.balance ?? report.left
+            why = state.problem
+        } catch { why = Problem(error) }
+        // The app may have sent another order in the meantime, with a new key.
+        return why?.isFinal == true && order?.deviceKey == key && !isBusy ? why : nil
     }
 
     private func lookUp() async {

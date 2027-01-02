@@ -41,22 +41,6 @@
       "message": "store: too many sign-in codes were asked for in the last hour"
     }
   },
-  "not_sold": {
-    "status": 404,
-    "answer": {
-      "code": "not_offered",
-      "message": "a month of the VPN is not sold here yet"
-    }
-  },
-  "not_enough": {
-    "status": 402,
-    "answer": {
-      "code": "insufficient_credit",
-      "message": "not enough credit",
-      "needed": "60000000000",
-      "available": "0"
-    }
-  },
   "not_that_many": {
     "status": 400,
     "answer": {
@@ -75,119 +59,7 @@
     "status": 503,
     "answer": {
       "code": "billing_unavailable",
-      "message": "this did not work just now, and it is not your fault: please try again in a moment (fault 9a304a58)"
-    }
-  },
-  "new_price": {
-    "status": 409,
-    "answer": {
-      "code": "price_changed",
-      "message": "a month costs more now",
-      "needed": "60000000001"
-    }
-  },
-  "no_month": {
-    "status": 404,
-    "answer": {
-      "code": "not_found",
-      "message": "this month is not paid"
-    }
-  },
-  "month_full": {
-    "status": 409,
-    "answer": {
-      "code": "month_full",
-      "devices": [
-        {
-          "device": "1f2a91c07be4d865",
-          "kind": "iphone",
-          "this": false
-        },
-        {
-          "device": "2f2a91c07be4d865",
-          "kind": "iphone",
-          "this": false
-        },
-        {
-          "device": "3f2a91c07be4d865",
-          "kind": "iphone",
-          "this": false
-        },
-        {
-          "device": "4f2a91c07be4d865",
-          "kind": "iphone",
-          "this": false
-        },
-        {
-          "device": "5f2a91c07be4d865",
-          "kind": "iphone",
-          "this": false
-        }
-      ],
-      "message": "5 devices use this month already. Take one of them off, then this one can use it."
-    }
-  },
-  "taken_off": {
-    "status": 409,
-    "answer": {
-      "code": "taken_off",
-      "devices": [
-        {
-          "device": "1f2a91c07be4d865",
-          "kind": "iphone",
-          "this": false
-        },
-        {
-          "device": "2f2a91c07be4d865",
-          "kind": "iphone",
-          "this": false
-        },
-        {
-          "device": "3f2a91c07be4d865",
-          "kind": "iphone",
-          "this": false
-        },
-        {
-          "device": "4f2a91c07be4d865",
-          "kind": "iphone",
-          "this": false
-        },
-        {
-          "device": "5f2a91c07be4d865",
-          "kind": "iphone",
-          "this": false
-        }
-      ],
-      "message": "This device was taken off the month. Enter the code of the month again to bring it back."
-    }
-  },
-  "month_worn_out": {
-    "status": 409,
-    "answer": {
-      "code": "month_worn_out",
-      "devices": [
-        {
-          "device": "1f2a91c07be4d865",
-          "kind": "iphone",
-          "this": false
-        },
-        {
-          "device": "2f2a91c07be4d865",
-          "kind": "iphone",
-          "this": false
-        },
-        {
-          "device": "3f2a91c07be4d865",
-          "kind": "iphone",
-          "this": false
-        },
-        {
-          "device": "4f2a91c07be4d865",
-          "kind": "iphone",
-          "this": false
-        }
-      ],
-      "message": "10 different devices have used this month, and it takes no more. One that was on it can come back; a new one can join the next month."
+      "message": "this did not work just now, and it is not your fault: please try again in a moment (fault 503edb58)"
     }
   },
   "too_many_topups": {

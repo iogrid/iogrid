@@ -125,10 +125,9 @@ func TestTheCodeOfAMonth(t *testing.T) {
 	}
 }
 
-// What the real server answers stands in a file: web/tests/journey/iphone-app-buys.journey.ts writes it, and looks that it is
-// still so. The server of these tests can be wrong about it.
+// What the real server has answered stands in a file. The server of these tests can be wrong about it.
 func TestTheRefusalsOfTheRealServer(t *testing.T) {
-	said, err := os.ReadFile("../../mobile/iphone/tests/answers/refusals.json")
+	said, err := os.ReadFile("testdata/refusals-month.json")
 	if err != nil {
 		t.Fatal(err)
 	}
