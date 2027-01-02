@@ -21,6 +21,37 @@ import (
 
 // These change the network of the computer and need root: test/on-a-mac.sh runs them on a Mac that is thrown away.
 
+// A hotel before the sign-in: macOS knows the router of the card, and does not take it for everybody yet.
+func TestOnAMacANetworkThatIsNotTrustedYet(t *testing.T) {
+	if os.Getenv("ON_A_MAC_TO_THROW_AWAY") == "" {
+		t.Skip("only on a Mac that is thrown away")
+	}
+	m := &mac{}
+	c, err := m.card()
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := func(what ...string) {
+		if err := run("", "/sbin/route", append([]string{"-q", "-n"}, what...)...); err != nil {
+			t.Error(err)
+		}
+	}
+	route("delete", "default")
+	if now, err := m.card(); !errors.Is(err, errNoCard) {
+		t.Errorf("no router at all: %v, %v", now, err)
+	}
+	route("add", "-ifscope", c.name, "default", c.router.String())
+	now, err := m.card()
+	route("delete", "-ifscope", c.name, "default")
+	route("add", "default", c.router.String())
+	if err != nil || now != c {
+		t.Errorf("%v, not %v, %v", now, c, err)
+	}
+	if now, err = m.card(); err != nil || now != c {
+		t.Errorf("as before: %v, not %v, %v", now, c, err)
+	}
+}
+
 // far is a tunnel whose other end is the test itself.
 type far struct {
 	t    *testing.T
