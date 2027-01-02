@@ -103,7 +103,8 @@ A model without a copy answers `503 model_not_ready`; when all copies are busy i
 ## Straight to the computer
 
 A customer's program can ask for a pass and then go to the computer itself ([ADR 0038](../adr/0038-every-service-goes-directly.md), [the contract](../contracts/direct-v1.md)).
-`PROGRAM_GATEWAY_DIRECT` is off, and stays so until vpn-svc and the computers know passes. Then, in this order:
+`PROGRAM_GATEWAY_DIRECT` is off, and stays so until vpn-svc and the computers know passes, and the billing-svc runs that came with this: an older one
+refuses the question for a pass, and nobody gets one. Then, in this order:
 
 1. The key that signs the passes, made where nobody sees it. It needs no copy: when it is lost, a new one costs nobody more than 10 minutes.
 

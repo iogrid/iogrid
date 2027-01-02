@@ -38,20 +38,22 @@ Then `POST /v1/direct/passes`, with the customer's API key as today (`Authorizat
 | `400` | `bad_request`, also without the header `Iogrid-Door` (section 8); `door_too_old` | says it and stops |
 | `401`, `402`, `403`, `429` | as the same call says today (`programs-v1.md` section 6) | passes it on |
 | `429` | `too_many_passes`: the limit below | passes it on |
-| `403` | `receipts_missing`: three passes in 24 hours ended without their receipts | passes it on |
+| `403` | `receipts_missing`: computers of three other owners miss the receipts of this workspace (section 6) | passes it on |
 | `503` | `model_not_ready`, `model_busy`: as today | passes it on |
-| `503` | `no_direct_way`: computers are there, none can be reached from this network. `"through": true` says that the old way is still there | takes the old address while `through` is true, else passes it on |
+| `503` | `no_direct_way`: computers are there, but none that can be reached from this network and is open to this door (section 6). `"through": true` says that the old way is still there | takes the old address while `through` is true, else passes it on |
 
 An error has the form of all of `/v1/ai`, so the door can hand it on as it is: `{"error": {"code": "no_direct_way", "message": "...", "type": "...", "param": null}, "through": true}`.
 
-At most 4 ways for one API key and one `kind` at the same time. A way is one door (`signs`) to one `run`, and it ends with its last pass.
+At most 16 ways for one API key and one `kind` at the same time. A way is one door (`signs`) to one `run`, and it ends with its last pass.
 So a renewal takes no second place, and two models on two computers each are four. Nothing of this answer names the computer or its owner.
 
 **Which computer.** One to which this door has a pass already, of several the one whose pass ends first: so a renewal keeps its computer,
 and the tunnel stays. Else one that can be reached directly before one over a computer that passes on. A computer with a pass is not
-taken from others: it does one call after the other, as today.
+taken from others: it does one call after the other, as today. One that misses receipts comes after the others, or is left out (section 6).
 
-**`most`** is 1,000 units, or what the customer's credit is still enough for, but never less than 20: then it is `402`.
+**`most`** is a quarter of the customer's free credit, at least 20 units and at most 1,000, so that the next pass and another order find
+something too. A new way also leaves 20 units for each of the 16 that may still come: with 320 units all 16 work. When less than 20 are
+free it is `429` `credit_in_use` while other work of the customer holds the rest, else `402`.
 
 **While it is off**, `start`, `keys` and `passes` say `503` `programs_off`. Receipts are still taken, and passes from before are settled.
 
@@ -148,10 +150,12 @@ token for each byte in or out and 256 tokens of its own for each call. It never 
 
 **The computer** counts too. While an answer that ended more than 5 seconds ago is not in a receipt, it takes no new one: `402
 receipt_missing`. For `web` the measure is 16 MB instead of 5 seconds. At `most` it takes nothing new: `402 pass_used_up`.
+It refuses a call of which it can see that it does not fit into the rest of the pass with the same `402 pass_used_up`, before it does
+anything for it, and the door then asks for a new pass. A door asks for the next pass before the rest is too small for its call.
 
 **The computer hands in** the highest receipt: `POST /v1/direct/receipts` at program-gateway with the computer's own credential,
 `{"receipts": [{"receipt": "1...", "counted": 41, "ended": false}]}` → `204`. Once a minute while the amount grows, and at the end of
-each pass with `ended`. Until it is taken it is tried again, up to 15 minutes after `exp`, also after a start.
+each pass with `ended`. Until it is taken it is tried again, up to 5 hours after `exp`, also after a start.
 
 - A pass under which no receipt came is handed in with its number: `{"jti": "<jti>", "counted": 3, "ended": true}`. Only so do we know
   that somebody used a computer and signed nothing. One that nobody used ends with `"counted": 0`, and the customer gets its hold back at once.
@@ -160,12 +164,22 @@ each pass with `ended`. Until it is taken it is tried again, up to 15 minutes af
 - After `ended` nothing more counts for this pass. An own computer hands in nothing.
 
 **program-gateway** opens one hold in the ledger for each pass (`jti`, `most`) before it signs the pass, and closes it with the highest amount
-that is signed by `signs`: at `ended`, or 15 minutes after `exp`. Without any receipt it closes with 0. Who gets how much
-of it is as today.
+that is signed by `signs`: at `ended`, or 15 minutes after `exp`, or 15 minutes after it is back when it was away. Without any receipt it
+closes with 0. Who gets how much of it is as today.
 
 - The sum is fixed first and told to the ledger after that, until the ledger has taken it. So it is the same sum each time, and it counts once.
-- `receipts_missing` counts a pass that is over, where the computer counted something and less than half of it is signed.
-- The ledger gives up a hold by itself after 30 minutes, for 0. When program-gateway is away for more than 5 minutes just then, that use is not paid.
+- The ledger gives up such a hold by itself after 6 hours, for 0. So nobody loses anything while program-gateway is away for less than that.
+- **A pass whose receipts are missing** is over, and the computer counted something and less than half of it is signed. Each counts for 24 hours:
+
+  | Missing | What happens |
+  |---|---|
+  | one, of this workspace at this computer | the computer is chosen for this workspace only when no other one can do the work |
+  | two | it is not chosen for this workspace |
+  | at computers of three different owners; whoever asks, and everybody who has asked for this workspace, is none of them | the workspace gets `403` `receipts_missing` |
+  | one computer says it of three workspaces | it is chosen last for everybody, and our log names it |
+
+- **What a door has not signed** at one `run`, of the passes that stand and of those that ended in the last 24 hours, is at most 2,000 units: above
+  that this door gets no pass to it. A pass that stands counts with everything that is not signed yet. So a door that never signs is through after three passes.
 - Who closes the workspace, or leaves, ends its passes at once. What was signed until then counts. The computer hears nothing of it:
   the pass still opens it until `exp`, free of charge.
 

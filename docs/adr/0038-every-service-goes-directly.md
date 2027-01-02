@@ -27,7 +27,7 @@ they stay as they are, and so does the one app file that such a page needs.
 2. **A pass opens it**: signed by `program-gateway`, good for 10 minutes, for one door, one computer, one run and one amount. `vpn-svc` and the computer check it alone. It is bound to the door's WireGuard key, so a stolen pass opens nothing. *Pattern: capability with proof of possession; lease.*
    *When the network is divided:* no new pass without us (consistency: nobody works without credit), and a tunnel that stands goes on until its pass ends (availability, 10 minutes at most).
 3. **The door signs what it owes, and the computer stops when it does not.** Each receipt is the sum so far; the highest counts. *Pattern: cumulative voucher, as in a payment channel. Delivery: at least once, and idempotent because the maximum is taken.*
-   The ledger stays as it is: one pass is one hold, `Begin` and `End` with the number of the pass (READ: `billing-svc/internal/ledger/ai.go`; an open hold is given up after 30 minutes, ours is closed after 25 at most).
+   The ledger stays as it is: one pass is one hold, `Begin` and `End` with the number of the pass (READ: `billing-svc/internal/ledger/ai.go`; an open hold is given up after 30 minutes, ours after 6 hours, so that a stop of `program-gateway` costs no owner his money; it is closed after 25 minutes at most while that runs).
 4. **Our server carries no packets of customers, devices or guests.** It passes on only the small sealed words with which two ends find each other.
 5. **Where both routers block it, another ioGrid computer passes the sealed packets on.** It makes the way to each end as a home does today and joins the two. It has no key. *Pattern: blind relay (TURN), on a third party's computer, for one introduction; graceful degradation.* Before that helps, the choice does:
    doors and computers say how they can be reached, and a computer that can be reached directly is chosen first.
@@ -64,7 +64,7 @@ The first piece to go live measures both ways with the same calls before anybody
 | T | The computer that passes on changes packets | WireGuard throws them away | it can stop them: then another one |
 | T | The computer answers wrongly | as today: direct or not changes nothing | as today |
 | R | The computer says it did more | only a signed amount counts, and the door signs what it counted | tokens that the door cannot count: at most one for each byte |
-| R | The customer signs nothing, or less | the computer takes no new call after 5 s; after three such passes there are no more | the calls that ended in these 5 s |
+| R | The customer signs nothing, or less | the computer takes no new call after 5 s; with more than 2,000 units unsigned the door gets no other pass to it; after two such passes the workspace gets none to it, and after three owners none at all | the calls that ended in these 5 s |
 | I | The owner reads the content | as today; the lock for that is ADR 0021, not this | as today |
 | I | Each end sees the other's address | said before (below) | that is what direct means |
 | D | A door floods a computer | limits for each pass; the computer ends the tunnel and says so | its address is known: the owner can be flooded from outside |
