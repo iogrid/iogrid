@@ -19,6 +19,8 @@ import (
 // home is where the page lies in the window. It exists nowhere: every request ends in this program, and nothing listens.
 const home = "https://iogrid-vpn.invalid/"
 
+const windowStyle = 0x00C00000 | 0x00080000 | 0x00020000 // a title, the menu of Windows, and a button that makes it small
+
 // window is the panel in a window of its own, with the WebView2 of Windows. Each thing below belongs to the desk.
 type window struct {
 	desk   *desk
@@ -27,6 +29,7 @@ type window struct {
 	browse func(address string) error
 
 	hwnd       windows.HWND // 0: it is closed
+	dpi        int          // the scale that it has now, 96 is 100 %
 	maker      *com         // ICoreWebView2Environment
 	controller *com
 	web        *com
@@ -85,10 +88,9 @@ func (w *window) goTo(page string) {
 
 // begin makes the window, and asks for its browser. That one comes a moment later.
 func (w *window) begin(page string) error {
-	const caption, systemMenu, minimizeBox = 0x00C00000, 0x00080000, 0x00020000
-	const style = caption | systemMenu | minimizeBox
-	at, dpi := w.place(style)
-	h, err := newWindow("iogrid-vpn-panel", "ioGrid VPN", style, 0, at, w.hears)
+	at, dpi := w.place()
+	w.dpi = dpi
+	h, err := newWindow("iogrid-vpn-panel", "ioGrid VPN", windowStyle, 0, at, w.hears)
 	if err != nil {
 		return err
 	}
@@ -363,12 +365,18 @@ func (a *answered) give(maker, what *com) error {
 
 // MARK: its place, its size, its colours
 
+// framed is the window around a page of this size.
+func framed(wide, high int32, dpi int) rect {
+	r := rect{0, 0, wide, high}
+	_, _, _ = adjustWindowRectExForDpi.Call(uintptr(unsafe.Pointer(&r)), windowStyle, 0, 0, uintptr(dpi))
+	return r
+}
+
 // place is a corner of the screen beside the clock.
-func (w *window) place(style uintptr) (at rect, dpi int) {
+func (w *window) place() (at rect, dpi int) {
 	bar := taskbar()
 	dpi = scale(bar)
-	at = rect{0, 0, int32(Width * dpi / 96), int32(Height * dpi / 96)}
-	_, _, _ = adjustWindowRectExForDpi.Call(uintptr(unsafe.Pointer(&at)), style, 0, 0, uintptr(dpi))
+	at = framed(int32(Width*dpi/96), int32(Height*dpi/96), dpi)
 	const nearest = 2
 	screen, _, _ := monitorFromWindow.Call(bar, nearest)
 	info := struct {
@@ -441,7 +449,18 @@ func (w *window) hears(message uint32, wide, long uintptr) (uintptr, bool) {
 		_, _, _ = fillRect.Call(wide, uintptr(unsafe.Pointer(&all)), brush)
 		_, _, _ = deleteObject.Call(brush)
 		return 1, true
+	case wmGetScaledSize: // Windows would let the frame grow like the page, but it has frames of its own for each scale
+		var page rect
+		_, _, _ = getClientRect.Call(uintptr(w.hwnd), uintptr(unsafe.Pointer(&page)))
+		dpi := int32(uint16(wide))
+		if w.dpi == 0 || dpi == 0 || page.Right == 0 { // it is small now
+			return 0, false
+		}
+		whole := framed(page.Right*dpi/int32(w.dpi), page.Bottom*dpi/int32(w.dpi), int(dpi))
+		**(**[2]int32)(unsafe.Pointer(&long)) = [2]int32{whole.Right - whole.Left, whole.Bottom - whole.Top}
+		return 1, true
 	case wmDpiChanged:
+		w.dpi = int(uint16(wide))
 		to := **(**rect)(unsafe.Pointer(&long))
 		const noZOrder, noActivate = 0x0004, 0x0010
 		_, _, _ = setWindowPos.Call(uintptr(w.hwnd), 0, uintptr(to.Left), uintptr(to.Top), uintptr(to.Right-to.Left), uintptr(to.Bottom-to.Top), noZOrder|noActivate)

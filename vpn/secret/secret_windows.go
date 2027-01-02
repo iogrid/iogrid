@@ -13,7 +13,11 @@ const Seals = true
 
 func Seal(open []byte) ([]byte, error) {
 	var out windows.DataBlob
-	err := windows.CryptProtectData(blob(open), nil, nil, 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, &out)
+	in := blob(open)
+	if in.Data == nil {
+		in.Data = new(byte) // Windows wants an address, also of nothing
+	}
+	err := windows.CryptProtectData(in, nil, nil, 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, &out)
 	return taken(out, err)
 }
 

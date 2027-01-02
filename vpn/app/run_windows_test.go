@@ -208,9 +208,9 @@ func TestWindow(t *testing.T) {
 	if !w.open("") {
 		t.Fatal("it does not open")
 	}
-	until(t, "the order of a click", func() bool { // the page waits for its first status
+	until(t, "the order of a click, with the place that is suggested here", func() bool { // the page waits for its first status
 		script("document.getElementById('switch').click()")
-		return s.heard(`{"do":"on"}`) > 0
+		return s.heard(`{"do":"on","place":"gb-london"}`) > 0
 	})
 
 	script("document.getElementById('to-earning').click()")
@@ -226,7 +226,20 @@ func TestWindow(t *testing.T) {
 	script("fetch('here')")
 	until(t, "a word of the page, which is still there", func() bool { return count("GET /here") > here })
 
-	// The screen gets another scale: Windows says how large the window is to be, and the page fills it.
+	// The screen gets another scale. Windows asks how large the window wants to be: the page grows with the scale, and not with
+	// the frame, which is another one there. What the answer makes of a real screen: test/at-the-screen.ps1.
+	w.desk.now(func() {
+		var page rect
+		var size [2]int32
+		_, _, _ = getClientRect.Call(uintptr(w.hwnd), uintptr(unsafe.Pointer(&page)))
+		dpi := w.dpi * 3 / 2
+		is, _, _ := sendMessage.Call(uintptr(w.hwnd), wmGetScaledSize, uintptr(dpi), uintptr(unsafe.Pointer(&size)))
+		want := framed(page.Right*3/2, page.Bottom*3/2, dpi)
+		if is != 1 || page.Right != int32(Width*w.dpi/96) || size != [2]int32{want.Right - want.Left, want.Bottom - want.Top} {
+			t.Error("its size at another scale: ", is, page, size, want)
+		}
+	})
+	// Then it says how large the window is to be, and the page fills it.
 	to := rect{20, 20, 500, 420}
 	w.desk.now(func() {
 		_, _, _ = sendMessage.Call(uintptr(w.hwnd), wmDpiChanged, 144|144<<16, uintptr(unsafe.Pointer(&to)))

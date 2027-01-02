@@ -70,6 +70,7 @@ const (
 	wmDisplayChange = 0x007E
 	wmSetIcon       = 0x0080
 	wmDpiChanged    = 0x02E0
+	wmGetScaledSize = 0x02E4
 	wmUser          = 0x0400
 	wmTodo          = 0x8000 + 1 // there is something to do on this thread
 	wmSign          = 0x8000 + 2 // somebody has done something with the sign
