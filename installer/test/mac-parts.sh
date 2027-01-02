@@ -79,20 +79,54 @@ left() {
 }
 # What took a day to come: the same bytes, in the same file, so that nothing was copied or came again.
 downloads=("$state/ai/models/trial/weights" "$state/tart/vms/iogridd-image-trial/disk.img")
+downloads_come() {
+    sudo -u _iogrid mkdir -p "$state/ai/models/trial" "$state/tart/vms/iogridd-image-trial"
+    for file in "${downloads[@]}"; do sudo -u _iogrid dd if=/dev/urandom of="$file" bs=1m count=40 2>/dev/null; done
+    for file in config.json nvram.bin; do sudo -u _iogrid touch "$state/tart/vms/iogridd-image-trial/$file"; done
+    # As one that was made here: without that, or with an Xcode that the catalogue does not have, no build could start with it.
+    echo '{"xcode":"26.6","build":"17G1","gb":1}' | sudo -u _iogrid tee "$state/tart/vms/iogridd-image-trial/iogrid.json" >/dev/null
+    sudo stat -f '%i %z %N' "${downloads[@]}" >"$made/downloads"
+    sudo shasum -a 256 "${downloads[@]}" >"$made/sums"
+}
 same_downloads() {
     sudo stat -f '%i %z %N' "${downloads[@]}" | sudo diff "$made/downloads" - && sudo shasum -a 256 -c "$made/sums" >/dev/null
 }
-# As the app does it, with the same line for macOS (Helper.script in Parts.swift). Nobody is here to give a password: where macOS
-# asks for one it ends after a minute, and that is no answer about ioGrid.
-as_the_app() { # <words...>
-    local line="'$P'" word
-    for word in "$@"; do line="$line '$word'"; done
-    /usr/bin/perl -e 'alarm 600; exec @ARGV' /usr/bin/osascript -e \
-        "do shell script \"$line\" with prompt \"A trial.\" with administrator privileges" </dev/null
+# As the app does it, with the same line for macOS (Helper.script in Parts.swift). launchd starts it, so macOS sees neither the
+# Terminal nor the program that runs this trial behind it, and what they may do counts for nothing.
+by_macos() { # <program> <words...>
+    local line="'$1'" word job="gui/$number/trial.by-macos" i code=
+    for word in "${@:2}"; do line="$line '$word'"; done
+    launchctl bootout "$job" 2>/dev/null || true
+    /usr/bin/python3 -I -c '
+import plistlib, sys
+script = "do shell script \"" + sys.argv[2] + "\" with prompt \"A trial.\" with administrator privileges"
+plistlib.dump({"Label": "trial.by-macos", "ProgramArguments": ["/usr/bin/osascript", "-e", script], "RunAtLoad": True,
+               "StandardOutPath": sys.argv[1] + ".out", "StandardErrorPath": sys.argv[1] + ".out"},
+              open(sys.argv[1] + ".plist", "wb"))' "$made/by-macos" "$line"
+    : >"$made/by-macos.out"
+    launchctl bootstrap "gui/$number" "$made/by-macos.plist"
+    for ((i = 0; i < ${patience:-600}; i++)); do
+        code=$(launchctl print "$job" 2>/dev/null | sed -n 's/^[[:space:]]*last exit code = \([0-9]*\).*/\1/p')
+        if [ -n "$code" ]; then break; fi
+        sleep 1
+    done
+    launchctl bootout "$job" 2>/dev/null || true
+    cat "$made/by-macos.out"
+    return "${code:-99}"
 }
-root_by_macos() { [ "$(/usr/bin/perl -e 'alarm 60; exec @ARGV' /usr/bin/osascript -e 'do shell script "id -u" with administrator privileges' 2>&1 </dev/null)" = 0 ]; }
-# The sign ends itself, as the app does when it has shown that all is gone.
-sign_ends() { launchctl bootout "gui/$number/io.iogrid.statusbar" 2>/dev/null || true; }
+# Nobody is here to give a password: where macOS asks for one, that is no answer about ioGrid.
+root_by_macos() { [ "$(patience=60 by_macos /usr/bin/id -u)" = 0 ]; }
+# The sign ends itself, as the app does when it has shown that all is gone, and takes its settings along: as long as it runs it
+# writes them again.
+sign_ends() {
+    launchctl bootout "gui/$number/io.iogrid.statusbar" 2>/dev/null || true
+    defaults delete org.iogrid.statusbar 2>/dev/null || true
+    rm -f "$HOME/Library/Preferences/org.iogrid.statusbar.plist"
+}
+# What macOS has written down about programs of ours that ended by a fault.
+faults() {
+    sudo find "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports -iname '*iogrid*' -newer "$made/before" 2>/dev/null || true
+}
 
 part "make it"
 rm -rf "$made"
@@ -160,6 +194,50 @@ trap 'kill "$server" 2>/dev/null || true' EXIT
 left >"$made/before"
 cat "$made/before"
 
+# The walk of somebody who has the version before: the new app comes over it, everything goes but the downloads, and the next one
+# finds them. The whole ioGrid of then cannot keep anything by itself.
+part "the version before, and the new app over it"
+curl -fsSL --retry 3 -o "$made/published-vpn.pkg" "https://releases.iogrid.org/v$published/iogrid-vpn.pkg"
+put "$made/published.pkg"
+put "$made/published-vpn.pkg"
+check "the whole ioGrid runs" soon known org.iogrid.daemon
+check "and the VPN" soon vpn_runs off
+# One that is off would give its space back at the next start.
+sudo sed -i '' 's/^programs = false$/programs = true/' "$state/config.toml"
+check "its AI models are on" sudo grep -q '^programs = true$' "$state/config.toml"
+sudo launchctl kickstart -k system/org.iogrid.daemon
+sleep 10
+downloads_come
+put "$small"
+check "the new app is there" is "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" "$version"
+check "beside the ioGrid of before" is "$(/usr/local/iogrid/iogridd version | awk '{ print $2 }')" "$published"
+"$P" parts || true
+check "the app can offer to keep the downloads" holds '{"iphone", "models"} <= set(p)' sizes
+if answer=$(sudo "$P" parts remove --keep iphone,models,settings); then code=0; else code=$?; fi
+echo "$answer"
+check "it has gone" is "$code" 0
+[ "$code" = 0 ] || sudo cat "$folder/earn/log"
+check "what took a day is there, and was not moved" same_downloads
+for job in io.iogrid.vpn org.iogrid.daemon org.iogrid.update org.iogrid.vm-host org.iogrid.tools; do check "$job is gone" not known "$job"; done
+check "the app is gone" [ ! -e "$app" ]
+sign_ends
+left | grep -v -x -F -e "$state" -e "$public" -e "$folder" >"$made/after" || true
+check "nothing else is left" diff "$made/before" "$made/after"
+put "$small"
+check "the next one finds them" soon holds 'p["models"]["there"] and p["models"]["download_bytes"] == 0 and p["iphone"]["there"]'
+check "it comes again" sudo "$P" parts add
+check "ioGrid answers" soon holds 'a["whole"]["there"] and not a["whole"]["awaited"]'
+sleep 10
+check "what took a day did not come again" same_downloads
+check "nothing is on, whatever was on before" holds 'not any(x["on"] for x in a["parts"])'
+if answer=$(sudo "$P" parts remove --forget); then code=0; else code=$?; fi
+echo "$answer"
+check "all of it goes" is "$code" 0
+sign_ends
+check "the downloads too" not sudo test -e "$state"
+left >"$made/after"
+check "nothing is left" diff "$made/before" "$made/after"
+
 part "the VPN alone"
 put "$small"
 check "the VPN runs" soon vpn_runs off
@@ -218,12 +296,7 @@ else skip "a part on and off: this Mac can have none"; fi
 
 part "something took a day to come"
 # After the last start of iogridd: what is off gives its space back then.
-sudo -u _iogrid mkdir -p "$state/ai/models/trial" "$state/tart/vms/iogridd-image-trial"
-for file in "${downloads[@]}"; do sudo -u _iogrid dd if=/dev/urandom of="$file" bs=1m count=40 2>/dev/null; done
-for file in config.json nvram.bin; do sudo -u _iogrid touch "$state/tart/vms/iogridd-image-trial/$file"; done
-echo '{"xcode":"26.0","gb":1}' | sudo -u _iogrid tee "$state/tart/vms/iogridd-image-trial/iogrid.json" >/dev/null
-sudo stat -f '%i %z %N' "${downloads[@]}" >"$made/downloads"
-sudo shasum -a 256 "${downloads[@]}" >"$made/sums"
+downloads_come
 keep=iphone,models
 if sudo test -s "$state/cert.pem"; then keep=$keep,settings; else skip "the settings stay: this Mac is in no account"; fi
 identity() { sudo shasum -a 256 "$state/key.pem" 2>/dev/null | cut -d ' ' -f 1 || true; }
@@ -284,14 +357,23 @@ if [ "$keep" != iphone,models ]; then
 fi
 
 part "without a word nothing that took a day goes"
-by_macos=
-if root_by_macos; then by_macos=1; else skip "the removals as the app does it, by osascript: macOS gives no root here without a person"; fi
-remove() { if [ -n "$by_macos" ]; then as_the_app parts remove "$@"; else sudo "$P" parts remove "$@"; fi; }
+# A Mac of GitHub is thrown away after this, and nobody sits there: it gives root without a question.
+if [ "${GITHUB_ACTIONS:-}" = true ]; then sudo security authorizationdb write system.privilege.admin allow || true; fi
+as_app=
+if root_by_macos; then
+    as_app=1
+    echo "what this Mac lets osascript do, where others are asked: $(sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" \
+        "select service from access where client like '%osascript' and auth_value = 2" 2>&1 | tr '\n' ' ')"
+else
+    skip "the removals as the app does it, by osascript: macOS gives no root here without a person"
+    cat "$made/by-macos.out"
+fi
+remove() { if [ -n "$as_app" ]; then by_macos "$P" parts remove "$@"; else sudo "$P" parts remove "$@"; fi; }
 if answer=$(remove 2>&1); then code=0; else code=$?; fi
 echo "$answer"
-check "it has gone${by_macos:+, as the app does it}" is "$code" 0
+check "it has gone${as_app:+, as the app does it}" is "$code" 0
 sign_ends
-if [ -z "$by_macos" ]; then
+if [ -z "$as_app" ]; then
     check "the account of ioGrid is gone" not id _iogrid
 elif id _iogrid >/dev/null 2>&1; then
     echo "MEASURED by osascript the account _iogrid stays"
@@ -319,10 +401,15 @@ put "$small"
 check "the VPN answers" soon holds 'not a["whole"]["there"]'
 if answer=$(remove --forget 2>&1); then code=0; else code=$?; fi
 echo "$answer"
-check "it has gone${by_macos:+, as the app does it}" is "$code" 0
+check "it has gone${as_app:+, as the app does it}" is "$code" 0
 sign_ends
 check "what was downloaded too" not sudo test -e "$state"
 check "and its note" [ ! -e "$public" ]
+check "nothing of ioGrid has ended by a fault" [ -z "$(faults)" ]
+faults | while IFS= read -r report; do
+    echo "$report"
+    sudo head -c 6000 "$report"
+done
 left >"$made/after"
 check "nothing is left" diff "$made/before" "$made/after"
 

@@ -12,14 +12,34 @@ struct PanelWays {
     var more: () -> Void = {}
 }
 
-/// What else there is to do on this Mac, in one line.
+/// What else there is to do on this Mac, a line each.
 final class Note: ObservableObject {
-    @Published private(set) var words = ""
-    private(set) var press: () -> Void = {}
+    /// Where a line leads. `pages`: those that had the switches before this app had them.
+    enum Way { case window, mac, pages, update, vpn }
 
-    func show(_ words: String, _ press: @escaping () -> Void = {}) {
-        self.press = press
-        if words != self.words { self.words = words }
+    struct Line: Identifiable, Equatable {
+        let words: String, way: Way
+        var id: String { words }
+    }
+
+    @Published private(set) var lines: [Line] = []
+    var press: (Way) -> Void = { _ in }
+
+    func show(_ lines: [Line]) {
+        if lines != self.lines { self.lines = lines }
+    }
+
+    /// `others`: what the whole ioGrid itself says that it does for others. It brings this app along with its own update, and
+    /// then the VPN beside it can be one from before 0.1.25, which cannot say what is on.
+    @MainActor
+    static func lines(isIn: Bool, isOld: Bool, parts: Parts, others: [String], isChanged: Bool, update: String?) -> [Line] {
+        let isBeside = parts.hasLooked && !parts.isSharing && !others.isEmpty
+        var lines: [Line] = []
+        if isBeside || !isIn && parts.isSharing { lines.append(Line(words: "This Mac works for others", way: isBeside ? .pages : .mac)) }
+        if isChanged { lines.append(Line(words: "Something changed on this Mac", way: isBeside ? .pages : parts.shown.isEmpty ? .window : .mac)) }
+        if let update { lines.append(Line(words: "Update to \(update)", way: .update)) }
+        if isOld { lines.append(Line(words: "Update the VPN", way: .vpn)) }
+        return lines
     }
 }
 
@@ -55,8 +75,8 @@ struct Panel: View {
     private func go(to place: Place?) { Task { await account.go(to: place) } }
 
     /// The VPN has a key of its own, so it can run on while nobody is signed in to this app.
-    private var hasToSignIn: Bool {
-        guard !account.isSignedIn, vpn.status?.state != .on, vpn.status?.state != .connecting else { return false }
+    var hasToSignIn: Bool {
+        guard !account.isSignedIn, !vpn.isOld, vpn.status?.state != .on, vpn.status?.state != .connecting else { return false }
         return vpn.status?.signedIn != true || vpn.status?.reason == VPNTrouble.signedOut
     }
 
@@ -68,7 +88,7 @@ struct Panel: View {
                     TroubleCard(trouble: trouble, look: look, signIn: trouble == VPNTrouble(VPNTrouble.signIn) ? ways.signIn : nil)
                 }
                 if !hasToSignIn { PlaceCard(vpn: vpn, look: look) { isChoosing = true } }
-                if !note.words.isEmpty { link(note.words, look.sun, note.press) }
+                ForEach(note.lines) { line in link(line.words, look.sun) { note.press(line.way) } }
                 if !hasToSignIn {
                     HStack {
                         if account.isSignedIn, let grid = account.grid {

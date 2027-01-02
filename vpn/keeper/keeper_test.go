@@ -165,13 +165,14 @@ func TestAVersionThatDoesNotWork(t *testing.T) {
 			k := newTrial(t)
 			k.publish("0.2.1", program)
 			k.run()
-			for begun := time.Now(); k.noted("failed") != "0.2.1"; time.Sleep(20 * time.Millisecond) {
+			// The one before writes that it runs a moment after the other one is noted.
+			for begun := time.Now(); k.noted("failed") != "0.2.1" || !strings.HasSuffix(k.ran(), " 0.2.0"); time.Sleep(20 * time.Millisecond) {
 				if time.Since(begun) > 15*time.Second {
-					t.Fatal("it is not noted")
+					t.Fatalf("noted: %q, ran: %s", k.noted("failed"), k.ran())
 				}
 			}
-			if got := k.ran(); !strings.HasSuffix(got, " 0.2.0") || k.noted("now") != "" {
-				t.Errorf("ran: %s", got)
+			if now := k.noted("now"); now != "" {
+				t.Errorf("now: %s", now)
 			}
 			if _, err := k.fetch(t.Context()); !errors.Is(err, errNothingNew) {
 				t.Error("it comes again: ", err)

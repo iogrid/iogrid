@@ -86,6 +86,8 @@ type memory struct {
 	Sealed []byte `json:"sealed,omitempty"`
 	// Paid is what is known about a month on the number (number.go). A version that knew only the number has not written it.
 	Paid string `json:"paid,omitempty"`
+	// WasOn: see Status. It stays until somebody signs in.
+	WasOn bool `json:"was_on,omitempty"`
 	// Look is when it asks for a new version again.
 	Look time.Time `json:"look,omitzero"`
 	// Told is the place in the command that has made the container, and File stands for the code that came with it.

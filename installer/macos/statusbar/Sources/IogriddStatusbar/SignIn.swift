@@ -73,6 +73,7 @@ struct SignIn: View {
         ZStack {
             if account.isAsking { ProgressView().controlSize(.small) }
             else if !account.wrong.isEmpty { Text(account.wrong).foregroundStyle(look.trouble) }
+            else if account.wasOn, account.step == .address { Text("The VPN is off. Sign in to switch it on.") }
         }
         .font(.system(size: 12)).multilineTextAlignment(.center)
         .frame(height: 34)

@@ -63,7 +63,7 @@ func TestAPaidMonthGoesOnUntilItIsOver(t *testing.T) {
 
 	w.paid(func(m *paid) { m.isClosed = true })
 	w.engine.look(t.Context())
-	if s = w.until(t, Failed, "de-frankfurt", 10*time.Second); s.Reason != MonthEnded || s.PaidUntil != "" || s.Free != 0 {
+	if s = w.until(t, Failed, "de-frankfurt", 10*time.Second); s.Reason != MonthEnded || s.PaidUntil != "" || s.Free != 0 || s.WasOn {
 		t.Errorf("%+v", s)
 	}
 	w.soon(t, "the open internet")
@@ -96,7 +96,7 @@ func TestANumberWithNothingPaidIsNotUsed(t *testing.T) {
 	t.Parallel()
 	w, number := oldWorld(t, false)
 	w.start(t)
-	if s := w.until(t, Failed, "de-frankfurt", 10*time.Second); s.Reason != SignedOut || s.PaidUntil != "" || s.Free != 0 {
+	if s := w.until(t, Failed, "de-frankfurt", 10*time.Second); s.Reason != SignedOut || s.PaidUntil != "" || s.Free != 0 || !s.WasOn {
 		t.Errorf("%+v", s)
 	}
 	w.ours.mu.Lock()

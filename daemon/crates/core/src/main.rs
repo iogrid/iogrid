@@ -2009,19 +2009,23 @@ async fn run_uninstall(state_dir: Option<PathBuf>, keep: &[What]) -> Result<()> 
 #[cfg(target_os = "macos")]
 fn remove_service(keep: &[What]) -> Result<Option<String>> {
     use iogrid_platform_mac::service::{Mac, SERVICE_FILE, STATE_DIR};
+    use std::io::Write;
+    // Whoever asked may have ended. That nobody reads this is no reason to stop in the middle.
+    let mut say = |line: String| drop(writeln!(std::io::stdout(), "{line}"));
     let tools = Path::new(iogrid_workload_ios::TOOLS);
     let state = state_dir_in(Path::new(SERVICE_FILE)).unwrap_or_else(|| STATE_DIR.into());
     let stays = |state: &Path| kept::stays(state, keep);
-    let removed = Mac::default().remove_service(&state, &stays, &mut |line| println!("{line}"));
+    let removed = Mac::default().remove_service(&state, &stays, &mut say);
     // Softnet has the rights of root, so it goes also when something else has to stay.
     if tools.exists() {
         std::fs::remove_dir_all(tools).with_context(|| format!("remove {}", tools.display()))?;
-        println!("removed {} with Tart and Softnet", tools.display());
+        say(format!("removed {} with Tart and Softnet", tools.display()));
     }
-    println!(
+    say(
         "What stays: your Xcode, a Tart of your own with its images, and one setting of macOS \
          that Softnet has changed (a virtual machine has its address for ten minutes, not for a \
          day)"
+            .into(),
     );
     removed.map_err(anyhow::Error::msg)
 }

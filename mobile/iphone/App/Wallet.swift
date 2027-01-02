@@ -1,89 +1,36 @@
 import Foundation
 import Observation
 
-/// The GRID of whoever has signed in. The VPN needs none of this: it knows only the number of the iPhone.
+/// The GRID of whoever has signed in, and how to get more.
 @MainActor @Observable
 final class Wallet {
     static let shared = Wallet()
 
-    private(set) var email: String?
-    /// The code went there.
-    private(set) var asked: String?
     private(set) var balance: Balance?
     private(set) var shop: Shop?
     private(set) var isBusy = false
     var trouble: String?
-    /// This installation has no codes for apps: then the website does it.
-    private(set) var isByWebsite = false
     /// The page of Ping, while somebody pays.
     var paying: Shop.Order?
     /// What has just arrived.
     private(set) var arrived: Amount?
 
-    @ObservationIgnored private var session: Session? { didSet { keepSession() } }
-    @ObservationIgnored private var renewal: Task<Session, Error>?
     @ObservationIgnored private var workspace: String?
-    @ObservationIgnored private var secret = ""
     @ObservationIgnored private var order: (id: String, units: Int)?
 
-    private init() {
-        session = Keychain.text(Self.place).flatMap { try? JSONDecoder().decode(Session.self, from: Data($0.utf8)) }
-        email = session?.email
-    }
+    private var account: Account { .shared }
 
-    private static let place = "iogrid.session"
+    private init() {}
 
-    private func keepSession() {
-        guard let session, let data = try? JSONEncoder().encode(session) else { return Keychain.remove(Self.place) }
-        Keychain.keep(String(decoding: data, as: UTF8.self), as: Self.place)
-    }
-
-    // MARK: the door
-
-    func ask(for address: String) async {
-        await busy {
-            // The code is good only together with this secret, so nobody else can use it.
-            secret = Data((0..<32).map { _ in UInt8.random(in: .min ... .max) }).base64EncodedString()
-            do {
-                _ = try await send("POST", "/v1/auth/code", ["email": address, "browser": secret], token: nil)
-                asked = address
-            } catch let refusal as Refusal where refusal.status == 404 || refusal.status == 405 {
-                isByWebsite = true
-            }
-        }
-    }
-
-    func signIn(with code: String) async {
-        guard let asked else { return }
-        await busy {
-            let data = try await send("POST", "/v1/auth/code/use", ["email": asked, "browser": secret, "code": code], token: nil)
-            var new = try JSONDecoder().decode(Session.self, from: data)
-            new.email = asked
-            session = new
-            (email, self.asked) = (asked, nil)
-            try await read()
-        }
-    }
-
-    func anotherAddress() { (asked, trouble) = (nil, nil) }
-
-    func signOut() {
-        if let session { end(session) }
-        forget()
-    }
-
-    private func end(_ session: Session) {
-        Task { _ = try? await send("POST", "/v1/auth/sign-out", ["refresh_token": session.refresh_token], token: nil) }
-    }
-
-    private func forget() {
-        (session, email, balance, shop, workspace, order, paying) = (nil, nil, nil, nil, nil, nil, nil)
+    /// Nobody is signed in any more.
+    func forget() {
+        (balance, shop, workspace, order, paying, arrived, trouble) = (nil, nil, nil, nil, nil, nil, nil)
     }
 
     // MARK: GRID
 
     func refresh() async {
-        guard session != nil else { return }
+        guard account.person != nil else { return }
         await busy { try await read() }
     }
 
@@ -109,7 +56,7 @@ final class Wallet {
         if order?.units != units { order = (UUID().uuidString.lowercased(), units) }
         struct Purchase: Encodable { let id: String, workspace_id: String, units: Int }
         do {
-            let data = try await signed("POST", "/api/v1/customer/billing/topups", Purchase(id: order!.id, workspace_id: try await home(), units: units))
+            let data = try await account.signed("POST", "/api/v1/customer/billing/topups", Purchase(id: order!.id, workspace_id: try await home(), units: units))
             order = nil
             return try JSONDecoder().decode(Shop.Order.self, from: data)
         } catch let refusal as Refusal where (400..<500).contains(refusal.status) {
@@ -118,132 +65,61 @@ final class Wallet {
         }
     }
 
-    /// A month of the VPN without a limit, from the balance.
-    func buyMonth() async {
-        guard let price = shop?.vpn_month else { return }
-        await busy {
-            guard let (month, number) = try await Pass.shared.next() else { return try await read() }
-            struct Purchase: Encodable { let workspace_id: String, paid: String, most: String }
-            do {
-                _ = try await signed("POST", "/api/v1/customer/billing/vpn-months", Purchase(workspace_id: try await home(), paid: month.paid, most: String(price.nano)))
-            } catch let refusal as Refusal where ["price_changed", "not_offered"].contains(refusal.code) {
-                try await read()
-                trouble = String(localized: "The price has just changed. Please look again.")
-                return
-            }
-            try await Pass.shared.open(number)
-            try await read()
-        }
-    }
-
     /// Looks every few seconds whether the payment has arrived, and closes the page of Ping when it has.
     private func wait(for order: Shop.Order) async {
         for _ in 0..<200 {
             try? await Task.sleep(for: .seconds(3))
-            guard session != nil, let id = try? await home() else { return }
-            guard let new: Shop = try? await get("/api/v1/customer/billing/topups?workspace_id=\(id)&returned=\(order.id)") else { continue }
+            guard account.person != nil, let id = try? await home() else { return }
+            guard let new: Shop = try? await account.get("/api/v1/customer/billing/topups?workspace_id=\(id)&returned=\(order.id)") else { continue }
             shop = new
             guard let now = new.topups.first(where: { $0.id == order.id }) else { continue }
             if now.state == "added" {
                 try? await read()
                 (paying, arrived) = (nil, now.amount)
-                return
+                return await account.refresh()
             }
             if !now.isOpen { return }
         }
     }
 
     private func read() async throws {
-        let id = try await home()
-        async let balance: Balance = get("/api/v1/customer/billing/balance?workspace_id=\(id)")
-        async let shop: Shop = get("/api/v1/customer/billing/topups?workspace_id=\(id)")
-        (self.balance, self.shop) = try await (balance, shop)
+        let id = try await home(), account = Account.shared
+        async let balance: Balance = account.get("/api/v1/customer/billing/balance?workspace_id=\(id)")
+        async let shop: Shop = account.get("/api/v1/customer/billing/topups?workspace_id=\(id)")
+        let new = try await (balance, shop)
+        // Somebody may have signed out in the meantime.
+        guard workspace == id else { return }
+        (self.balance, self.shop) = new
     }
 
     private func home() async throws -> String {
         if let workspace { return workspace }
-        let all: Workspaces = try await get("/api/v1/workspaces")
-        guard let own = all.home(of: session?.user.id) else { throw Refusal(status: 404) }
+        let all: Workspaces = try await account.get("/api/v1/workspaces")
+        guard let person = account.person else { throw Refusal(status: 401) }
+        guard let own = all.home(of: person.id) else { throw Refusal(status: 404) }
         workspace = own
         return own
     }
-
-    // MARK: our server
 
     private func busy(_ work: () async throws -> Void) async {
         guard !isBusy else { return }
         (isBusy, trouble) = (true, nil)
         defer { isBusy = false }
-        do { try await work() } catch let refusal as Refusal {
-            trouble = refusal.words(at: session != nil ? .inside : asked != nil ? .code : .address)
-            if refusal.status == 401 { forget() }
-        } catch { trouble = Problem(error) == .offline ? Problem.offline.title : String(localized: "ioGrid does not answer right now. Nothing is lost.") }
-    }
-
-    private func get<Answer: Decodable>(_ path: String) async throws -> Answer {
-        try JSONDecoder().decode(Answer.self, from: await signed("GET", path, nil as String?))
-    }
-
-    private func signed(_ method: String, _ path: String, _ body: (some Encodable)?) async throws -> Data {
-        try await send(method, path, body, token: token())
-    }
-
-    /// A token is good for a quarter of an hour. The one that renews it works once, so only one renewal runs at a time.
-    private func token() async throws -> String {
-        guard let session else { throw Refusal(status: 401) }
-        if session.isFresh { return session.access_token }
-        if let renewal { return try await renewal.value.access_token }
-        let task = Task {
-            let data = try await send("POST", "/v1/auth/refresh", ["refresh_token": session.refresh_token], token: nil)
-            var new = try JSONDecoder().decode(Session.self, from: data)
-            new.email = session.email
-            // Somebody has signed out while this was on its way: then the new one ends too.
-            guard self.session?.refresh_token == session.refresh_token else {
-                end(new)
-                throw Refusal(status: 401)
-            }
-            self.session = new
-            return new
-        }
-        renewal = task
-        defer { renewal = nil }
-        return try await task.value.access_token
-    }
-
-    /// Without a store on the disk: what somebody has stays with our server.
-    private static let web = URLSession(configuration: .ephemeral)
-
-    private func send(_ method: String, _ path: String, _ body: (some Encodable)?, token: String?) async throws -> Data {
-        var request = URLRequest(url: URL(string: "https://api.iogrid.org" + path)!, timeoutInterval: 15)
-        request.httpMethod = method
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
-        if let body {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONEncoder().encode(body)
-        }
-        let (data, answer) = try await Self.web.data(for: request)
-        let status = (answer as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else {
-            throw Refusal(status: status, code: (try? JSONDecoder().decode(Refusal.Word.self, from: data))?.code)
-        }
-        return data
+        do { try await work() } catch { if account.person != nil { trouble = Account.words(error, at: .inside) } }
     }
 
     #if targetEnvironment(simulator)
-    func play(email: String?, asked: String? = nil) {
-        (self.email, self.asked) = (email, asked)
-        guard email != nil else { return }
+    func play() {
         func ago(_ hours: Double) -> String { Date.now.addingTimeInterval(-hours * 3600).formatted(.iso8601) }
         balance = try? JSONDecoder().decode(Balance.self, from: Data("""
         {"available":"1284500000000","frozen":false,"lines":[
         {"id":5,"at":"\(ago(0.4))","kind":"topup","amount":"100000000000"},
         {"id":4,"at":"\(ago(5))","kind":"earned","amount":"36250000000"},
-        {"id":3,"at":"\(ago(26))","kind":"build","amount":"-12000000000","minutes":6},
+        {"id":3,"at":"\(ago(26))","kind":"vpn_gb","amount":"-1250000000"},
         {"id":2,"at":"\(ago(50))","kind":"build","amount":"-4750000000","ai":true},
         {"id":1,"at":"\(ago(75))","kind":"grant","amount":"50000000000"}]}
         """.utf8))
-        shop = Shop(sells: true, broken: false, unit_price: 10, currency: "USD", min_units: 10, max_units: 10000, test: false, vpn_month: Amount(nano: 60_000_000_000), topups: [])
+        shop = Shop(sells: true, broken: false, unit_price: 10, currency: "USD", min_units: 10, max_units: 10000, test: false, topups: [])
     }
     #endif
 }

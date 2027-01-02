@@ -22,7 +22,6 @@ final class Choices {
     private(set) var recent: [String] { didSet { keep(recent, "recent") } }
     /// The place on the button.
     var place: String? { didSet { keep(place, "place") } }
-    var welcomed: Bool { didSet { keep(welcomed, "welcomed") } }
 
     @ObservationIgnored private let store = UserDefaults.standard
 
@@ -35,7 +34,6 @@ final class Choices {
         favourites = store.stringArray(forKey: "favourites") ?? []
         recent = store.stringArray(forKey: "recent") ?? []
         place = store.string(forKey: "place")
-        welcomed = store.bool(forKey: "welcomed")
     }
 
     private func keep(_ value: Any?, _ name: String) { store.set(value, forKey: name) }

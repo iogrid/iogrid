@@ -4,15 +4,21 @@ import java.io.IOException
 
 /** What can go wrong, as a person sees it. Its words are in the resources. */
 enum class Problem {
-    NOBODY_THERE, SHARE_USED, NO_ANSWER, OFFLINE, SERVICE_DOWN, NOT_ALLOWED, BROKEN, SILENT, NO_ENTRY, STOPPED,
+    NOBODY_THERE, NO_ANSWER, OFFLINE, SERVICE_DOWN, NOT_ALLOWED, BROKEN, SILENT, NO_ENTRY, STOPPED,
 
-    /** Too many others from the same network have begun just now. */
-    MANY_NEW,
+    /** Less than a hundredth of a GB can be paid. */
+    USED_UP,
 
-    /** We give no new free share to this network for a time. */
-    NETWORK_STOPPED,
+    /** Nobody is signed in here. */
+    SIGN_IN,
 
-    /** The Keystore of Android does not open the number of this phone. */
+    /** Somebody has ended the key of this phone, on another device. */
+    SIGNED_OUT,
+
+    /** Our server takes no more questions of this kind for a time. */
+    MANY_TRIES,
+
+    /** The Keystore of Android does not open what this phone has kept. */
     NO_KEY,
 
     /** Another VPN is on now. Android has only one at a time. */
@@ -21,11 +27,10 @@ enum class Problem {
     /** Another place may help. */
     val elsewhere: Boolean get() = this == NOBODY_THERE || this == NO_ANSWER || this == SILENT
 
-    /** No other try changes it today. */
-    val isFinal: Boolean get() = this == SHARE_USED || this == STOPPED || this == NOT_ALLOWED || this == TAKEN
+    /** No other try changes it: a VPN that is on goes off. */
+    val isFinal: Boolean get() = this == USED_UP || this == STOPPED || isSignedOut || this == NOT_ALLOWED || this == TAKEN
 
-    /** With a paid month it goes on. */
-    val endsWithAMonth: Boolean get() = this == SHARE_USED || this == NETWORK_STOPPED
+    val isSignedOut: Boolean get() = this == SIGN_IN || this == SIGNED_OUT
 
     companion object {
         fun of(error: Throwable): Problem = when (error) {

@@ -75,6 +75,7 @@ func (e *Engine) signedIn(asks string) *account {
 // says is the status for this person. It needs mu.
 func (e *Engine) says(asks string) Status {
 	s := e.status
+	s.WasOn = e.memory.WasOn
 	if a := e.signedIn(asks); a != nil {
 		s.SignedIn, s.Device, s.Available, s.Price = true, a.Device, e.purse.Available, e.purse.Price
 	}
@@ -141,7 +142,7 @@ func (e *Engine) signOut(asks string) (Status, error) {
 func (e *Engine) belongsTo(a *account) error {
 	m := e.memory
 	was, status := *m, e.status
-	m.Account, m.Left, m.On = a, a == nil, false
+	m.Account, m.Left, m.On, m.WasOn = a, a == nil, false, false
 	e.leaveNumber()
 	if err := m.save(); err != nil {
 		*m, e.status = was, status

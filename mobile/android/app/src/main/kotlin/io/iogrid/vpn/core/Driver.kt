@@ -32,6 +32,8 @@ interface Ground {
     /** Lets a socket pass beside the tunnel. */
     fun protect(socket: Int): Boolean
     suspend fun ask(order: Order, question: String): Session
+    /** Asks our server about a connection that is on. Why it has to end; null: it goes on. */
+    suspend fun follow(hop: Hop): Problem?
     /** Nothing of the VPN is left. */
     fun ended()
     val isOnline: Boolean
@@ -111,6 +113,9 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
     private var isDisguised = false
     /** The first of two computers may be the one that has gone, so another try takes the next one. */
     private var turn = 0
+    /** Where it goes out, and when our server was last asked about that. */
+    private var last: Hop? = null
+    private var followed = 0L
 
     /**
      * The last order counts: the one before gives up. [stubborn]: nobody is there to press the button again, because the VPN was
@@ -371,6 +376,8 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
         isLost = false
         untried = null
         ends = way.ends
+        last = way.last
+        followed = ground.clock()
         told.update {
             it.copy(
                 phase = Phase.ON, place = way.last.session.place.ifEmpty { way.order.place }, entry = way.first?.let { f -> f.session.place.ifEmpty { f.order.place } },
@@ -395,6 +402,8 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
             away = if (ground.isOnline) 0 else away + 1
             if (away == 3) told.update { it.copy(problem = Problem.OFFLINE) }
             if (away == 0 && told.value.problem == Problem.OFFLINE) told.update { it.copy(problem = null) }
+            told.value.problem?.takeIf { it.isFinal }?.let { return stop(it) }
+            if (away == 0 && !isLost) follow()
             if (!isLost && tick % 5 != 0) continue
             // An order is being carried out, or the phone itself has no internet.
             if (work?.isActive == true || !ground.isOnline) continue
@@ -408,10 +417,6 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
                 isLost = true
             }
             if (isLost) told.update { it.copy(phase = onTheWay) }
-            // Android takes no tunnel of ours any more, so there is nothing to hold.
-            if (told.value.problem == Problem.NOT_ALLOWED) return stop(Problem.NOT_ALLOWED)
-            // Then only the person can do something about it. The phone stays closed: what is on goes off by his hand alone.
-            if (isLost && told.value.problem?.isFinal == true) continue
             // Two computers that nobody wants any more: our server had no answer when somebody switched them off.
             if (!isLost && ground.clock() <= ends && (order.entry != null || told.value.entry == null)) continue
             if (isLost) turn++
@@ -421,11 +426,23 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
                     pulse = Pulse()
                     5_000L
                 } catch (error: Trouble) {
-                    if (isLost) told.update { it.copy(problem = error.problem) }
+                    if (isLost || error.problem.isFinal) told.update { it.copy(problem = error.problem) }
                     delay(pause)
                     (pause * 2).coerceAtMost(20_000)
                 }
             }
+        }
+    }
+
+    /** Once a minute: the balance may be used up, or the key of this phone may have ended. */
+    private fun follow() {
+        val hop = last ?: return
+        if (ground.clock() - followed < 60_000) return
+        followed = ground.clock()
+        scope.launch {
+            val why = ground.follow(hop) ?: return@launch
+            // Another order may have been given meanwhile.
+            if (last === hop) stop(why)
         }
     }
 
@@ -458,6 +475,7 @@ class Driver(private val ground: Ground, private val wire: Wire, private val sco
         order = null
         single = null
         untried = null
+        last = null
         isStraight = false
         hasArrived = false
         isLost = false

@@ -2,13 +2,10 @@ package io.iogrid.vpn.ui
 
 import android.os.SystemClock
 import android.text.format.DateUtils
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,10 +16,12 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -54,7 +53,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -72,13 +73,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import io.iogrid.vpn.R
+import io.iogrid.vpn.core.Balance
 import io.iogrid.vpn.core.Free
 import io.iogrid.vpn.core.Kind
 import io.iogrid.vpn.core.Meter
-import io.iogrid.vpn.core.News
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
-import io.iogrid.vpn.core.Plan
 import io.iogrid.vpn.core.Problem
 import io.iogrid.vpn.core.Report
 import io.iogrid.vpn.core.Seen
@@ -88,16 +88,16 @@ import io.iogrid.vpn.core.Standing
 import io.iogrid.vpn.core.Trouble
 import io.iogrid.vpn.core.suggested
 import io.iogrid.vpn.newer.NewerLine
+import io.iogrid.vpn.tunnel.Account
 import io.iogrid.vpn.tunnel.Choices
-import io.iogrid.vpn.tunnel.Pass
+import io.iogrid.vpn.tunnel.Step
 import io.iogrid.vpn.tunnel.Vpn
 import io.iogrid.vpn.tunnel.Ways
 import io.iogrid.vpn.tunnel.Web
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import java.time.Instant
 
-private enum class Page { PLACES, PROTECTION, SHARE, MONTH, PROOF }
+private enum class Page { PLACES, PROTECTION, PROOF }
 
 @Composable
 fun App(go: (Place) -> Unit) = Theme {
@@ -110,9 +110,10 @@ fun App(go: (Place) -> Unit) = Theme {
     val seen by Vpn.seen.collectAsStateWithLifecycle()
     val standing = Standing.of(report, seen)
     var page by rememberSaveable { mutableStateOf<Page?>(null) }
-    val pass = remember { Pass.of(context) }
-    val plan by pass.plan.collectAsStateWithLifecycle()
-    val news by pass.news.collectAsStateWithLifecycle()
+    val account = remember { Account.of(context) }
+    val step by account.step.collectAsStateWithLifecycle()
+    val balance by account.balance.collectAsStateWithLifecycle()
+    val isIn = step is Step.In
     var isLate by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(emptyList<Speed>()) }
     val owner = LocalLifecycleOwner.current
@@ -128,12 +129,13 @@ fun App(go: (Place) -> Unit) = Theme {
                 } catch (_: Trouble) {
                     true
                 }
-                pass.refresh()
             }
         }
     }
-    // The refusal has no words for the app, and a VPN that was on only falls silent: the plan says why.
-    LaunchedEffect(report.problem, report.phase == Phase.ON) { pass.refresh() }
+    LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { Ways.of(context).best.collectLatest { account.look() } } }
+    // The first GRID may be late, and come with this question.
+    LaunchedEffect(report.problem) { if (report.problem == Problem.USED_UP) account.look() }
+    LaunchedEffect(isIn) { if (isIn && Vpn.report.value.problem?.isSignedOut == true) Vpn.forget() }
     LaunchedEffect(owner) {
         val meter = Meter()
         owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -160,52 +162,50 @@ fun App(go: (Place) -> Unit) = Theme {
     val dusk by animateColorAsState(Look.dusk.copy(alpha = if (report.phase == Phase.ON || report.phase == Phase.MOVING) 0.75f else 0.45f), tween(1_200), label = "dusk")
     Box(Modifier.fillMaxSize().background(Look.night).background(Brush.verticalGradient(listOf(Look.night, dusk, Look.night)))) {
         Globe(
-            places, place, entry, choices.here, report.phase, history.lastOrNull()?.let { it.down + it.up } ?: 0.0, { free }, isIdle = !chosen.hasBegun,
-            pick = { if (chosen.hasBegun) go(it) }, modifier = Modifier.fillMaxSize(),
+            places, place, entry, choices.here, report.phase, history.lastOrNull()?.let { it.down + it.up } ?: 0.0, { free },
+            isIdle = !isIn && chosen.place == null, pick = go, modifier = Modifier.fillMaxSize(),
         )
-        AnimatedVisibility(chosen.hasBegun, enter = fadeIn(tween(600)), exit = fadeOut()) {
-            BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
-                val most = maxHeight * 0.68f
-                val space: @Composable (Modifier) -> Unit = { modifier ->
-                    Spacer(modifier.onGloballyPositioned { it.boundsInRoot().let { b -> free = Free(b.left, b.top, b.right, maxOf(b.bottom, b.top + 1)) } })
-                }
-                val above: @Composable ColumnScope.() -> Unit = {
-                    Above(plan, chosen.shield != Shield.OFF, { page = Page.SHARE }, { page = Page.PROTECTION })
-                    Headline(report, standing)
-                }
-                val below: @Composable ColumnScope.() -> Unit = {
-                    Chips(quick(choices, places, chosen.favourites, chosen.recent), chosen.favourites, report, go)
-                    Plate(Modifier.heightIn(max = most), report) {
-                        NewerLine()
-                        news?.let { NewsBox(it, pass::forget) { page = Page.MONTH } }
-                        // That the phone is offline stands above already.
-                        if (standing != Standing.OFFLINE) report.problem?.let {
-                            Trouble(it, plan?.stopped, places.suggested(choices.here, besides = Place(report.place)), isLasting = standing == Standing.HELD, go) { page = Page.MONTH }
-                        }
-                        PlaceRow(place, kinds[place], entry, choices.here?.let { h -> place.point?.distance(h) }) { page = Page.PLACES }
-                        if (report.phase == Phase.ON && standing != Standing.OFFLINE) Live(seen, isThere = standing == Standing.PROTECTED, history) { page = Page.PROOF }
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+            // A small phone has little room above its keyboard: the field, its button and what went wrong come first.
+            val isTight = !isIn && maxHeight < 520.dp && WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            val most = if (isTight) maxHeight else maxHeight * 0.68f
+            val space: @Composable (Modifier) -> Unit = { modifier ->
+                Spacer(modifier.onGloballyPositioned { it.boundsInRoot().let { b -> if (!b.isEmpty) free = Free(b.left, b.top, b.right, b.bottom) } })
+            }
+            val above: @Composable ColumnScope.() -> Unit = {
+                Above(balance, chosen.shield != Shield.OFF) { page = Page.PROTECTION }
+                if (!isTight) Headline(report, standing)
+            }
+            val below: @Composable ColumnScope.() -> Unit = {
+                if (!isTight) Chips(quick(choices, places, chosen.favourites, chosen.recent), chosen.favourites, report, go)
+                Plate(Modifier.heightIn(max = most), report) {
+                    NewerLine()
+                    // That the phone is offline stands above already, and who is not signed in reads why beside the field.
+                    if (isIn && standing != Standing.OFFLINE) problem(report, balance)?.let { Trouble(it, places.suggested(choices.here, besides = Place(report.place)), go) }
+                    if (!isTight) PlaceRow(place, kinds[place], entry, choices.here?.let { h -> place.point?.distance(h) }) { page = Page.PLACES }
+                    if (report.phase == Phase.ON && standing != Standing.OFFLINE) Live(seen, isThere = standing == Standing.PROTECTED, history) { page = Page.PROOF }
+                    if (isIn || standing != Standing.OFF) {
                         MainButton(stringResource(standing.button), isQuiet = standing != Standing.OFF) { if (standing == Standing.OFF) go(place) else Vpn.leave(context) }
-                    }
-                }
-                if (maxWidth > maxHeight && maxWidth >= 600.dp) {
-                    Row(Modifier.fillMaxSize()) {
-                        Column(Modifier.weight(1f).fillMaxHeight()) {
-                            above()
-                            space(Modifier.fillMaxWidth().weight(1f))
-                        }
-                        Column(Modifier.width(400.dp).fillMaxHeight().padding(bottom = 8.dp), verticalArrangement = Arrangement.Bottom) { below() }
-                    }
-                } else {
-                    Column(Modifier.fillMaxSize().padding(bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        above()
-                        space(Modifier.fillMaxWidth().weight(1f))
-                        below()
+                    } else {
+                        SignInPart(account, step)
                     }
                 }
             }
-        }
-        AnimatedVisibility(!chosen.hasBegun, enter = fadeIn(), exit = fadeOut(tween(600))) {
-            Welcome({ choices.change { it.copy(hasBegun = true) } }) { free = it }
+            if (maxWidth > maxHeight && maxWidth >= 600.dp) {
+                Row(Modifier.fillMaxSize()) {
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        above()
+                        space(Modifier.fillMaxWidth().weight(1f))
+                    }
+                    Column(Modifier.width(400.dp).fillMaxHeight().padding(bottom = 8.dp), verticalArrangement = Arrangement.Bottom) { below() }
+                }
+            } else {
+                Column(Modifier.fillMaxSize().padding(bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    above()
+                    space(Modifier.fillMaxWidth().weight(1f))
+                    below()
+                }
+            }
         }
     }
     when (page) {
@@ -213,9 +213,7 @@ fun App(go: (Place) -> Unit) = Theme {
             page = null
             go(it)
         }
-        Page.PROTECTION -> ProtectionPage(choices, chosen) { page = null }
-        Page.SHARE -> SharePage(plan, openMonth = { page = Page.MONTH }) { page = null }
-        Page.MONTH -> MonthPage(pass) { page = null }
+        Page.PROTECTION -> ProtectionPage(choices, chosen, account) { page = null }
         Page.PROOF -> ProofPage(report, seen) { page = null }
         null -> Unit
     }
@@ -227,19 +225,22 @@ private fun quick(choices: Choices, places: List<Place>, favourites: Set<String>
     return ((favourites + recent).mapNotNull(there::get) + listOfNotNull(places.suggested(choices.here)) + places.filter { it.isHub }).distinct().take(12)
 }
 
+/** What stands above the switch. An empty balance is said before somebody connects, and no longer when there are GRID again. */
+private fun problem(report: Report, balance: Balance?): Problem? = when {
+    report.problem == Problem.USED_UP && balance != null && !balance.isUsedUp -> null
+    report.problem == null && report.phase == Phase.OFF && balance?.isUsedUp == true -> Problem.USED_UP
+    else -> report.problem
+}
+
+private const val BALANCE = "https://iogrid.org/balance"
+
 @Composable
-private fun Above(plan: Plan?, isShielded: Boolean, openShare: () -> Unit, openProtection: () -> Unit) {
+private fun Above(balance: Balance?, isShielded: Boolean, openProtection: () -> Unit) {
+    val browser = LocalUriHandler.current
     Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-        val text = when {
-            plan == null -> null
-            plan.isPaid(Instant.now()) -> stringResource(R.string.no_limit)
-            else -> stringResource(R.string.left_of, sizeText(plan.left), sizeText(plan.freeBytes))
-        }
-        if (text == null) Spacer(Modifier) else Bead(openShare, label = stringResource(R.string.free_this_month)) {
-            Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Ring(plan?.share ?: 1.0)
-                Text(text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            }
+        if (balance == null) Spacer(Modifier) else Bead({ runCatching { browser.openUri(BALANCE) } }, label = stringResource(R.string.get_grid)) {
+            val text = if (balance.purse.isEmpty && balance.isGiftWaiting) stringResource(R.string.gift_waiting) else gridText(balance.purse)
+            Text(text, Modifier.padding(horizontal = 16.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
         }
         Bead(openProtection, Modifier.width(48.dp)) { Sign(R.drawable.ic_shield, if (isShielded) Look.sun else Look.ink, says = stringResource(R.string.protection)) }
     }
@@ -251,7 +252,7 @@ private fun Headline(report: Report, standing: Standing) {
     val goal = report.goalPlace.title(context)
     val title = when {
         standing == Standing.OFF -> stringResource(R.string.where_to)
-        standing == Standing.OFFLINE || standing == Standing.HELD -> stringResource(standing.brief)
+        standing == Standing.OFFLINE -> stringResource(standing.brief)
         report.phase == Phase.CONNECTING -> stringResource(R.string.going_to, goal)
         standing == Standing.PROTECTED -> stringResource(R.string.you_are_in, Place(report.place).title(context))
         standing == Standing.CHECKING -> goal
@@ -370,39 +371,21 @@ private fun Figure(icon: Int, color: Color, text: String, says: String) {
 }
 
 @Composable
-private fun Trouble(problem: Problem, reason: String?, next: Place?, isLasting: Boolean, go: (Place) -> Unit, openMonth: () -> Unit) {
-    val shown = if (reason != null) Problem.STOPPED else problem
+private fun Trouble(problem: Problem, next: Place?, go: (Place) -> Unit) {
     val context = LocalContext.current
-    Word(stringResource(shown.title), stringResource(shown.advice), if (isLasting) null else Vpn::forget, reason) {
-        if (shown.elsewhere && next != null) Way(stringResource(R.string.go_instead, next.title(context))) { go(next) }
-        if (shown.endsWithAMonth) Way(stringResource(R.string.month_elsewhere), openMonth)
-    }
-}
-
-@Composable
-private fun NewsBox(news: News, forget: () -> Unit, openMonth: () -> Unit) {
-    val (title, advice) = when (news) {
-        News.NEW_NUMBER -> R.string.new_number to R.string.new_number_advice
-        News.TAKEN_OFF -> R.string.taken_off to R.string.taken_off_advice
-    }
-    Word(stringResource(title), stringResource(advice), forget) { Way(stringResource(R.string.enter_code), openMonth) }
-}
-
-/** [close] null: it stays as long as it is so. */
-@Composable
-private fun Word(title: String, advice: String, close: (() -> Unit)?, reason: String? = null, ways: @Composable () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Look.trouble.copy(alpha = 0.12f)).padding(start = 12.dp, top = 12.dp, bottom = 12.dp).semantics { liveRegion = LiveRegionMode.Assertive },
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Sign(R.drawable.ic_warning, Look.trouble)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            if (reason != null) Text(reason, fontSize = 13.sp)
-            Text(advice, color = Look.soft, fontSize = 13.sp)
-            ways()
+            Text(stringResource(problem.title), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            problem.advice?.let { Text(stringResource(it), color = Look.soft, fontSize = 13.sp) }
+            if (problem.elsewhere && next != null) Way(stringResource(R.string.go_instead, next.title(context))) { go(next) }
+            if (problem == Problem.USED_UP) Link(R.string.get_grid, BALANCE)
         }
-        if (close != null) IconButton(close) { Sign(R.drawable.ic_close, Look.soft, 18.dp, stringResource(R.string.close)) }
+        // An empty balance stays as long as it is so.
+        if (problem != Problem.USED_UP) IconButton(Vpn::forget) { Sign(R.drawable.ic_close, Look.soft, 18.dp, stringResource(R.string.close)) }
     }
 }
 

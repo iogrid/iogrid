@@ -1,6 +1,6 @@
 # One paid month of the VPN for several devices, version 1
 
-Whoever has paid a month uses it on **five devices at the same time**: iPhone, iPad, Mac, Windows, Android, Linux. He carries a code from one to the other. Why it is so: [ADR 0004, section 10](../adr/0004-paying-for-builds.md#10-a-month-of-the-vpn). The server's end is `coordinator/services/vpn-svc/internal/server/month.go`; the iPhone's is `mobile/iphone/App/Month.swift`.
+Whoever has paid a month uses it on **five devices at the same time**: iPhone, iPad, Mac, Windows, Android, Linux. He carries a code from one to the other. Why it is so: [ADR 0004, section 10](../adr/0004-paying-for-builds.md#10-a-month-of-the-vpn). The server's end is `coordinator/services/vpn-svc/internal/server/month.go`. The iPhone app had its end until version 2.5; since 2.6 it asks for the sign-in instead ([account-app-v1](account-app-v1.md)).
 
 ## 1. The code
 

@@ -46,7 +46,7 @@ Only an administrator can make a pipe with such a name, so what answers there is
 ## The status
 
 ```json
-{"state":"on","place":"gb-london","since":"2027-01-01T12:00:00Z","reason":"","used_bytes":1310000000,"free_bytes":2147483648,"paid_until":"","devices":0,"month_reason":"","version":"0.1.0","closed":false,"signed_in":false,"device":"","available":"","price_per_gb":""}
+{"state":"on","place":"gb-london","since":"2027-01-01T12:00:00Z","reason":"","used_bytes":1310000000,"free_bytes":2147483648,"paid_until":"","devices":0,"month_reason":"","version":"0.1.0","closed":false,"signed_in":false,"device":"","available":"","price_per_gb":"","was_on":false}
 ```
 
 Every field is always there.
@@ -66,12 +66,13 @@ Every field is always there.
 | `signed_in` | the person who sits here (or who asks, where nobody sits at a screen) has signed in, and their key is here. Always `false` in a container. A program that does not find the field takes it as `false` |
 | `device` | the `id` of this computer in their account, as `sign-in` has said it. Empty while `signed_in` is `false` |
 | `available`, `price_per_gb` | their balance and what a GB costs, as texts of [the contract of the account](./account-app-v1.md): thousand-millionths of a GRID. Empty: not known yet. The service asks for it at most once a minute: while the VPN is on, and while somebody asks for the status |
+| `was_on` | the VPN was on when a version came that asks for an account, and nobody has signed in since. Always `false` in a container. A program that does not find the field takes it as `false` |
 
 **The VPN asks for an account,** everywhere but in a container. Nobody switches it on before they have signed in, and whatever goes through it is paid from their balance. The service gets a key of its own for that, never the sign-in of the person. The key lies in `state.json` in its folder, for the system alone, and on Windows it is sealed there, so that only the service of this computer can open it; nobody gets it back over the socket, and neither the log nor a message has it. When our server does not know the key any more, the VPN goes off, the key is gone here, and the reason is `signed_out`, until somebody signs in. The service never goes on with the number that this computer had before. `balance_empty` and `account_frozen` end the VPN too, at the next try or about a minute after it happened, and it does not go on by itself when there is more: whoever switched it on did not ask for it to come back an hour later. `used_bytes`, `free_bytes` and `devices` are 0 then, `month_reason` is empty, and the two commands for a month are `not_understood`.
 
 The key belongs to the person who sat at the screen when it came. Where there is no screen, or several people have one each, it belongs to the account of the system that has brought it. Somebody else who sits down has their own: for them `signed_in` is `false`, their `on` is `signed_out`, and they see nothing of the balance. When they sign in, the key of the one before is gone here.
 
-A Mac with a version from before the account (until 0.1.24) had a number and a free amount. After the update its VPN is off and says `signed_out`, also when it was on. Its number stays in the file with the code of its month, because one may be paid on it and only our server knows; nothing is asked with it. 
+A Mac with a version from before the account (until 0.1.24) had a number and a free amount. After the update its VPN is off and says `signed_out`, also when it was on: then `was_on` is `true`, and the panel asks once for the sign-in. Its number stays in the file with the code of its month, because one may be paid on it and only our server knows; nothing is asked with it.
 
 **Windows and Linux after such a version: whoever has paid keeps it until its end.** At the first start the service asks our server once whether a month is paid on the number, also with the codes that are there. While one is, the VPN goes on as before, `paid_until` says until when, and `signed_in` is `false`. When it is over, or nothing was paid, the codes are gone, the number is not used again, and the VPN asks for an account; if it was on, it goes off with `month_ended` or `signed_out`. As long as our server has not answered, nothing is decided, and the VPN does not go on. The chosen place stays. Until the end the service takes no key: the answer to `sign-in` has `signed_in` `false` and `paid_until` then, or is `service_down` while nobody knows yet, and the app ends the key that it has just made.
 

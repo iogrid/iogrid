@@ -8,9 +8,11 @@ import io.iogrid.vpn.R
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Report
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -19,11 +21,22 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowVpnService
+import java.security.Security
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class PhoneTest {
     private val app = RuntimeEnvironment.getApplication()
+
+    @Before fun begin() {
+        Security.addProvider(SafeProvider())
+    }
+
+    @After fun clean() {
+        Security.removeProvider("AndroidKeyStore")
+        Safe.keys.clear()
+        Account.one = null
+    }
 
     @Test fun oneComputerWithAnOddRegionStopsNoList() {
         val choices = Choices.of(app)
@@ -82,7 +95,15 @@ class PhoneTest {
         assertEquals(listOf(Notice.OFF), manager.activeNotifications.map { it.id })
     }
 
+    /** Neither the page nor the tile: both only open the sign-in. */
+    @Test fun nothingSwitchesItOnWithoutASignIn() {
+        Account.one = Server(app).phone()
+        assertNull(startedBy(MainActivity.connect(app)))
+        assertEquals(Phase.OFF, Vpn.report.value.phase)
+    }
+
     @Test fun noOtherAppSwitchesItOn() {
+        Account.one = Server(app).signedIn()
         assertNull(startedBy(Intent("io.iogrid.vpn.CONNECT").setClass(app, MainActivity::class.java)))
         assertNull(startedBy(Intent(Intent.ACTION_MAIN).setClass(app, MainActivity::class.java)))
         val ours = MainActivity.connect(app)

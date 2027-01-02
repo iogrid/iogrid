@@ -55,6 +55,7 @@ class HoldTest {
             val theirs = Base64.getEncoder().encodeToString(ByteArray(32) { order.place[0].code.toByte() })
             return Session(theirs, "203.0.113.1:51820", if (order.keys.publicKey == "alone") "10.66.0.2/32" else "10.66.0.9/32", order.place, "")
         }
+        override suspend fun follow(hop: Hop): Problem? = null
         override fun ended() { note("ended") }
         override var isOnline = true
         override fun clock() = test.testScheduler.currentTime
@@ -135,15 +136,13 @@ class HoldTest {
         assertEquals(Phase.OFF, driver.report.value.phase)
     }
 
-    @Test fun `after a kill a used up share is said, and the phone stays closed until somebody ends it`() = trial { world, driver ->
-        world.refusal = Problem.SHARE_USED
+    @Test fun `after a kill an empty balance is said, and the VPN is off`() = trial { world, driver ->
+        world.refusal = Problem.USED_UP
         driver.go(order("ch-zurich"), stubborn = true)
         pass(600)
-        assertEquals(Report(Phase.CONNECTING, "ch-zurich", "ch-zurich", holds = true, problem = Problem.SHARE_USED), driver.report.value)
-        assertEquals(0, world.inTheOpen())
-        driver.stop()
-        pass(1)
+        assertEquals(Report(place = "ch-zurich", problem = Problem.USED_UP), driver.report.value)
         assertFalse(world.isOpen)
+        assertEquals(1, world.times("ended"))
     }
 
     // The tunnel is gone under WireGuard.

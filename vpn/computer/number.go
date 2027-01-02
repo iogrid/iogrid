@@ -94,6 +94,7 @@ func (e *Engine) lookAtNumber(ctx context.Context) error {
 		why = SignedOut
 	}
 	isOn := e.wish.isOn
+	e.memory.WasOn = isOn && why == SignedOut
 	e.leaveNumber()
 	e.keep()
 	if e.over = why; !isOn && why == MonthEnded {

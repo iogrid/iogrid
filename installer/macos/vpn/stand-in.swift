@@ -4,9 +4,10 @@
 // Makefile beside this file says where the real one comes in.
 //
 //   swiftc stand-in.swift -o iogrid-vpn
-//   iogrid-vpn serve [--socket <path>] [--account]
+//   iogrid-vpn serve [--socket <path>] [--account] [--was-on]
 //                                           "us-ohio" is a place where nobody is there. With --account nobody gets on who
-//                                           has not signed in, and the key "iog_empty" has no GRID left. The signal USR1
+//                                           has not signed in, and the key "iog_empty" has no GRID left. With --was-on the
+//                                           VPN was on before this version, which asks for a sign-in. The signal USR1
 //                                           brings another person to the screen, and the next one you again; USR2 ends the
 //                                           key, as when another device has signed this Mac out
 //   iogrid-vpn server                       a stand-in for our server (docs/contracts/account-app-v1.md) on this Mac alone.
@@ -35,7 +36,7 @@ var state = "off", place = "", since = "", reason = ""
 var arrives = Date.distantFuture
 /// Without a key nobody gets on.
 var needsKey = false
-var device = "", key = "", hasEnded = false
+var device = "", key = "", hasEnded = false, wasOn = false
 var isAnotherPerson = false
 
 func status() -> [String: Any] {
@@ -48,7 +49,7 @@ func status() -> [String: Any] {
     }
     if hasEnded, !key.isEmpty, state != "failed" { (state, since, reason) = ("failed", "", "signed_out") }
     return ["state": state, "place": place, "since": since, "reason": reason, "version": "stand-in", "signed_in": !key.isEmpty, "device": device,
-            "available": key.isEmpty ? "" : key == "iog_empty" ? "0" : "1590000000", "price_per_gb": key.isEmpty ? "" : "1000000000"]
+            "available": key.isEmpty ? "" : key == "iog_empty" ? "0" : "1590000000", "price_per_gb": key.isEmpty ? "" : "1000000000", "was_on": wasOn]
 }
 
 func answer(_ line: Data) -> [String: Any] {
@@ -65,8 +66,8 @@ func answer(_ line: Data) -> [String: Any] {
     case "off": (state, since, reason) = ("off", "", "")
     case "sign-in":
         guard let id = order["device"], let secret = order["key"], secret.hasPrefix("iog_"), order["customer"] != nil else { return ["error": "not_understood"] }
-        (device, key, hasEnded, state, since, reason) = (id, secret, false, "off", "", "")
-    case "sign-out": (device, key, hasEnded, state, since, reason) = ("", "", false, "off", "", "")
+        (device, key, hasEnded, wasOn, state, since, reason) = (id, secret, false, false, "off", "", "")
+    case "sign-out": (device, key, hasEnded, wasOn, state, since, reason) = ("", "", false, false, "off", "", "")
     default: return ["error": "not_understood"]
     }
     return status()
@@ -107,13 +108,13 @@ func serve() -> Never {
 /// - the address: `many@…` has asked too often, `broken@…` gets no mail, `stranger@…` is not invited;
 /// - the code: 123456 is right, 000000 too old, 999999 one wrong try too many, and every other one wrong;
 /// - `POST /test`: `available`, `gift`, `down` ("yes": no answer inside), `old` ("yes": every access has run out),
-///   `out` ("yes": no renewal any more), `gone` (this key has been ended elsewhere).
+///   `out` ("yes": no renewal any more), `gone` (this key has been ended elsewhere), `full` ("yes": no new key).
 struct Server {
     var secrets: [String: String] = [:]
     var number = 0
     var access = "", renewal = ""
     var devices: [[String: String]] = []
-    var available = "1600000000", gift = "given", isDown = false
+    var available = "1600000000", gift = "given", isDown = false, isFull = false
 
     /// The status, and what is said with it.
     mutating func answer(_ method: String, _ path: String, _ token: String, _ body: [String: String]) -> (Int, [String: Any]) {
@@ -123,6 +124,7 @@ struct Server {
             available = body["available"] ?? available
             gift = body["gift"] ?? gift
             isDown = body["down"].map { $0 == "yes" } ?? isDown
+            isFull = body["full"].map { $0 == "yes" } ?? isFull
             if body["old"] != nil { access = "old" }
             if body["out"] != nil { (access, renewal) = ("old", "old") }
             devices.removeAll { $0["id"] == body["gone"] }
@@ -158,6 +160,7 @@ struct Server {
         case ("POST", "/api/v1/vpn/devices"):
             let name = body["name"] ?? ""
             guard (1...60).contains(name.count) else { return (400, ["code": "invalid_argument"]) }
+            if isFull { return (409, ["code": "failed_precondition", "message": "Not now."]) }
             let one = ["id": "device-\(number)", "name": name, "created_at": "2027-01-02T09:00:00Z"]
             devices.append(one)
             return (201, one.merging(["key": "iog_\(number)", "customer_id": "customer"]) { $1 })
@@ -225,8 +228,8 @@ func server() -> Never {
 // MARK: what else this Mac can do
 
 /// As docs/contracts/earn-computer-v1.md says, with a file in the folder STAND_IN_PARTS instead of a real ioGrid. What a
-/// test writes there counts: "whole", "account", "there", "on", "open", "nothing" (could stay), and "refuse": {"add": "no_room"} for an order that
-/// fails. Whatever comes over the network takes a second and a half.
+/// test writes there counts: "whole", "account", "there", "on", "open", "nothing" (could stay), "starts" (it does not answer), and
+/// "refuse": {"add": "no_room"} for an order that fails. Whatever comes over the network takes a second and a half.
 func parts(_ words: [String]) -> Never {
     guard let folder = ProcessInfo.processInfo.environment["STAND_IN_PARTS"] else { fail("usage: STAND_IN_PARTS=<folder> iogrid-vpn parts") }
     let file = URL(fileURLWithPath: "\(folder)/parts.json"), takes = 1.5
@@ -253,8 +256,9 @@ func parts(_ words: [String]) -> Never {
             }
         }
         // After it has come, the whole ioGrid needs a moment until it answers.
-        let isAwaited = Date().timeIntervalSince1970 - (it["added"] as? Double ?? 0) < 1
-        let there = names("there"), on = names("on"), open = names("open")
+        let isAwaited = it["starts"] as? Bool == true || Date().timeIntervalSince1970 - (it["added"] as? Double ?? 0) < 1
+        // Until then it says of each part that it is off.
+        let there = names("there"), on = isAwaited ? [] : names("on"), open = names("open")
         let all = ["internet", "models", "programs", "iphone", "android", "tomorrow"].map { (id: String) -> [String: Any] in
             let isThere = isWhole && (sizes[id] == nil || there.contains(id)), size = sizes[id] ?? 0
             let cannot = id == "programs" && !on.contains("models") ? "Switch on AI models first." : ""
@@ -342,6 +346,7 @@ func uninstall() {
 let words = Array(CommandLine.arguments.dropFirst())
 if let at = words.firstIndex(of: "--socket"), at + 1 < words.count { socketPath = words[at + 1] }
 needsKey = words.contains("--account")
+wasOn = words.contains("--was-on")
 switch words.first {
 case "serve": serve()
 case "server": server()

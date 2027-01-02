@@ -34,6 +34,8 @@ type Status struct {
 	Device    string `json:"device"`
 	Available string `json:"available"` // thousand-millionths of a GRID
 	Price     string `json:"price_per_gb"`
+	// WasOn: the VPN was on when a version came that asks for an account, and nobody has signed in since.
+	WasOn bool `json:"was_on"`
 }
 
 // State is what the VPN is doing.
@@ -210,7 +212,7 @@ func (e *Engine) resume() {
 	case !m.On:
 		return
 	case e.asksForAccount && m.Account == nil && !e.mayBePaid():
-		m.On = false // it was on with the number, under a version that asked for nothing else
+		m.On, m.WasOn = false, true // it was on with the number, under a version that asked for nothing else
 	case e.isContainer:
 		e.want(true, m.Place)
 	case m.Boot != e.sys.boot():

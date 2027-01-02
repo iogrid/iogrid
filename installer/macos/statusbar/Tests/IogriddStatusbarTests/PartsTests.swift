@@ -10,7 +10,6 @@ final class PartsTests: Trial {
     private var file = URL(fileURLWithPath: "/")
 
     override func tearDown() {
-        unsetenv("STAND_IN_PARTS")
         try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
         super.tearDown()
     }
@@ -21,9 +20,8 @@ final class PartsTests: Trial {
         let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("parts-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         file = folder.appendingPathComponent("parts.json")
-        setenv("STAND_IN_PARTS", folder.path, 1)
         try write(state)
-        return Helper(program: program, asRoot: { program, words, _ in [program] + words })
+        return Helper(program: program, asRoot: { program, words, _ in [program] + words }, surroundings: ["STAND_IN_PARTS": folder.path])
     }
 
     private func write(_ more: [String: Any]) throws {
@@ -56,6 +54,11 @@ final class PartsTests: Trial {
         XCTAssertEqual(parts.shown.map(\.id), ["internet", "models", "iphone"], "what is on can be switched off, and nobody knows a part of tomorrow")
         XCTAssertEqual(try part("iphone", in: parts).means, ["iphone means this.", "And that."])
         XCTAssertFalse(parts.isWorking)
+        XCTAssertEqual(parts.reads(try part("internet", in: parts)), ["internet means this.", "And that."], "it earns nothing")
+        var models = try part("models", in: parts)
+        XCTAssertEqual(parts.reads(models), ["models means this.", "And that.", "GRID is on a test network and has no value today."])
+        models.means = parts.reads(models)
+        XCTAssertEqual(parts.reads(models), models.means, "once is enough")
     }
 
     @MainActor
@@ -64,7 +67,42 @@ final class PartsTests: Trial {
             let parts = Parts(helper: Helper(program: program))
             done { await parts.look() }
             XCTAssertEqual(parts.shown, [], program)
+            var isOff = false
+            done { isOff = await parts.switchAllOff() }
+            XCTAssertTrue(isOff, "\(program): there is nothing that could be on")
         }
+    }
+
+    /// Each Mac with both packages, until the VPN has its next version too: the one of before knows no parts.
+    @MainActor
+    func testWhatIsOnBesideAnOlderVPN() throws {
+        guard let program = ProcessInfo.processInfo.environment["STAND_IN"] else { throw XCTSkip("no stand-in") }
+        // Without its folder it answers as that one does: with its usage, and 1.
+        let parts = Parts(helper: Helper(program: program))
+        func lines(_ machine: [String]?, isIn: Bool) -> [Note.Line] {
+            Note.lines(isIn: isIn, isOld: false, parts: parts, others: IogriddIPC.forOthers(machine), isChanged: false, update: nil)
+        }
+        XCTAssertEqual(lines(["an…@example.com", "iphone"], isIn: true), [], "it was not asked yet, and may know it better")
+        done { await parts.look() }
+        XCTAssertEqual(parts.all, [])
+        for isIn in [false, true] {
+            XCTAssertEqual(lines(["an…@example.com", "iphone"], isIn: isIn), [Note.Line(words: "This Mac works for others", way: .pages)])
+            XCTAssertEqual(lines(["an…@example.com", "help", "own_devices"], isIn: isIn), [], "only for himself")
+            XCTAssertEqual(lines(nil, isIn: isIn), [])
+        }
+    }
+
+    /// Signed out, with a part on: that line hides no other one.
+    @MainActor
+    func testTheLinesOfThePanel() throws {
+        let parts = Parts(helper: try begin(["open": ["models"], "on": ["models"], "whole": true]))
+        done { await parts.look() }
+        func lines(isIn: Bool) -> [Note.Line] {
+            Note.lines(isIn: isIn, isOld: true, parts: parts, others: ["programs"], isChanged: false, update: "0.1.26")
+        }
+        let more = [Note.Line(words: "Update to 0.1.26", way: .update), Note.Line(words: "Update the VPN", way: .vpn)]
+        XCTAssertEqual(lines(isIn: false), [Note.Line(words: "This Mac works for others", way: .mac)] + more)
+        XCTAssertEqual(lines(isIn: true), more, "the window has its page")
     }
 
     // MARK: on and off
@@ -79,7 +117,7 @@ final class PartsTests: Trial {
         XCTAssertEqual(parts.download(for: iphone), 91_015_000_000)
         XCTAssertEqual(parts.download(for: try part("internet", in: parts)), 15_000_000)
 
-        parts.ask(iphone)
+        parts.ask(iphone, for: account)
         XCTAssertEqual(parts.asked, iphone)
         var seen: [Parts.Work] = []
         let watch = parts.$work.sink { if let work = $0 { seen.append(work) } }
@@ -87,6 +125,7 @@ final class PartsTests: Trial {
         // As the page does it while it is open.
         let looks = Task { while !Task.isCancelled { await parts.look(); try? await Task.sleep(nanoseconds: 200_000_000) } }
         defer { looks.cancel() }
+        XCTAssertEqual(parts.reads(iphone), ["ioGrid adds its programs to this Mac and keeps them up to date.", "Our server hears this Mac’s name, network address, processor, memory, free space and load."])
         done { await parts.switchOn(iphone, for: account) }
         XCTAssertEqual(iphone.means, [])
         XCTAssertNil(kept()["on"], "nobody agrees to what he has not read")
@@ -114,14 +153,65 @@ final class PartsTests: Trial {
         XCTAssertEqual(kept()["on"] as? [String], [])
     }
 
+    /// The session has ended, and this Mac still works for others.
+    @MainActor
+    func testWhatIsOnGoesOffWithoutASignIn() throws {
+        _ = NSApplication.shared
+        let parts = Parts(helper: try begin(["open": ["internet", "models"], "on": ["internet"], "whole": true])), vpn = VPN(here: athens)
+        let window = MainWindow(vpn: vpn, account: Account(vpn: vpn, keeper: Drawer(), name: "Mac"), parts: parts, ways: PanelWays(), stands: true)
+        window.open()
+        let real = try XCTUnwrap(window.window)
+        XCTAssertFalse(real.contentViewController is NSSplitViewController)
+        done { await parts.look() }
+        until("its switches are there") { real.contentViewController is NSSplitViewController }
+        window.open(.mac)
+        XCTAssertEqual(real.title, "This Mac")
+        let internet = try part("internet", in: parts), models = try part("models", in: parts)
+        XCTAssertTrue(parts.canTurn(internet, isIn: false))
+        XCTAssertFalse(parts.canTurn(models, isIn: false), "on is for who is signed in")
+        XCTAssertTrue(parts.canTurn(models, isIn: true))
+        done { await parts.switchOff(internet) }
+        XCTAssertEqual(kept()["on"] as? [String], [])
+        XCTAssertTrue(real.contentViewController is NSSplitViewController, "nothing goes away under the finger")
+        real.close()
+        window.open()
+        XCTAssertFalse(try XCTUnwrap(window.window).contentViewController is NSSplitViewController)
+        window.window?.close()
+    }
+
     /// Somebody else has used this Mac before.
     @MainActor
     func testEachPersonJoinsAnew() throws {
-        let parts = Parts(helper: try begin(["open": ["internet"], "whole": true, "account": "be…@example.com"])), account = try person()
+        let parts = Parts(helper: try begin(["open": ["internet"], "on": ["models"], "whole": true, "account": "be…@example.com"])), account = try person()
+        done { await parts.look() }
+        let internet = try part("internet", in: parts)
+        done { await parts.switchOn(internet, for: account) }
+        XCTAssertNil(kept()["joins"], "nobody has read that it moves")
+        XCTAssertEqual(kept()["on"] as? [String], ["models"])
+        let read = try XCTUnwrap(parts.asked)
+        XCTAssertEqual(parts.reads(read), ["This Mac works for be…@example.com. It moves to your account.", "internet means this.", "And that."])
+        parts.ask(internet, for: account)
+        XCTAssertEqual(parts.asked, read, "the page asks so from the start")
+        done { await parts.switchOn(read, for: account) }
+        XCTAssertNil(parts.asked)
+        XCTAssertEqual(kept()["joins"] as? Int, 1)
+        XCTAssertEqual(kept()["on"] as? [String], ["internet"], "what somebody else has switched on goes off")
+        XCTAssertTrue(account.hasJoined)
+    }
+
+    /// The session has ended, and the same person is back.
+    @MainActor
+    func testTheSamePersonIsNotAskedAgain() throws {
+        let parts = Parts(helper: try begin(["open": ["internet"], "on": ["models"], "whole": true, "account": "an…@example.com"])), account = try person()
         done { await parts.look() }
         done { await parts.switchOn(try! self.part("internet", in: parts), for: account) }
+        XCTAssertNil(parts.asked)
         XCTAssertEqual(kept()["joins"] as? Int, 1)
-        XCTAssertTrue(account.hasJoined)
+        XCTAssertEqual(kept()["on"] as? [String], ["models", "internet"])
+        // The same rule as on our server: coordinator/services/gateway-bff/internal/handlers/pairing_test.go.
+        for (email, short) in ["Alice@Example.com": "al…@example.com", "bob@example.com": "b…@example.com", "ümit@example.com": "üm…@example.com", "none": ""] {
+            XCTAssertEqual(Account.short(email), short)
+        }
     }
 
     @MainActor
@@ -149,8 +239,24 @@ final class PartsTests: Trial {
         done { isOff = await parts.switchAllOff() }
         XCTAssertFalse(isOff, "it is still on, and nobody says otherwise")
         XCTAssertEqual(parts.refused["internet"], "That did not work. Try again.")
-        parts.ask(try part("internet", in: parts))
+        parts.ask(try part("internet", in: parts), for: account)
         XCTAssertEqual(parts.refused, [:])
+    }
+
+    /// It starts again just now, and the last look has found every part off.
+    @MainActor
+    func testNobodySignsOutWhileNobodyCanSayWhatIsOn() throws {
+        let parts = Parts(helper: try begin(["open": ["internet"], "on": ["internet"], "whole": true, "starts": true]))
+        done { await parts.look() }
+        XCTAssertFalse(parts.isSharing)
+        var isOff = true
+        done { isOff = await parts.switchAllOff() }
+        XCTAssertFalse(isOff)
+        XCTAssertEqual(kept()["on"] as? [String], ["internet"])
+        try write(["starts": false])
+        done { isOff = await parts.switchAllOff() }
+        XCTAssertTrue(isOff)
+        XCTAssertEqual(kept()["on"] as? [String], [], "it looks first")
     }
 
     // MARK: the password question
@@ -180,6 +286,18 @@ final class PartsTests: Trial {
         XCTAssertEqual(say("do shell script \"echo '{\\\"step\\\":\\\"fetch\\\"}'; echo '{}'\""), "done")
     }
 
+    /// What somebody has set for this app, as with launchctl, does not reach the shell of root.
+    @MainActor
+    func testNothingOfTheSurroundingsGoesAlong() throws {
+        setenv("IOGRID_TRIAL", "here", 1)
+        defer { unsetenv("IOGRID_TRIAL") }
+        let say = #"printf '{"trial":"%s","path":"%s"}' "$IOGRID_TRIAL" "$PATH""#
+        var heard: [String: Any] = [:]
+        done { if case .said(let fields) = await Helper(program: "", asRoot: { _, _, _ in ["/bin/sh", "-c", say] }).run(["parts", "add"], prompt: "") { heard = fields } }
+        XCTAssertEqual(heard["trial"] as? String, "")
+        XCTAssertEqual(heard["path"] as? String, "/usr/bin:/bin:/usr/sbin:/sbin")
+    }
+
     // MARK: the uninstall
 
     private func removed() -> String? { kept()["removed"] as? String }
@@ -191,6 +309,7 @@ final class PartsTests: Trial {
         XCTAssertNil(removal.items)
         done { await removal.look() }
         XCTAssertEqual(removal.items?.map(\.id), ["iphone", "models", "settings"])
+        XCTAssertEqual(removal.items?.last?.name, "This Mac’s place in your account")
         XCTAssertEqual(removal.stays.count, 3, "until the person says otherwise")
         XCTAssertEqual(removal.goes.count, 0)
         removal.kept.remove("models")
@@ -220,6 +339,22 @@ final class PartsTests: Trial {
         XCTAssertEqual(removed(), "remove --forget")
     }
 
+    /// As at the end of the app: nothing of its settings stays, also not what it has written after the uninstall.
+    @MainActor
+    func testTheSettingsGoWithTheApp() throws {
+        let name = "org.iogrid.statusbar.trial-\(UUID().uuidString)"
+        let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences/\(name).plist")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let own = try XCTUnwrap(UserDefaults(suiteName: name))
+        own.set(true, forKey: "opened")
+        CFPreferencesAppSynchronize(name as CFString)
+        XCTAssertNotNil(UserDefaults.standard.persistentDomain(forName: name))
+        IogriddStatusbarAppDelegate.forgetSettings(of: name)
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertNil(UserDefaults.standard.persistentDomain(forName: name))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
     @MainActor
     func testAnUninstallThatDoesNotHappen() throws {
         let account = try person(), helper = try begin(["whole": true, "refuse": ["remove": "broken"]])
@@ -232,7 +367,7 @@ final class PartsTests: Trial {
         XCTAssertTrue(account.isSignedIn)
 
         // The person has closed the password question.
-        let second = Removal(helper: Helper(program: helper.program, asRoot: { _, _, _ in ["/usr/bin/osascript", "-e", "error number -128"] }), account: account)
+        let second = Removal(helper: Helper(program: helper.program, asRoot: { _, _, _ in ["/usr/bin/osascript", "-e", "error number -128"] }, surroundings: helper.surroundings), account: account)
         done { await second.look() }
         second.goOn()
         done { await second.remove() }
@@ -269,6 +404,21 @@ final class PartsTests: Trial {
         XCTAssertFalse(removal.hasChoice)
         done { await removal.remove() }
         XCTAssertEqual(removed(), "remove")
+    }
+
+    /// Beside a VPN from before 0.1.25 nobody can say what may stay. The person hears what helps, and can do it there.
+    @MainActor
+    func testBesideAnOlderVPNItAsksForTheUpdate() throws {
+        guard let program = ProcessInfo.processInfo.environment["STAND_IN"] else { throw XCTSkip("no stand-in") }
+        for (word, needsUpdate) in [(NSNull(), true), (false, false)] as [(Any, Bool)] {
+            let vpn = VPN(here: athens, places: places, status: status(["signed_in": word]))
+            let removal = Removal(helper: Helper(program: program), account: Account(vpn: vpn, name: "Mac", step: .address))
+            done { await removal.look() }
+            XCTAssertNil(removal.items)
+            XCTAssertEqual(removal.needsUpdate, needsUpdate, removal.wrong)
+            removal.goOn()
+            XCTAssertEqual(removal.step, .choose, "nothing goes that nobody has seen")
+        }
     }
 
     @MainActor
@@ -317,7 +467,7 @@ final class PartsTests: Trial {
             ("mac-refused", Parts(helper: nobody, all: [internet, models, programs, iphone], refused: ["iphone": Parts.words("no_room")])),
         ]
         let items = [Removal.Item(id: "iphone", name: "Downloads for iPhone apps", bytes: 91_000_000_000), Removal.Item(id: "models", name: "AI models", bytes: 5_200_000_000),
-                     Removal.Item(id: "settings", name: "Settings", bytes: 4096)]
+                     Removal.Item(id: "settings", name: "This Mac’s place in your account", bytes: 4096)]
         func removal(_ step: Removal.Step, isKeeping: Bool, isWorking: Bool = false) -> Removal {
             Removal(helper: nobody, account: account, step: step, items: items, always: 48_000_000, isKeeping: isKeeping, kept: ["iphone", "settings"], isWorking: isWorking)
         }
@@ -329,6 +479,8 @@ final class PartsTests: Trial {
             window.close()
             RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         }
+        let fresh = Parts(helper: try begin([:]))
+        done { await fresh.look() }
         try bothSchemes { scheme in
             for (name, parts) in scenes {
                 let window = MainWindow(vpn: vpn, account: account, parts: parts, ways: PanelWays(), stands: true)
@@ -343,14 +495,23 @@ final class PartsTests: Trial {
                 try capture(real, "\(folder)/window-uninstall-\(name)-\(scheme).png")
                 real.orderOut(nil)
             }
+            for (name, page) in [("sign-in-shared", Page.vpn), ("mac-signed-out", .mac)] {
+                let window = MainWindow(vpn: vpn, account: Account(vpn: vpn, name: "MacBook Air", step: .address), parts: Parts(helper: nobody, all: [internet, models]), ways: PanelWays(), stands: true)
+                window.open(page)
+                try take(XCTUnwrap(window.window), "\(folder)/window-\(name)-\(scheme).png")
+            }
             let first = MainWindow(vpn: vpn, account: account, parts: Parts(helper: nobody, all: [models]), ways: PanelWays(), stands: true)
             first.open(.vpn)
             try take(XCTUnwrap(first.window), "\(folder)/window-vpn-get-more-\(scheme).png")
             let look = scheme == "dark" ? Look.dark : Look.light
-            let sheet = NSWindow(contentViewController: NSHostingController(rootView: Agreement(part: iphone, size: "91 GB to download, 120 GB on this Mac", look: look, no: {}, yes: {})))
-            (sheet.isReleasedWhenClosed, sheet.titlebarAppearsTransparent) = (false, true)
-            sheet.makeKeyAndOrderFront(nil)
-            try take(sheet, "\(folder)/window-mac-agree-\(scheme).png")
+            let sheets = [("agree", Agreement(part: iphone, reads: iphone.means, size: "91 GB to download, 120 GB on this Mac", look: look, no: {}, yes: {})),
+                          ("first", Agreement(part: models, reads: fresh.reads(models), isFirst: true, size: "20 MB to download", look: look, no: {}, yes: {}))]
+            for (name, agreement) in sheets {
+                let sheet = NSWindow(contentViewController: NSHostingController(rootView: agreement))
+                (sheet.isReleasedWhenClosed, sheet.titlebarAppearsTransparent) = (false, true)
+                sheet.makeKeyAndOrderFront(nil)
+                try take(sheet, "\(folder)/window-mac-\(name)-\(scheme).png")
+            }
         }
         // A sheet belongs to its window, so it is looked at there once.
         iphone.means = ["One sentence."]
@@ -358,7 +519,7 @@ final class PartsTests: Trial {
         let window = MainWindow(vpn: vpn, account: account, parts: parts, ways: PanelWays(), stands: true)
         window.open(.mac)
         let real = try XCTUnwrap(window.window)
-        parts.ask(iphone)
+        parts.ask(iphone, for: account)
         until("the sheet is there") { real.attachedSheet != nil }
         parts.asked = nil
         until("the sheet is gone") { real.attachedSheet == nil }
