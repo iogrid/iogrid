@@ -32,6 +32,7 @@ pub mod control;
 mod does;
 pub mod host;
 pub mod ios_image;
+pub mod kept;
 #[cfg(unix)]
 mod log_file;
 mod model;
@@ -795,6 +796,7 @@ impl Supervisor {
             &self.config,
             self.connector.clone(),
             self.renewal.clone(),
+            self.scheduler.clone(),
             self.bridge.view.clone(),
             Arc::new(help),
             reader,

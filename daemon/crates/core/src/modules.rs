@@ -1,6 +1,6 @@
 //! The parts with which this computer earns, as the application of the VPN shows them: which there are and how
-//! each is (docs/adr/0036, docs/contracts/earn-computer-v1.md). It asks over the control socket. On a Mac the
-//! page of [`crate::services`] says that.
+//! each is (docs/adr/0036, docs/contracts/earn-computer-v1.md). It asks over the control socket. This is what Linux
+//! answers; on a Mac the one that has its switches does it ([`crate::services`]).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,7 +18,7 @@ pub const PROGRAMS: &str = "programs";
 /// So long the place for programs may take to say that it is there.
 const ASK: Duration = Duration::from_secs(3);
 /// So long a part may need after a start until it is ready. Later it is a fault.
-const STARTS: Duration = Duration::from_secs(60);
+pub(crate) const STARTS: Duration = Duration::from_secs(60);
 
 /// What this computer does for others.
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +47,16 @@ pub struct Part {
     /// The graphics cards, when programs run here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cards: Vec<Card>,
+    /// What the person has to read before a yes, a sentence each. Then a yes counts only from who has shown them
+    /// ([`crate::control::Ask::Switch`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub means: Vec<String>,
+    /// Why it cannot be switched on here, or what comes first. Empty: it can.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cannot: String,
+    /// Whether its big download is on this Mac already, also while it is off. Only of a part that has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub here: Option<bool>,
 }
 
 /// How a part is.
@@ -164,6 +174,9 @@ fn programs(seen: &Seen) -> Part {
         state,
         words: words.into(),
         cards: cards.to_vec(),
+        means: Vec::new(),
+        cannot: String::new(),
+        here: None,
     };
     if !seen.yes {
         return part(State::Off, "", &[]);

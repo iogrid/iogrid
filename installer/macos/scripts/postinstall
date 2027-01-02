@@ -23,6 +23,24 @@ number=$(id -u "$person")
 # In the session of the person at the screen: only there is his browser.
 at_screen() { launchctl asuser "$number" sudo -u "$person" -H -- "$@"; }
 
+# The app of the VPN may have asked for this (vpn/grow). It shows how far it is and what went wrong, and it joins this Mac
+# to the account itself: so no dialog and no browser from here, and the app is not started again. Only the system writes that
+# note, and who wrote it still runs.
+from_app() {
+    note=/var/run/iogrid-vpn-earn.json
+    case "$(plutil -extract step raw -o - "$note" 2>/dev/null)" in
+        install | wait) ;;
+        *) return 1 ;;
+    esac
+    writer=$(plutil -extract process raw -o - "$note" 2>/dev/null) || return 1
+    case "$(ps -o comm= -p "$writer" 2>/dev/null)" in
+        *io.iogrid.vpn | *iogrid-vpn) ;;
+        *) return 1 ;;
+    esac
+}
+app=
+if from_app; then app=1; fi
+
 # Something runs here for a customer, and a new program would cut it. The person at the screen says
 # whether this waits. Nobody there: it waits, and gives up after an hour. install.sh has the words.
 wait=60
@@ -55,13 +73,18 @@ if [ "$code" != 0 ]; then
     # Apple's installer says only that it failed. So the reason, which is the last that
     # install.sh has said, comes in a window of its own.
     why=$(awk '/^\[iogrid\]/ { sub(/^\[iogrid\] */, ""); why = "" } { why = why $0 "\n" } END { printf "%s", why }' "$words")
+    rm -f "$words"
+    if [ -n "$app" ]; then
+        printf '%s\n' "$why" >"/Library/Application Support/iogrid-vpn/earn/why" || true
+        exit "$code"
+    fi
     at_screen osascript -e 'on run why' \
         -e 'display dialog (item 1 of why) with title "ioGrid was not installed" buttons {"OK"} default button 1 giving up after 120' \
         -e 'end run' "$why" >/dev/null || true
-    rm -f "$words"
     exit "$code"
 fi
 rm -f "$words"
+[ -z "$app" ] || exit 0
 
 # The icon at the top of the screen. iogrid works without it, so it never stops the installation.
 SUDO_USER=$person sh "$here/install.sh" icon "$here/io.iogrid.statusbar.plist" \

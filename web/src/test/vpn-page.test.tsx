@@ -179,7 +179,6 @@ describe("the app for Android", () => {
     vi.stubEnv("IOGRID_ANDROID_VPN_DOWNLOAD_URL", APK);
     const page = await open(IPAD);
     expect(hero(page)).toHaveTextContent("For the Mac, Windows, Android and Linux, and for the iPhone by invitation.");
-    expect(page).toHaveTextContent("use it on the iPhone, the Mac, Windows, Android and Linux with one code.");
     expect(part(page, "devices")).not.toHaveTextContent("Coming.");
     expect(generateMetadata().description).toContain("on the iPhone by invitation, on the Mac, on Windows and on Android as a download, on Linux");
     const today = renderToStaticMarkup(<TodayPage />);
@@ -237,7 +236,6 @@ describe("the package for Windows", () => {
     expect(within(row(page, "Windows")).getByRole("link", { name: "Download for Windows" })).toHaveAttribute("href", MSI);
     expect(row(page, "Windows")).toHaveTextContent("Windows 10 or 11, with a processor of Intel or AMD.");
     expect(row(page, "Android")).toHaveTextContent("Coming.");
-    expect(page).toHaveTextContent("use it on the iPhone, the Mac, Windows and Linux with one code.");
     expect(generateMetadata().description).toBe(
       "Go online from another country: on the iPhone by invitation, on the Mac and on Windows as a download, on Linux from our signed repository.",
     );
@@ -290,6 +288,8 @@ describe("the package for Windows", () => {
     expect(steps.scrollIntoView).toHaveBeenCalledTimes(2);
     expect([...steps.querySelectorAll("li b")].slice(0, 3).map((b) => b.textContent)).toEqual(["Open the file", "Press “Agree and install”", "Switch it on"]);
     expect(steps).toHaveTextContent(MSI.split("/").pop()!);
+    // What only a package without a signature needs. They go when it has one.
+    for (const words of ["choose “Keep”", "“Run anyway”", "“Unknown publisher”", "“Smart App Control”"]) expect(steps).toHaveTextContent(words);
   });
 });
 
@@ -391,19 +391,20 @@ describe("the page", () => {
       expect(within(steps).getByRole("heading", { level: 2 })).toHaveFocus();
     }
     expect(scrolled).toHaveBeenCalledTimes(2);
-    expect([...steps.querySelectorAll("ol h3")].map((h) => h.textContent)).toEqual(["Open the file", "Press “Continue”", "Switch it on"]);
+    expect([...steps.querySelectorAll("ol h3")].map((h) => h.textContent)).toEqual(["Open the file", "Press “Continue”", "Sign in"]);
   });
 
   it("speaks of the package as the package does", async () => {
     vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", PKG);
+    vi.stubEnv("IOGRID_MAC_VPN_UPDATES_ITSELF", "true");
     const steps = part(await open(MAC), "mac");
     const itself = ["Welcome", "Conclusion"].map((name) => readFileSync(path.join(process.cwd(), `../installer/macos/vpn/Resources/${name}.html`), "utf8")).join("");
-    for (const words of ["a lightning bolt in a circle", "click the sign, then the three dots, then “Remove the VPN from this Mac…”", "all of its internet goes through the VPN while it is on"]) {
+    for (const words of ["sign in", "“Uninstall ioGrid…” in its menu", "new versions come by themselves"]) {
       expect(itself.toLowerCase()).toContain(words.toLowerCase());
       expect(steps.textContent!.toLowerCase()).toContain(words.toLowerCase());
     }
     // What only the whole ioGrid does, and where it stands. Never a price.
-    expect(steps).toHaveTextContent("Sharing your internet and your graphics card is coming");
+    expect(steps).toHaveTextContent("Only what is open today stands there, and nothing is shared before your yes.");
     expect(within(steps).getByRole("link", { name: "Share your Mac" })).toHaveAttribute("href", "/providers");
     expect(steps).not.toHaveTextContent(/GRID\b(?!.*package)|\d\s?%/);
   });
@@ -422,18 +423,17 @@ describe("the page", () => {
     ]) expect(place).toHaveTextContent(fact);
   });
 
-  it("says what holds: the free share, a paid month, a second stop, a hotel, and what the places are", async () => {
+  it("says what holds: the price, what is free, a second stop, a hotel, and what the places are", async () => {
     const page = await open();
     for (const fact of [
-      "2 GB a month are free On each of your devices.",
-      "with a paid month or an account the VPN works there too.",
-      "One paid month counts for five devices",
-      "You buy it here or in the iPhone app, and use it on the iPhone and Linux with one code.",
+      "1 GB costs 1 GRID",
+      "You sign in on your Mac, and get 2 GRID once. They are yours for everything in ioGrid, and you may have as many devices as you like.",
+      "Without a sign-in: 2 GB a month",
       "Your VPN is already encrypted. This adds a second stop.",
       "Off by default.",
       "Sign in there first, then switch the VPN on.",
-    ]) expect(page.textContent!.replace(/free(?=On)/, "free ")).toContain(fact);
-    expect(within(page).getByRole("link", { name: "Buy a month" })).toHaveAttribute("href", "/balance/vpn");
+    ]) expect(page).toHaveTextContent(fact);
+    expect(page).not.toHaveTextContent(/paid month|five devices|Buy a month/);
     expect(part(page, "places")).toHaveTextContent("Each of these places is a data center today, and the computers in it are ioGrid’s own.");
   });
 });
@@ -441,8 +441,8 @@ describe("the page", () => {
 it("the terms know the VPN, and lead to who sees what", () => {
   const { container } = render(<TermsPage />);
   const vpn = screen.getByText("C6. The VPN").parentElement!;
-  expect(vpn).toHaveTextContent("2 GB a month are free for each device. A paid month comes out of your balance and does not renew itself.");
-  expect(vpn).toHaveTextContent("It costs 60 GRID and is for five devices at the same time, for 30 days from when the first of them uses its code.");
+  expect(vpn).toHaveTextContent("A device that is signed in pays from your balance: 1 GB costs 1 GRID. Who signs in gets 2 GRID once.");
+  expect(vpn).toHaveTextContent("When your balance is empty the VPN ends, and you owe nothing. A device without a sign-in has 2 GB a month.");
   expect(vpn).toHaveTextContent("The Acceptable Use Policy below holds for the VPN too.");
   expect(within(vpn).getByRole("link", { name: "who sees what" })).toHaveAttribute("href", "/vpn#who-sees-what");
   expect(container).toHaveTextContent("Last updated 2027-01-01.");
@@ -476,19 +476,6 @@ it("the privacy notice has the same facts, and says who looks up the names", () 
     "sees which servers you reach and from which address you come, as your internet provider does without a VPN.",
     "with the address of the computer that you go out through, and not with yours.",
   ]) expect(container).toHaveTextContent(fact);
-});
-
-it.each([
-  ["", false, false],
-  [PKG, false, true],
-  [PKG, true, false],
-])("with the package %j and a program that uses a month: %j, it says that a Mac cannot use it yet: %j", async (value, uses, says) => {
-  vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", value);
-  macUses.month = uses;
-  const page = await open();
-  expect(page.textContent!.includes("A Mac cannot use it yet.")).toBe(says);
-  expect(page.textContent!.includes("use it on the iPhone, the Mac and Linux with one code.")).toBe(uses);
-  expect(page.textContent!.includes("I have a month on another device")).toBe(uses);
 });
 
 it("says nowhere that only the iPhone app sells a month", () => {

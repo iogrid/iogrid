@@ -1408,16 +1408,24 @@ async fn what_is_switched_off_gives_its_space_back() {
     let settings = settings.with_android(true);
     let before = mac.images();
     assert_eq!(before.len(), 2);
-    give_space_back(RunnerChoice::Tart, &settings)
-        .await
-        .unwrap();
+    let back = async |choice, settings: &Settings, stays: &[Platform]| {
+        give_space_back(choice, settings, |p| stays.contains(&p))
+            .await
+            .unwrap();
+    };
+    back(RunnerChoice::Tart, &settings, &[]).await;
     assert_eq!(mac.images(), before, "nothing is switched off");
-    give_space_back(RunnerChoice::Off, &settings).await.unwrap();
+    let without = settings.clone().with_android(false);
+    back(RunnerChoice::Off, &without, &[Ios, Android]).await;
+    assert_eq!(mac.images(), before, "both were kept for him");
+    assert!(half.exists());
+    let (phones, robots) = (downloads(&settings, Ios), downloads(&settings, Android));
+    assert_eq!(phones.len(), 2, "{phones:?}");
+    assert!(robots.contains(&android), "{robots:?}");
+    back(RunnerChoice::Off, &settings, &[]).await;
     assert!(android.exists() && !half.exists());
     assert_eq!(mac.images().len(), 1);
-    give_space_back(RunnerChoice::Off, &settings.with_android(false))
-        .await
-        .unwrap();
+    back(RunnerChoice::Off, &without, &[]).await;
     assert_eq!(mac.images(), [""; 0]);
 }
 

@@ -174,7 +174,7 @@ for reply in "" n no what; do
     [ "$choice" = off ] || fail "the answer '$reply' is no yes"
     nothing_new "the answer '$reply'"
 done
-for word in "do not know" "8 GB of memory" "closed virtual machine" "administrator rights" \
+for word in "Programs of strangers" "8 GB of memory" "closed virtual machine" "administrator rights" \
     "85 % of what a customer pays" "test network" "no value today" "an hour or more" awake "has checked"; do
     grep -q "$word" "$work/question" || fail "the question does not name: $word"
 done
@@ -213,7 +213,7 @@ for memory in 16 8; do
     asked "a yes is no more than what is so without a word" 1 ""
     run darwin-arm64 26 $memory "" "n n" ""
     asked "whoever wants no builds" 0 ""
-    grep -q "While it is plugged in it stays awake" "$work/question" || fail "it does not say that it stays awake"
+    grep -q "the charger it stays awake by itself" "$work/question" || fail "it does not say that it stays awake"
     keeps=1
     run darwin-arm64 26 $memory "" "y n" ""
     asked "he has said it with the command" 0 1
@@ -253,7 +253,7 @@ phones_are on "after a yes"
 if grep -qv "^Getting the tools for Android phones: \|it keeps Android phones away from" "$work/said"; then fail "after a yes: $said"; fi
 [ -u "$tools/softnet" ] || fail "after a yes: no tools"
 question=$(tr -s ' \n' ' ' <"$work/question")
-for words in "$only" "takes 4 GB of memory and up to 4 processors" "5 GB of the disk for good, and 45 GB have to be free" \
+for words in "$only" "takes 4 GB of memory and up to 4 processors" "5 GB of the disk for good. 45 GB have to be free" \
     "Rosetta" "One runs at a time" "85 % of what a customer pays" "no value today" "has checked this Mac" "administrator rights" \
     "Run Android phones for others on this Mac?"; do
     case "$question" in *"$words"*) ;; *) fail "the question to a small Mac does not name: $words" ;; esac

@@ -39,6 +39,9 @@ use clap::{Parser, Subcommand};
 #[cfg(target_os = "linux")]
 use iogrid_core::container;
 use iogrid_core::ios_image::{self, ImageCmd};
+use iogrid_core::kept;
+#[cfg(target_os = "macos")]
+use iogrid_core::kept::What;
 use iogrid_core::pair::{refusal, run_pair};
 use iogrid_core::sharing::{self, Senses, Wish};
 use iogrid_core::status::{self, Health};
@@ -397,7 +400,13 @@ enum Cmd {
     },
     /// Remove the service, the identity and the settings. The state folder is
     /// the one that the service was installed with.
-    Uninstall,
+    Uninstall {
+        /// Leave this here for a new installation: iphone, android and models are the downloads for these parts,
+        /// settings is the key of this Mac in your account. More than one: iphone,models
+        #[cfg(target_os = "macos")]
+        #[arg(long, value_delimiter = ',')]
+        keep: Vec<What>,
+    },
     /// What `uninstall` starts in the account of a person, because root does not remove
     /// anything there.
     #[cfg(target_os = "macos")]
@@ -406,7 +415,10 @@ enum Cmd {
     /// The part of `uninstall` for which it asks sudo.
     #[cfg(target_os = "macos")]
     #[command(hide = true)]
-    RemoveService,
+    RemoveService {
+        #[arg(long, value_delimiter = ',')]
+        keep: Vec<What>,
+    },
     /// Print version + target.
     Version,
     /// Take the new version that is there. It takes over when nobody uses this machine any more: a
@@ -706,7 +718,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
         Some(Cmd::IosImage { what }) => run_ios_image(&state_dir, what).await,
         Some(Cmd::SigningKey) => run_signing_key(&state_dir).await,
         #[cfg(target_os = "linux")]
-        Some(Cmd::Stop | Cmd::Uninstall) if container::is_here() => anyhow::bail!(
+        Some(Cmd::Stop | Cmd::Uninstall { .. }) if container::is_here() => anyhow::bail!(
             "Whoever made this container ends it: docker stop iogrid. To take all of it away: docker rm -f iogrid, and \
              docker volume rm iogrid"
         ),
@@ -723,7 +735,10 @@ async fn dispatch(cli: Cli) -> Result<()> {
         Some(Cmd::Services { sign_in }) => run_services(&state_dir, sign_in).await,
         #[cfg(target_os = "macos")]
         Some(Cmd::SignInReader | Cmd::SignInValues) => unreachable!("main does it"),
-        Some(Cmd::Uninstall) => run_uninstall(cli.state_dir).await,
+        #[cfg(target_os = "macos")]
+        Some(Cmd::Uninstall { keep }) => run_uninstall(cli.state_dir, &keep).await,
+        #[cfg(not(target_os = "macos"))]
+        Some(Cmd::Uninstall {}) => run_uninstall(cli.state_dir).await,
         #[cfg(target_os = "macos")]
         Some(Cmd::CleanUp) => {
             if !clean_up(cli.state_dir)? {
@@ -732,7 +747,13 @@ async fn dispatch(cli: Cli) -> Result<()> {
             Ok(())
         }
         #[cfg(target_os = "macos")]
-        Some(Cmd::RemoveService) => remove_service(),
+        Some(Cmd::RemoveService { keep }) => {
+            if let Some(account) = remove_service(&keep)? {
+                eprintln!("Error: {account}");
+                std::process::exit(iogrid_platform_mac::service::ONLY_THE_ACCOUNT);
+            }
+            Ok(())
+        }
         Some(Cmd::Version) => {
             println!(
                 "iogridd {} ({} on {})",
@@ -1179,6 +1200,8 @@ fn run_configure(
     demo_direct: Option<bool>,
 ) -> Result<()> {
     let mut config = DaemonConfig::load_or_init(state_dir).context("load daemon config")?;
+    // The installer may say a yes before the service has started once.
+    kept::settle(&mut config);
     apply_cli_settings(&mut config, cli);
     config.share_connection = share_connection.unwrap_or(config.share_connection);
     config.switch_programs(programs.unwrap_or(config.programs));
@@ -1209,6 +1232,7 @@ fn run_configure(
 async fn run_daemon(state_dir: &Path, cli: &Cli, stop: Option<Arc<Notify>>) -> Result<()> {
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting iogridd");
     let mut config = DaemonConfig::load_or_init(state_dir).context("load daemon config")?;
+    kept::settle(&mut config);
     apply_cli_settings(&mut config, cli);
     if let Some(pid) = cli.provider_id.as_deref() {
         config.provider_id = pid.to_string();
@@ -1946,20 +1970,27 @@ fn say_what_stays() {
 /// Take away the service, its account and its tools, and what an older version left in
 /// the account of the person. In a folder of his only the files of iogridd go.
 #[cfg(target_os = "macos")]
-async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
+async fn run_uninstall(state_dir: Option<PathBuf>, keep: &[What]) -> Result<()> {
     let service = iogrid_platform_mac::service::Mac::default().has_service()
         || Path::new(iogrid_workload_ios::TOOLS).exists();
     let removed = if service && my_uid()? != 0 {
         println!("The service belongs to the system; for this macOS asks for your password.");
         let mut again = std::process::Command::new("/usr/bin/sudo");
         again.arg(std::env::current_exe()?).arg("remove-service");
+        if !keep.is_empty() {
+            let ids: Vec<_> = keep.iter().map(|what| what.id()).collect();
+            again.args(["--keep", &ids.join(",")]);
+        }
         // It has said itself what is left.
         match again.status().context("sudo")? {
             done if done.success() => Ok(()),
             _ => Err(anyhow::anyhow!("it is not removed, or not all of it")),
         }
     } else if service {
-        remove_service()
+        remove_service(keep).and_then(|account| match account {
+            Some(account) => Err(anyhow::anyhow!(account)),
+            None => Ok(()),
+        })
     } else {
         Ok(())
     };
@@ -1974,22 +2005,27 @@ async fn run_uninstall(state_dir: Option<PathBuf>) -> Result<()> {
     }
 }
 
-/// This needs root.
+/// This needs root. What comes back is about the account, when that alone is left.
 #[cfg(target_os = "macos")]
-fn remove_service() -> Result<()> {
+fn remove_service(keep: &[What]) -> Result<Option<String>> {
     use iogrid_platform_mac::service::{Mac, SERVICE_FILE, STATE_DIR};
+    use std::io::Write;
+    // Whoever asked may have ended. That nobody reads this is no reason to stop in the middle.
+    let mut say = |line: String| drop(writeln!(std::io::stdout(), "{line}"));
     let tools = Path::new(iogrid_workload_ios::TOOLS);
     let state = state_dir_in(Path::new(SERVICE_FILE)).unwrap_or_else(|| STATE_DIR.into());
-    let removed = Mac::default().remove_service(&state, &mut |line| println!("{line}"));
+    let stays = |state: &Path| kept::stays(state, keep);
+    let removed = Mac::default().remove_service(&state, &stays, &mut say);
     // Softnet has the rights of root, so it goes also when something else has to stay.
     if tools.exists() {
         std::fs::remove_dir_all(tools).with_context(|| format!("remove {}", tools.display()))?;
-        println!("removed {} with Tart and Softnet", tools.display());
+        say(format!("removed {} with Tart and Softnet", tools.display()));
     }
-    println!(
+    say(
         "What stays: your Xcode, a Tart of your own with its images, and one setting of macOS \
          that Softnet has changed (a virtual machine has its address for ten minutes, not for a \
          day)"
+            .into(),
     );
     removed.map_err(anyhow::Error::msg)
 }

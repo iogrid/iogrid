@@ -21,6 +21,9 @@ var _ renewed = (*mac)(nil)
 //go:embed uninstall
 var removes string
 
+// Removal is the script that takes the VPN and the app off a Mac.
+func Removal() string { return removes }
+
 // newUpdates: this service takes the next versions by itself.
 func newUpdates(folder string) *updates {
 	often, err := time.ParseDuration(pace)
@@ -42,6 +45,10 @@ func newUpdates(folder string) *updates {
 		showApp: func() { m.showApp() },
 	}
 }
+
+// NewWhole gets the package of the whole ioGrid of this version into a folder below that one, which belongs to the system
+// alone.
+func NewWhole(own, folder string) *Whole { return &Whole{newUpdates(folder), own} }
 
 func freeAt(folder string) (uint64, error) {
 	var disk unix.Statfs_t

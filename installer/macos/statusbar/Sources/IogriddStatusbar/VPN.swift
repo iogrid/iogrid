@@ -15,16 +15,16 @@ struct VPNStatus: Equatable {
     var since: Date?
     /// A code of `VPNTrouble`.
     var reason = ""
-    var used: UInt64 = 0
-    /// Of each month. 0 with `used` 0: not known yet.
-    var free: UInt64 = 0
-    var paidUntil: Date?
-    /// How many use the paid month whose code is on this Mac, with this one. 0: there is none.
-    var devices = 0
-    /// Why that month does not count here any more: a code of `VPNTrouble`.
-    var monthReason = ""
+    /// Somebody is signed in here. nil: a service from before there were accounts.
+    var signedIn: Bool?
+    /// Whose key it has, by its number.
+    var device = ""
+    /// What is left, as our server counts it. Empty: not known yet.
+    var available = ""
     /// Of the service, which fetches its next one by itself.
     var version = ""
+    /// It was on when a version came that asks for a sign-in, and nobody has signed in since.
+    var wasOn = false
 
     /// nil: another program answers there.
     init?(_ fields: [String: Any]) {
@@ -33,28 +33,17 @@ struct VPNStatus: Equatable {
         place = fields["place"] as? String ?? ""
         since = Self.date(fields["since"])
         reason = fields["reason"] as? String ?? ""
-        used = (fields["used_bytes"] as? NSNumber)?.uint64Value ?? 0
-        free = (fields["free_bytes"] as? NSNumber)?.uint64Value ?? 0
-        paidUntil = Self.date(fields["paid_until"])
-        devices = fields["devices"] as? Int ?? 0
-        monthReason = fields["month_reason"] as? String ?? ""
+        signedIn = fields["signed_in"] as? Bool
+        device = fields["device"] as? String ?? ""
+        available = fields["available"] as? String ?? ""
         version = fields["version"] as? String ?? ""
+        wasOn = fields["was_on"] as? Bool ?? false
     }
 
-    var left: UInt64 { free > used ? free - used : 0 }
     /// Connecting, and until then this Mac is on its own connection for longer than a moment.
     var isBare: Bool { state == .connecting && since == nil && !reason.isEmpty }
-    var share: Double { free == 0 ? 1 : Double(left) / Double(free) }
 
-    /// The last day that is paid for the whole world, as the iPhone app counts it.
-    func lastDay(at now: Date = Date()) -> String? {
-        guard let until = paidUntil, until > now else { return nil }
-        var style = Date.FormatStyle(locale: Locale(identifier: "en_GB")).day().month(.wide)
-        style.timeZone = TimeZone(secondsFromGMT: 0)!
-        return until.addingTimeInterval(-1).formatted(style)
-    }
-
-    private static func date(_ field: Any?) -> Date? {
+    static func date(_ field: Any?) -> Date? {
         guard let text = field as? String, !text.isEmpty else { return nil }
         let reader = ISO8601DateFormatter()
         if let date = reader.date(from: text) { return date }
@@ -82,9 +71,11 @@ struct VPNSign: Equatable {
 }
 
 /// Why it does not work, in the words of the iPhone app.
-struct VPNTrouble: Equatable {
+struct VPNTrouble: Equatable, Error {
     let title: String
     let advice: String
+
+    init(title: String, advice: String = "") { (self.title, self.advice) = (title, advice) }
 
     init?(_ code: String) {
         switch code {
@@ -93,12 +84,14 @@ struct VPNTrouble: Equatable {
             (title, advice) = ("Nobody is there right now", "The computer in this place is switched off. Pick another one.")
         case "no_answer":
             (title, advice) = ("This place does not answer", "Pick another place, or try once more.")
-        case "share_used":
-            (title, advice) = ("Your free 2 GB are used up", "They begin anew on the first of the month.")
-        case "stopped":
-            (title, advice) = ("We have stopped your VPN", "Questions? Write to support@iogrid.org.")
-        case "network_stopped":
-            (title, advice) = ("No new free share is open from this network", "A paid month works here. Or try from another network.")
+        case Self.empty:
+            (title, advice) = ("Your GRID is used up", "")
+        case "share_used": // of a service from before there were accounts
+            (title, advice) = ("Your free 2 GB are used up", "Update the VPN and sign in.")
+        case "account_frozen", "stopped":
+            (title, advice) = ("We have stopped your account", "Questions? Write to support@iogrid.org.")
+        case Self.signedOut:
+            (title, advice) = ("This Mac was signed out", "Sign in again.")
         case "offline":
             (title, advice) = ("You are offline", "Look at your network, then try again.")
         case "service_down":
@@ -113,16 +106,6 @@ struct VPNTrouble: Equatable {
             (title, advice) = ("The VPN has stopped by itself", "You are on your own connection now. Switch it on again.")
         case "not_allowed":
             (title, advice) = ("Somebody else sits at this Mac", "Only the person at the screen can switch the VPN.")
-        case "no_month":
-            (title, advice) = ("No paid month has this code", "Please look at it again.")
-        case "month_full":
-            (title, advice) = ("Five devices use this month", "Take one of them off, then this Mac can use it.")
-        case "month_worn_out":
-            (title, advice) = ("This month takes no more devices", "Ten different ones have used it. The next month takes new ones.")
-        case "month_over":
-            (title, advice) = ("The paid month is over", "The next one counts here too, once it is paid. If it has a new code, enter that one.")
-        case "taken_off":
-            (title, advice) = ("This Mac was taken off the month", "To bring it back, enter the code again.")
         case Self.silent:
             (title, advice) = ("The VPN does not run", "It starts again by itself. If it stays so, restart the Mac.")
         default:
@@ -133,54 +116,25 @@ struct VPNTrouble: Equatable {
     /// Ours, for a service that does not answer.
     static let silent = "silent"
     static let signIn = "sign_in"
+    static let empty = "balance_empty"
+    static let signedOut = "signed_out"
     /// A network that wants a sign-in answers it with its own page. Apple's, and not encrypted for that reason.
     static let signInPage = URL(string: "http://captive.apple.com/hotspot-detect.html")!
-}
-
-/// Another device on the same month.
-struct MonthDevice: Equatable, Identifiable {
-    /// Only for taking it off.
-    let id: String
-    let kind: String
-
-    init?(_ fields: [String: Any]) {
-        guard let id = fields["device"] as? String else { return nil }
-        self.id = id
-        kind = fields["kind"] as? String ?? ""
-    }
-
-    /// Tells two iPhones apart: the iPhone app shows the same.
-    var mark: String { String(id.prefix(4)).uppercased() }
-    var name: String {
-        ["iphone": "iPhone", "ipad": "iPad", "mac": "Mac", "windows": "Windows", "android": "Android", "linux": "Linux"][kind] ?? "ioGrid"
-    }
-    var icon: String {
-        ["iphone": "iphone", "ipad": "ipad", "mac": "laptopcomputer", "windows": "pc", "android": "candybarphone", "linux": "terminal"][kind] ?? "desktopcomputer"
-    }
 }
 
 enum VPNService {
     /// Is it on this Mac at all?
     static var isThere: Bool { FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/io.iogrid.vpn.plist") }
 
-    /// For osascript: macOS asks for the password, as it did when the VPN was installed. The script of the package belongs
-    /// to root. On a Mac with the VPN alone it also ends this app.
-    static let removal = """
-        do shell script "'/Library/Application Support/iogrid-vpn/uninstall'" \
-        with prompt "ioGrid takes the VPN off this Mac." with administrator privileges
-        """
-
     /// Anything but an answer: a code of `VPNTrouble`.
     struct Refusal: Error, Equatable {
         let code: String
-        /// With `month_full`: who uses it.
-        var devices: [MonthDevice] = []
     }
 
     /// Ask, and wait for the one line of the answer. Not on the main thread.
     static func ask(_ what: String, _ more: [String: String] = [:], at socket: String = "/var/run/iogrid-vpn.sock") -> Result<[String: Any], Refusal> {
         let silent = Result<[String: Any], Refusal>.failure(Refusal(code: VPNTrouble.silent))
-        // On a bad network the list of the places may take 15 seconds, and a month twice as long.
+        // On a bad network our server may take long.
         guard case .success(let file) = IogriddIPC.open(socket, patience: 40) else {
             // The socket belongs to whoever sits at the screen, and macOS itself sends everybody else away.
             return access(socket, W_OK) != 0 && errno == EACCES ? .failure(Refusal(code: "not_allowed")) : silent
@@ -201,7 +155,7 @@ enum VPNService {
               let fields = (try? JSONSerialization.jsonObject(with: heard[..<end])) as? [String: Any]
         else { return silent }
         if let code = fields["error"] as? String {
-            return .failure(Refusal(code: code, devices: (fields["devices"] as? [[String: Any]] ?? []).compactMap(MonthDevice.init)))
+            return .failure(Refusal(code: code))
         }
         return .success(fields)
     }
@@ -219,18 +173,8 @@ final class VPN: ObservableObject {
     @Published private(set) var refused = ""
     /// Of the list.
     @Published private(set) var placesRefused = ""
-    @Published private(set) var month = Month()
     /// The person sees a new version for the first time. After a minute it is an old story.
     @Published private(set) var isNew = false
-
-    /// What came of the last order about a month.
-    struct Month {
-        var isAsking = false
-        /// A code of `VPNTrouble`.
-        var refused = ""
-        /// Who uses it, when there is no place for this Mac.
-        var full: [MonthDevice] = []
-    }
 
     /// It is on this Mac.
     var isThere = false { didSet { isThere ? look() : next?.cancel() } }
@@ -248,7 +192,7 @@ final class VPN: ObservableObject {
     private var next: DispatchWorkItem?
     private var silentSince: Date?
 
-    init(socket: String = "/var/run/iogrid-vpn.sock", here: Point? = Zone.here, places: [Place] = [], status: VPNStatus? = nil, refused: String = "", month: Month = Month(), isNew: Bool = false,
+    init(socket: String = "/var/run/iogrid-vpn.sock", here: Point? = Zone.here, places: [Place] = [], status: VPNStatus? = nil, refused: String = "", isNew: Bool = false,
          kept: UserDefaults? = nil) {
         self.socket = socket
         self.kept = kept
@@ -257,10 +201,15 @@ final class VPN: ObservableObject {
         self.places = places
         self.status = status
         self.refused = refused
-        self.month = month
     }
 
-    var trouble: VPNTrouble? { VPNTrouble(refused.isEmpty ? status?.reason ?? "" : refused) }
+    /// The service is from before there were accounts, and its switch works without one.
+    var isOld: Bool { status.map { $0.signedIn == nil } ?? false }
+
+    var trouble: VPNTrouble? { VPNTrouble(reason) }
+    private var reason: String { refused.isEmpty ? status?.reason ?? "" : refused }
+    /// It is off because no GRID is left. That is said in large letters, and not a second time below.
+    var isUsedUp: Bool { reason == VPNTrouble.empty }
 
     /// What the service says, or for somebody who has not chosen yet the nearest of the large crossings. The service
     /// chooses in the same way.
@@ -302,41 +251,25 @@ final class VPN: ObservableObject {
         ask("off")
     }
 
-    /// Use the month that has this code, or without one the month whose code is here. With `device` that one goes off it first.
-    func enter(_ code: String = "", insteadOf device: MonthDevice? = nil) {
-        // The service takes a line of 256 bytes, and no code is longer than this.
-        let typed = String(code.filter(\.isASCII).prefix(48))
-        askMonth((device.map { [("month-off", ["device": $0.id])] } ?? []) + [("month", typed.isEmpty ? [:] : ["code": typed])])
+    /// The key that our server has made for this Mac. The service keeps it, and this app forgets it. "": done, else a code of
+    /// `VPNTrouble`.
+    @MainActor
+    func signIn(device: String, customer: String, key: String) async -> String {
+        await tell("sign-in", ["device": device, "customer": customer, "key": key])
     }
 
-    /// Take this Mac off the month.
-    func leaveMonth() { askMonth([("month-off", [:])]) }
+    /// The VPN goes off, and the key is gone.
+    @MainActor
+    func signOut() async -> String { await tell("sign-out") }
 
-    /// Whoever opens the page hears nothing old, and who uses a month that is full.
-    func openMonth() {
-        month = Month()
-        if status?.monthReason == "month_full" { enter() }
-    }
-
-    /// Not in the queue of the switch: our server may take long, and the person may want the VPN off.
-    private func askMonth(_ orders: [(String, [String: String])]) {
-        guard !month.isAsking else { return }
-        month.isAsking = true
-        DispatchQueue.global(qos: .userInitiated).async { [weak self, socket] in
-            var answer = Result<[String: Any], VPNService.Refusal>.success([:])
-            for (what, more) in orders {
-                answer = VPNService.ask(what, more, at: socket)
-                if case .failure = answer { break }
-            }
-            DispatchQueue.main.async {
-                guard let self else { return }
-                switch answer {
-                case .success: self.month = Month()
-                case .failure(let why): self.month = Month(refused: why.code, full: why.devices)
-                }
-                self.look()
-            }
+    @MainActor
+    private func tell(_ what: String, _ more: [String: String] = [:]) async -> String {
+        let answer = await withCheckedContinuation { done in
+            queue.async { [socket] in done.resume(returning: VPNService.ask(what, more, at: socket)) }
         }
+        take(answer, isOrder: false)
+        if case .failure(let why) = answer { return why.code }
+        return ""
     }
 
     /// For the end of this app: an order that waits for its answer. false: nobody has taken it.

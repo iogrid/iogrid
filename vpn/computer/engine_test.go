@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -278,18 +279,21 @@ func newHome(t *testing.T, name string, disguised bool) *home {
 type ours struct {
 	mu      sync.Mutex
 	homes   map[string]*home
-	status  int // of every answer, if it is not 0
+	status  int    // of every answer, if it is not 0
+	says    string // and its body
 	count   int
 	askers  map[string]bool
-	months  map[string]*paid // by the secret
-	spent   bool             // the free amount is used up
-	closed  bool             // no new free share is open from this network
-	hotel   bool             // whatever somebody asks, the network answers with its own page
-	deaf    bool             // and only the page for which it is asked. Everything else gets no answer
-	asApple bool             // it answers in the place of Apple's page alone, and everything else gets through
-	inTurn  bool             // and that only every second time
-	dead    bool             // nobody answers anything
-	tries   int              // for a way, while nobody answers
+	people  map[string]*person // by the key (account_test.go)
+	heard   []string           // the numbers and keys of all that somebody has asked
+	months  map[string]*paid   // by the secret
+	spent   bool               // the free amount is used up
+	closed  bool               // no new free share is open from this network
+	hotel   bool               // whatever somebody asks, the network answers with its own page
+	deaf    bool               // and only the page for which it is asked. Everything else gets no answer
+	asApple bool               // it answers in the place of Apple's page alone, and everything else gets through
+	inTurn  bool               // and that only every second time
+	dead    bool               // nobody answers anything
+	tries   int                // for a way, while nobody answers
 }
 
 func (o *ours) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -307,6 +311,10 @@ func (o *ours) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer o.mu.Unlock()
+	key := r.Header.Get("X-API-Key")
+	if key != "" {
+		o.heard = append(o.heard, key)
+	}
 	switch {
 	case o.hotel, o.asApple && r.URL.Path == "/hotspot-detect.html":
 		http.Redirect(w, r, "https://sign-in.example/", http.StatusFound)
@@ -314,12 +322,15 @@ func (o *ours) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>")
 	case o.status != 0:
 		w.WriteHeader(o.status)
+		_, _ = io.WriteString(w, o.says)
 	case r.URL.Path == "/v1/vpn/regions":
 		_, _ = io.WriteString(w, `{"regions":[{"region":"xx-closed","healthy_providers":0}`)
 		for id := range o.homes {
 			_, _ = fmt.Fprintf(w, `,{"region":%q,"healthy_providers":1}`, id)
 		}
 		_, _ = io.WriteString(w, `]}`)
+	case o.people != nil && key != "":
+		o.account(w, r, key)
 	case strings.HasPrefix(r.URL.Path, "/v1/vpn/months"):
 		o.month(w, r)
 	case strings.HasSuffix(r.URL.Path, "/plan") && o.months != nil:
@@ -342,6 +353,22 @@ func (o *ours) session(w http.ResponseWriter, r *http.Request) {
 	h := (*home)(nil)
 	if json.NewDecoder(r.Body).Decode(&in) == nil && in.Customer == (who{Number: in.Number}).customer() {
 		h = o.homes[in.Region]
+	}
+	o.heard = append(o.heard, in.Number)
+	its := map[string]any{"session_id": "s"}
+	if o.people != nil {
+		p := o.people[in.Number]
+		switch {
+		case p == nil || p.customer != in.Customer:
+			w.WriteHeader(401)
+			_, _ = io.WriteString(w, `{"code":"unauthenticated"}`)
+			return
+		case p.refuses != 0:
+			w.WriteHeader(p.refuses)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": p.code, "balance": purse{p.left, "1000000000"}})
+			return
+		}
+		h, its["session_id"], its["balance"] = o.homes[in.Region], connection1, purse{p.left, "1000000000"}
 	}
 	if o.spent && !o.hasPaid(in.Number) {
 		w.WriteHeader(429)
@@ -374,8 +401,9 @@ func (o *ours) session(w http.ResponseWriter, r *http.Request) {
 	second := sha256.Sum256(slices.Concat([]byte("ioGrid VPN, second key\n"), secret, theirs, in.Key))
 	_ = h.wg.IpcSet(fmt.Sprintf("public_key=%x\npreshared_key=%x\nallowed_ip=%s\n", in.Key, second, own))
 	w.WriteHeader(201)
-	_ = json.NewEncoder(w).Encode(map[string]any{"session_id": "s", "peer_public_key": theirs, "peer_endpoint": fmt.Sprint("127.0.0.1:", h.port),
+	maps.Copy(its, map[string]any{"peer_public_key": theirs, "peer_endpoint": fmt.Sprint("127.0.0.1:", h.port),
 		"customer_inner_cidr": own, "region": in.Region, "mlkem768_answer": answer})
+	_ = json.NewEncoder(w).Encode(its)
 }
 
 // world is one computer, our server, and two homes: one of them answers in disguise alone.
@@ -390,14 +418,22 @@ type world struct {
 	end    func() // the service ends as the system ends it
 	// command is the place in the command of a container, if this is one.
 	command *string
+	// asks for an account, as on a Mac.
+	asks bool
 }
 
 func newWorld(t *testing.T) *world {
+	w := offWorld(t)
+	w.start(t)
+	return w
+}
+
+// offWorld is one whose service has never run.
+func offWorld(t *testing.T) *world {
 	w := &world{pretend: &pretend{tunnels: map[string]*named{}, index: 1, run: "one", moved: make(chan struct{}, 1)}, folder: t.TempDir(),
 		ours: &ours{askers: map[string]bool{}, homes: map[string]*home{"de-frankfurt": newHome(t, "frankfurt", false), "ch-zurich": newHome(t, "zurich", true)}}}
 	w.web = httptest.NewServer(w.ours)
 	t.Cleanup(w.web.Close)
-	w.start(t)
 	return w
 }
 
@@ -426,6 +462,9 @@ func (w *world) start(t *testing.T) {
 	}
 	if err != nil {
 		t.Fatal(err)
+	}
+	if w.asks {
+		w.engine.askForAccount()
 	}
 	w.engine.gate.page = w.web.URL + "/hotspot-detect.html"
 	w.engine.ours.isOut = func(netip.Addr) bool { return true }

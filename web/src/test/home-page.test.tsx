@@ -512,7 +512,7 @@ describe("whoever has nothing yet", () => {
     const bright = () => [...screen.getByRole("main").querySelectorAll(".btn:not(.line)")].map((b) => [text(b), b.getAttribute("href")]);
     const MAC_OS = ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", "MacIntel"] as const;
     const WINDOWS = ["Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Win32"] as const;
-    const FREE = "Nothing yet. The VPN needs none: 2 GB a month are free.";
+    const FREE = "Nothing yet. Your first 2 GB of the VPN are free.";
     const LOOK = "Nothing yet. A phone in this browser is the first thing to try.";
     const VPN_STEP = ["Get the VPN", "/vpn"];
     const PHONES_STEP = ["See the phones", "/phones"];
