@@ -18,7 +18,7 @@ export const Uses = () => (
   <>
     <h2 className="h1">What it is good for</h2>
     <ul className="uses">
-      <Use title="Try your app on an iPhone you do not own." more="Or on an Android. You bring the app as a file.">
+      <Use title="Try your app on a phone you do not own." more="An Android today, an iPhone later. You bring the app as a file.">
         <Cut>
           <SmallPhone size={4.4} />
         </Cut>
