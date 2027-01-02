@@ -45,10 +45,10 @@ type Access struct {
 	Homes *Homes
 	// UsedUp are the networks that many new numbers came from. nil: there is no such route.
 	UsedUp func() []UsedUp
-	// BadHosts is what no guest of a home reaches. nil: there is no such route.
-	BadHosts *BadHosts
 	// Kept says what is kept about one person. nil: there is no database, and nothing stays.
 	Kept http.HandlerFunc
+	// BadHosts is what no guest of a home reaches. nil: there is no such route.
+	BadHosts *BadHosts
 }
 
 // MountGuarded is Mount with access control in front; main uses only this one.
