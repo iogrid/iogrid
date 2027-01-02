@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,8 @@ import (
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun/tuntest"
+
+	"github.com/iogrid/iogrid/vpn/inside"
 )
 
 // packet makes one of IPv4. of TCP: the last byte of rest are its flags.
@@ -40,15 +43,22 @@ func packet(protocol byte, from, to string, rest ...byte) []byte {
 	binary.BigEndian.PutUint16(p[2:], uint16(20+len(body)))
 	copy(p[12:], a.Addr().AsSlice())
 	copy(p[16:], b.Addr().AsSlice())
-	sum := uint32(0)
-	for i := 0; i < 20; i += 2 {
-		sum += uint32(binary.BigEndian.Uint16(p[i:]))
+	binary.BigEndian.PutUint16(p[10:], addUp(0, p))
+	if protocol == tcp {
+		binary.BigEndian.PutUint16(body[16:], addUp(uint32(tcp+len(body)), append(p[12:20:20], body...)))
+	}
+	return append(p, body...)
+}
+
+// addUp makes the checksum of IP and of TCP.
+func addUp(sum uint32, b []byte) uint16 {
+	for i := 0; i < len(b); i += 2 {
+		sum += uint32(binary.BigEndian.Uint16(b[i:]))
 	}
 	for sum>>16 != 0 {
 		sum = sum&0xffff + sum>>16
 	}
-	binary.BigEndian.PutUint16(p[10:], ^uint16(sum))
-	return append(p, body...)
+	return ^uint16(sum)
 }
 
 // piece makes of a whole packet one with these flags and this place in a larger one.
@@ -73,6 +83,7 @@ func TestOnlyAnswersComeIn(t *testing.T) {
 		"a connection that begins":                 {nil, packet(tcp, home+":50000", guest+":445", 2), false},
 		"one that begins with more flags":          {nil, packet(tcp, home+":50000", guest+":445", 2|8|32|64|128), false},
 		"a beginning that also ends":               {nil, packet(tcp, home+":50000", guest+":445", 2|4), false},
+		"a beginning that answers and ends":        {nil, packet(tcp, home+":50000", guest+":445", 2|4|16), false},
 		"a packet of TCP without any flag":         {nil, packet(tcp, home+":50000", guest+":445", 0), false},
 		"the answer to a beginning":                {nil, packet(tcp, site+":443", guest+":50000", 2|16), true},
 		"data":                                     {nil, packet(tcp, site+":443", guest+":50000", 8|16), true},
@@ -110,6 +121,60 @@ func TestOnlyAnswersComeIn(t *testing.T) {
 		}
 		if got := a.mayComeIn(c.in); got != c.comes {
 			t.Errorf("%s: %v", what, got)
+		}
+	}
+}
+
+// A home tries every kind of packet at a port where something listens and at one where nothing does, and must not see
+// which is which.
+func TestAHomeDoesNotLearnWhichPortsAreOpen(t *testing.T) {
+	const room = 16
+	computer, err := inside.New(Device, Home, 1280)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := computer.Listen(445)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = computer.Close(); _ = l.Close() }()
+	guarded := onlyAnswers(computer)
+	out := make(chan []byte, 2048)
+	go func() {
+		into, sizes := [][]byte{make([]byte, room+1500)}, []int{0}
+		for {
+			if _, err := guarded.Read(into, sizes, room); err != nil {
+				close(out)
+				return
+			}
+			out <- slices.Clone(into[0][room : room+sizes[0]])
+		}
+	}()
+	for flags := range 256 {
+		for _, port := range []string{"445", "446"} {
+			p := packet(tcp, fmt.Sprintf("198.18.111.1:%d", 1000+flags), "198.18.111.2:"+port, byte(flags))
+			if _, err := guarded.Write([][]byte{append(make([]byte, room), p...)}, room); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// What came back from each port: the flags and the window, for each packet by the port it came from.
+	said, answers := map[uint16]map[int]string{445: {}, 446: {}}, 0
+	for quiet := false; !quiet; {
+		select {
+		case p := <-out:
+			answers++
+			said[binary.BigEndian.Uint16(p[20:])][int(binary.BigEndian.Uint16(p[22:]))-1000] += fmt.Sprintf("%#x window %d ", p[33], binary.BigEndian.Uint16(p[34:]))
+		case <-time.After(2 * time.Second):
+			quiet = true
+		}
+	}
+	if answers == 0 {
+		t.Fatal("the computer says nothing at all, so this shows nothing")
+	}
+	for flags := range 256 {
+		if open, closed := said[445][flags], said[446][flags]; open != closed {
+			t.Errorf("flags %#x: an open port says %q, a closed one %q", flags, open, closed)
 		}
 	}
 }
