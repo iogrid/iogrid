@@ -52,7 +52,9 @@ let package = Package(
                 "goruntime-boottime-over-monotonic.diff",
                 "go.mod",
                 "go.sum",
-                "api-apple.go",
+                "api",
+                "entry",
+                "main.go",
                 "Makefile"
             ],
             publicHeadersPath: ".",

@@ -7,7 +7,7 @@ struct PlacesView: View {
     @State private var world = World.shared
     @State private var choices = Choices.shared
     @State private var vpn = VPN.shared
-    @State private var search = ""
+    @State private var search = Pictures.scene == "found" ? Pictures.place.name : ""
     @State private var isByWay = false
     @Environment(\.dismiss) private var dismiss
 
@@ -36,7 +36,11 @@ struct PlacesView: View {
                             .font(.footnote.weight(.semibold)).textCase(nil)
                     }
                 } footer: {
-                    if world.isLate { Text("This is the list of the last time. ioGrid does not answer right now.") }
+                    if world.isLate {
+                        Text("This is the list of the last time. ioGrid does not answer right now.")
+                    } else if world.places.contains(where: \.isHome) {
+                        Text("Home: somebody there shares their internet connection. Websites see the address of that home. The home sees which servers you reach, but not your address.")
+                    }
                 }
             }
             .overlay { if found.isEmpty, !search.isEmpty { ContentUnavailableView.search(text: search) } }
@@ -66,7 +70,7 @@ struct PlacesView: View {
                     Spacer()
                     if vpn.isOn, vpn.place == place {
                         Label("Here", systemImage: "lock.fill").font(.footnote.weight(.semibold)).foregroundStyle(Color.sun)
-                    } else if let way = world.distance(to: place) {
+                    } else if !place.isHome, let way = world.distance(to: place) {
                         Text(wayText(way)).font(.footnote.monospacedDigit()).foregroundStyle(Color.soft)
                     }
                 }
