@@ -23,7 +23,8 @@ func TestBothBegin(t *testing.T) {
 		t.Run(fmt.Sprintf("this end too: %t", isHere), func(t *testing.T) {
 			t.Parallel()
 			ours, theirs := tuntest.NewChannelTUN(), tuntest.NewChannelTUN()
-			we, they := up(t, ours, &outside{}), up(t, theirs, late{conn.NewStdNetBind()})
+			we := up(t, wireGuard(ours.TUN(), &outside{}))
+			they := up(t, device.NewDevice(theirs.TUN(), late{conn.NewStdNetBind()}, device.NewLogger(device.LogLevelSilent, "")))
 			meet(t, we, they, 1, 2)
 			meet(t, they, we, 2, 1)
 			for range 3 {
@@ -72,8 +73,7 @@ func (l late) Send(messages [][]byte, to conn.Endpoint) error {
 	return nil
 }
 
-func up(t *testing.T, card *tuntest.ChannelTUN, out conn.Bind) *device.Device {
-	d := device.NewDevice(card.TUN(), out, device.NewLogger(device.LogLevelSilent, ""))
+func up(t *testing.T, d *device.Device) *device.Device {
 	t.Cleanup(d.Close)
 	if err := d.Up(); err != nil {
 		t.Fatal(err)

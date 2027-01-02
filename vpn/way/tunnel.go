@@ -26,6 +26,8 @@ import (
 	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
+
+	"github.com/iogrid/iogrid/vpn/begin"
 )
 
 const (
@@ -234,7 +236,7 @@ func Start(cfg Config, t tun.Device) (*Tunnel, error) {
 	w.bind = &bind{t: w}
 	w.line = newLine(cfg.Server, cfg.Credential, cfg.HomeID, cfg.Hide, cfg.HTTP, events{up: func() { w.tell(func(s *Status) { s.Server = true }) }, down: w.down, words: w.hear, packets: w.fromServer})
 	quiet := func(string, ...any) {}
-	w.dev = device.NewDevice(onlyAnswers(t), w.bind, &device.Logger{Verbosef: quiet, Errorf: func(f string, a ...any) { cfg.Log.Debug("wireguard: " + fmt.Sprintf(f, a...)) }})
+	w.dev = device.NewDevice(onlyAnswers(t), begin.Alone(w.bind), &device.Logger{Verbosef: quiet, Errorf: func(f string, a ...any) { cfg.Log.Debug("wireguard: " + fmt.Sprintf(f, a...)) }})
 	if err := w.dev.IpcSet("private_key=" + hex.EncodeToString(cfg.Key[:]) + "\n"); err != nil {
 		w.dev.Close()
 		return nil, err
