@@ -101,6 +101,8 @@ pub struct Stays {
 pub const CLEAN_UP: &str = "clean-up";
 /// Its exit code when there was nothing.
 pub const NOTHING: i32 = 3;
+/// The exit code of `remove-service` when all is gone but the account. The app goes on then (vpn/grow/remove.go).
+pub const ONLY_THE_ACCOUNT: i32 = 4;
 
 /// Where the person's `iogridd` and the menu bar app reach the service.
 pub fn socket() -> PathBuf {
@@ -239,7 +241,8 @@ impl Mac {
     }
 
     /// Take the service away: its processes, its folder `state`, its log, its account and
-    /// its group. This needs root. `say` gets what is gone. An error names what is left.
+    /// its group. This needs root. `say` gets what is gone. An error names what is left. The account alone is no
+    /// error, because no second try would end otherwise: what comes back then says how the person deletes it.
     ///
     /// `stays` finds what the person keeps, as soon as nothing works on it any more. Before anything is deleted the
     /// note about it is on the disk, twice. So whatever stops this in the middle, nothing that he keeps is gone or
@@ -249,7 +252,7 @@ impl Mac {
         state: &Path,
         stays: &dyn Fn(&Path) -> Result<Option<Stays>, String>,
         say: &mut dyn FnMut(String),
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         let mut left = Vec::new();
         // Its name stands in its file only.
         let updater = self.updater();
@@ -283,12 +286,13 @@ impl Mac {
             }
         }
         let user = format!("/Users/{ACCOUNT}");
+        let mut account = None;
         if ours.is_some() {
             if self.remove_account() {
                 say(format!("removed the account and the group {ACCOUNT}"));
             } else {
                 // Root is not enough for that, for example over ssh.
-                left.push(format!(
+                account = Some(format!(
                     "the account {ACCOUNT}, which macOS lets nobody delete from here. It has no \
                      password and no shell. To delete it, type in the Terminal of this Mac: \
                      sudo dscl . -delete /Users/{ACCOUNT}; sudo dscl . -delete /Groups/{ACCOUNT}"
@@ -300,8 +304,9 @@ impl Mac {
             ));
         }
         if left.is_empty() {
-            return Ok(());
+            return Ok(account.map(|it| format!("what is left is {it}")));
         }
+        left.extend(account);
         Err(format!("this could not be removed: {}", left.join(", ")))
     }
 
@@ -936,6 +941,7 @@ esac
             let state = Path::new("/private/var/iogrid");
             let mut say = |line: String| said += &(line + "\n");
             let done = self.mac().remove_service(state, stays, &mut say);
+            let done = done.map(|account| assert_eq!(account, None));
             (done, said)
         }
 
@@ -1184,14 +1190,31 @@ esac
     fn an_account_that_macos_keeps_is_named_with_the_line_to_type() {
         let test = Test::new(OURS);
         test.put("refuse", "");
-        let (done, said) = test.remove();
-        let why = done.unwrap_err();
+        let state = Path::new("/private/var/iogrid");
+        let remove = || {
+            (test.mac()).remove_service(state, &|_| Ok(None), &mut |line| {
+                assert!(!line.contains("removed the account"), "{line}");
+            })
+        };
         let line = "sudo dscl . -delete /Users/_iogrid; sudo dscl . -delete /Groups/_iogrid";
-        assert!(why.ends_with(line), "{why}");
-        assert!(!said.contains("removed the account"), "{said}");
+        // It holds up nothing, however often somebody tries.
+        for _ in 0..2 {
+            let account = remove().unwrap().unwrap();
+            assert!(account.starts_with("what is left is the account _iogrid"));
+            assert!(account.ends_with(line), "{account}");
+        }
         // All else is gone, and its group still holds the number.
         assert!(!test.path("private/var/iogrid").exists());
         assert_eq!(test.read("account"), OURS);
+        // With something else left it is one of two.
+        test.put("private/open/iogrid/ai/one", "");
+        let state = Path::new("/private/open/iogrid");
+        let why = (test.mac()).remove_service(state, &|_| Ok(None), &mut |_| {});
+        let why = why.unwrap_err();
+        assert!(
+            why.starts_with("this could not be removed: ") && why.ends_with(line),
+            "{why}"
+        );
     }
 
     #[test]

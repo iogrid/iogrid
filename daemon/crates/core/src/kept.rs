@@ -241,7 +241,8 @@ pub(crate) fn spares(state: &Path, what: What) -> bool {
 }
 
 /// After a new installation, before anything else looks at the settings. Those that were kept bring the account back
-/// and no yes: he has taken all of it off this Mac, so each part waits until he switches it on again.
+/// and no yes: he has taken all of it off this Mac, so each part waits until he switches it on again. Without a note that
+/// can be read it is the same, and a new one names what is here.
 pub fn settle(config: &mut DaemonConfig) {
     if let Err(e) = try_to_settle(config) {
         tracing::warn!("what was kept stays as it is until the next start: {e:#}");
@@ -250,9 +251,18 @@ pub fn settle(config: &mut DaemonConfig) {
 
 fn try_to_settle(config: &mut DaemonConfig) -> anyhow::Result<()> {
     let state = config.state_dir.clone();
-    let mut note = Note::read(&state)?;
+    let (mut note, unread) = match Note::read(&state) {
+        Ok(note) => (note, None),
+        Err(e) => {
+            let downloads = [What::Iphone, What::Android, What::Models];
+            (Note::about(&state, &downloads), Some(e))
+        }
+    };
+    if let Some(e) = &unread {
+        tracing::warn!("nobody can read what was kept, so every part is off: {e:#}");
+    }
     let before = note.kept.len();
-    if note.has(What::Settings) {
+    if unread.is_some() || note.has(What::Settings) {
         config.switch_programs(false);
         config.ios_runner = RunnerChoice::Off;
         config.android_builds = false;
@@ -263,7 +273,7 @@ fn try_to_settle(config: &mut DaemonConfig) -> anyhow::Result<()> {
     }
     let is_on = |id: &str| What::of(id).is_some_and(|what| what.is_on(config));
     note.kept.retain(|kept| !is_on(&kept.id));
-    if note.kept.len() < before {
+    if unread.is_some() || note.kept.len() < before {
         note.write(&state)?;
     }
     Ok(())
@@ -395,13 +405,27 @@ mod tests {
     }
 
     #[test]
-    fn a_note_that_nobody_can_read_spares_everything() {
+    fn a_note_that_nobody_can_read_spares_the_downloads_and_switches_nothing_on() {
         let dir = full();
-        put(dir.path(), NOTE, "{\"kept\":[{");
-        let mut config = DaemonConfig::read(dir.path()).unwrap();
+        let state = dir.path();
+        put(state, NOTE, "{\"kept\":[{");
+        assert!(What::ALL.iter().all(|what| spares(state, *what)));
+        let mut config = DaemonConfig::read(state).unwrap();
+        assert!(config.programs && config.android_builds, "as it was before");
         settle(&mut config);
-        assert!(What::ALL.iter().all(|what| spares(dir.path(), *what)));
-        crate::run_ai::away(dir.path());
-        assert!(dir.path().join("ai/models/one.gguf").exists());
+        for config in [&config, &DaemonConfig::read(state).unwrap()] {
+            assert!(!config.programs && !config.programs_of_others && !config.android_builds);
+            assert!(!config.share_connection && config.ios_runner == RunnerChoice::Off);
+        }
+        let spared = || What::ALL.map(|what| spares(state, what));
+        assert_eq!(spared(), [true, true, true, false]);
+        crate::run_ai::away(state);
+        assert!(state.join("ai/models/one.gguf").exists());
+        // Only once: what he switches on from then on stays on.
+        config.programs = true;
+        config.save().unwrap();
+        settle(&mut config);
+        assert!(config.programs);
+        assert_eq!(spared(), [true, true, false, false]);
     }
 }

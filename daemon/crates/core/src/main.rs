@@ -747,7 +747,13 @@ async fn dispatch(cli: Cli) -> Result<()> {
             Ok(())
         }
         #[cfg(target_os = "macos")]
-        Some(Cmd::RemoveService { keep }) => remove_service(&keep),
+        Some(Cmd::RemoveService { keep }) => {
+            if let Some(account) = remove_service(&keep)? {
+                eprintln!("Error: {account}");
+                std::process::exit(iogrid_platform_mac::service::ONLY_THE_ACCOUNT);
+            }
+            Ok(())
+        }
         Some(Cmd::Version) => {
             println!(
                 "iogridd {} ({} on {})",
@@ -1981,7 +1987,10 @@ async fn run_uninstall(state_dir: Option<PathBuf>, keep: &[What]) -> Result<()> 
             _ => Err(anyhow::anyhow!("it is not removed, or not all of it")),
         }
     } else if service {
-        remove_service(keep)
+        remove_service(keep).and_then(|account| match account {
+            Some(account) => Err(anyhow::anyhow!(account)),
+            None => Ok(()),
+        })
     } else {
         Ok(())
     };
@@ -1996,9 +2005,9 @@ async fn run_uninstall(state_dir: Option<PathBuf>, keep: &[What]) -> Result<()> 
     }
 }
 
-/// This needs root.
+/// This needs root. What comes back is about the account, when that alone is left.
 #[cfg(target_os = "macos")]
-fn remove_service(keep: &[What]) -> Result<()> {
+fn remove_service(keep: &[What]) -> Result<Option<String>> {
     use iogrid_platform_mac::service::{Mac, SERVICE_FILE, STATE_DIR};
     let tools = Path::new(iogrid_workload_ios::TOOLS);
     let state = state_dir_in(Path::new(SERVICE_FILE)).unwrap_or_else(|| STATE_DIR.into());
