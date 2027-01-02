@@ -48,11 +48,21 @@ type pretend struct {
 	thinks   chan struct{} // until then the system does not know about those with a name of their own (knock)
 	run      string
 	moved    chan struct{}
-	before   func() *way // the one that is replaced
-	open     []string    // tunnels that could still bring something in when their rules went
-	let      func()      // called at the moment when everything is open again
-	rules    []string    // the tunnels that the firewall knows of
-	most     int         // of them at once, when nothing went into one
+	before   func() *way  // the one that is replaced
+	open     []string     // tunnels that could still bring something in when their rules went
+	let      func()       // called at the moment when everything is open again
+	rules    []string     // the tunnels that the firewall knows of
+	most     int          // of them at once, when nothing went into one
+	isShut   bool         // nothing leaves it, and no tunnel is there
+	tell     func(string) // what was done, for a test that is another process
+}
+
+// does needs mu.
+func (p *pretend) does(what string) {
+	p.did = append(p.did, what)
+	if p.tell != nil {
+		p.tell(what)
+	}
 }
 
 // named is a network inside the test with a name of its own.
@@ -110,7 +120,8 @@ func (p *pretend) take(r routes) error {
 	if p.refuses {
 		return NoWayBeside
 	}
-	p.did, p.now, p.rules = append(p.did, fmt.Sprintf("take %s %s %d", r.tunnel, r.card.name, r.turn)), r, []string{r.tunnel}
+	p.does(fmt.Sprintf("take %s %s %d", r.tunnel, r.card.name, r.turn))
+	p.now, p.rules, p.isShut = r, []string{r.tunnel}, false
 	return nil
 }
 
@@ -132,12 +143,35 @@ func (p *pretend) release() error {
 		return errors.New("it does not go")
 	}
 	p.rules = nil
-	if p.now != (routes{}) || len(p.did) == 0 {
-		p.did, p.now = append(p.did, "release"), routes{}
+	if p.now != (routes{}) || p.isShut || len(p.did) == 0 {
+		p.does("release")
+		p.now, p.isShut = routes{}, false
 		if p.let != nil {
 			p.let()
 		}
 	}
+	return nil
+}
+
+func (p *pretend) shut() (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.refuses {
+		return "", NoWayBeside
+	}
+	p.does("shut")
+	p.now, p.isShut = routes{}, true
+	return "nobody", nil
+}
+
+func (p *pretend) stay(rules string) error {
+	if p.refuses {
+		return errors.Join(NoWayBeside, p.release())
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.does("stay " + rules)
+	p.isShut = true
 	return nil
 }
 
@@ -175,8 +209,11 @@ func (p *pretend) done() []string {
 // reads is what a program of this computer gets when it asks the internet.
 func (p *pretend) reads(ctx context.Context) string {
 	p.mu.Lock()
-	t := p.tunnels[p.now.tunnel]
+	t, isShut := p.tunnels[p.now.tunnel], p.isShut
 	p.mu.Unlock()
+	if isShut {
+		return "nothing"
+	}
 	if t == nil {
 		return "the open internet"
 	}
@@ -340,6 +377,7 @@ type world struct {
 	*ours
 	web    *httptest.Server
 	folder string
+	new    *updates // that the service gets when it starts
 	engine *Engine
 	client Client
 	end    func() // the service ends as the system ends it
@@ -374,11 +412,13 @@ func (w *world) start(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.engine, err = newEngine(w.pretend, w.web.URL, w.folder, "1.2.3", l); err != nil {
-		t.Fatal(err)
-	}
 	if w.command != nil {
-		w.engine.contain(*w.command)
+		w.engine, err = contained(w.pretend, w.web.URL, w.folder, "1.2.3", *w.command, l)
+	} else {
+		w.engine, err = newEngine(w.pretend, w.new, w.web.URL, w.folder, "1.2.3", l)
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 	w.engine.gate.page = w.web.URL + "/hotspot-detect.html"
 	w.engine.ours.isOut = func(netip.Addr) bool { return true }
