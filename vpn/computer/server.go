@@ -144,8 +144,10 @@ type plan struct {
 	Balance   *purse    `json:"balance"` // of an account
 }
 
+// until is the end of a month that goes on. Our server names it only as long as it does, so nothing is compared here: the
+// clock of this computer may be wrong.
 func (p plan) until() string {
-	if !p.PaidUntil.After(time.Now()) {
+	if p.PaidUntil.IsZero() {
 		return ""
 	}
 	return p.PaidUntil.UTC().Format(time.RFC3339)
@@ -159,7 +161,7 @@ func (s *server) plan(ctx context.Context, me who) (p plan, err error) {
 	switch {
 	case err != nil:
 		return p, err
-	case me.owner == "" && status == http.StatusUnauthorized:
+	case me.owner == "" && status == http.StatusUnauthorized && saysNo(body) == "unauthenticated": // else it is not from our server
 		return plan{Free: 2 << 30}, nil // it has never connected, so our server does not know it yet
 	case status != http.StatusOK:
 		return p, ServiceDown

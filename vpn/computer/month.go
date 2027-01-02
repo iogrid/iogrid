@@ -232,7 +232,8 @@ func (e *Engine) look(ctx context.Context) {
 	defer e.asking.Unlock()
 	if e.asksForAccount {
 		e.mu.Lock()
-		isNumber := e.mayBePaid()
+		// A number that is put aside is asked about once after each start, and then hardly ever: it is money.
+		isNumber := e.mayBePaid() || e.isPast() && time.Since(e.joined) > time.Hour
 		e.mu.Unlock()
 		if isNumber {
 			_ = e.lookAtNumber(ctx)

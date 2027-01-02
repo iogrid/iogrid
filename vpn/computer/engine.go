@@ -36,6 +36,8 @@ type Status struct {
 	Price     string `json:"price_per_gb"`
 	// WasOn: the VPN was on when a version came that asks for an account, and nobody has signed in since.
 	WasOn bool `json:"was_on"`
+	// Other is somebody else of this computer, whose VPN it is now. "": nobody stands in the way of the person who asks.
+	Other Other `json:"other"`
 }
 
 // State is what the VPN is doing.
@@ -71,6 +73,7 @@ type Engine struct {
 	purse   purse
 	session string
 	over    Problem
+	paidAt  time.Time // when our server last said that a month is paid on the number (number.go)
 
 	asking sync.Mutex // one question about what this computer has at a time. Before mu, and it may take long
 	joined time.Time  // when our server was last asked with the codes; needs asking
@@ -165,7 +168,7 @@ func (e *Engine) Run(ctx context.Context) {
 		e.step(ctx)
 		e.mu.Lock()
 		switch { // also where nobody looks
-		case e.mayBePaid() && !e.isPaid():
+		case e.mayBePaid() && !e.isInTime():
 			e.lookAfter(ctx, time.Minute)
 		case !e.wish.isOn:
 		case e.mayBePaid():
@@ -244,6 +247,9 @@ func (e *Engine) on(asks, place string) Status {
 	defer e.mu.Unlock()
 	if place == "" {
 		place = e.memory.Place
+	}
+	if e.other(asks) == Uses {
+		return e.says(asks) // whoever wants to take it over signs in
 	}
 	if e.asksForAccount && e.signedIn(asks) == nil && !e.mayBePaid() {
 		e.goOff()

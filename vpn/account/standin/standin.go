@@ -190,7 +190,11 @@ func (s *Server) signIn() any {
 
 func give(w http.ResponseWriter, status int, answer any) {
 	if answer == nil && status >= http.StatusBadRequest {
-		answer = map[string]string{"code": "stand_in", "message": "The stand-in has said no."}
+		code := "stand_in"
+		if status == http.StatusUnauthorized {
+			code = "unauthenticated" // as our server: without it a 401 is not from there
+		}
+		answer = map[string]string{"code": code, "message": "The stand-in has said no."}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

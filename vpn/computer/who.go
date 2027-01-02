@@ -103,7 +103,8 @@ type memory struct {
 // memoryOf is the file in the folder of the service.
 func memoryOf(folder string) string { return filepath.Join(folder, "state.json") }
 
-// rest is what stays when the service is taken away: the number alone, where a month may be paid on it.
+// rest is what stays when the service is taken away: the number alone, where a month was ever paid on it or may be. With an
+// account it has had its time.
 func rest(folder string) error {
 	if _, err := os.Stat(memoryOf(folder)); errors.Is(err, os.ErrNotExist) {
 		return nil

@@ -286,6 +286,7 @@ type ours struct {
 	people  map[string]*person // by the key (account_test.go)
 	heard   []string           // the numbers and keys of all that somebody has asked
 	months  map[string]*paid   // by the secret
+	ends    string             // the day until which they are paid, if it is not 2999
 	spent   bool               // the free amount is used up
 	closed  bool               // no new free share is open from this network
 	hotel   bool               // whatever somebody asks, the network answers with its own page

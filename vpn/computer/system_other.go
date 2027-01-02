@@ -14,5 +14,5 @@ const (
 func thisSystem(string) (system, error) { return nil, errNotYet }
 
 // Install and Uninstall make this program a service of the system, and take it away again.
-func Install() error       { return errNotYet }
-func Uninstall(bool) error { return errNotYet }
+func Install() error               { return errNotYet }
+func Uninstall(bool, func()) error { return errNotYet }

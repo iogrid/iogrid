@@ -6,6 +6,8 @@ case "$1" in
     0) what="disable --quiet --now" ;; # rpm, which keeps no settings
     *) exit 0 ;;
 esac
+# This computer leaves the account that is signed in here. The service says whose that is, so it comes before its end.
+/usr/bin/iogrid-vpn take-out || true
 if [ -d /run/systemd/system ]; then
     # shellcheck disable=SC2086 # one word or three
     systemctl $what iogrid-vpn.service || true

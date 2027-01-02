@@ -155,8 +155,8 @@ func Install() error {
 
 // Uninstall takes the key of this computer away; a sign-in lies with its person (vpn/account). Where a month was paid
 // before there were accounts it leaves the number of this computer, in a file for the system alone, and who forgets that
-// loses what is left of the month.
-func Uninstall(forget bool) error {
+// loses what is left of the month. First is done before anything changes, once it is clear that it goes.
+func Uninstall(forget bool, first func()) error {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		return errNotAdministrator
 	}
@@ -175,6 +175,7 @@ func Uninstall(forget bool) error {
 		c.Stdout, c.Stderr = os.Stdout, os.Stderr
 		return c.Run()
 	}
+	first()
 	if err := leave(forget, isInstalled); err != nil {
 		return err
 	}

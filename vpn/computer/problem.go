@@ -68,7 +68,7 @@ var words = map[Problem]string{
 	MonthWornOut:   "Ten different devices have used this month, and it takes no more. The next month does.",
 	MonthOver:      "The paid month is over. The next one counts here too, once it is paid. If it has a new code, enter that one.",
 	TakenOff:       "This computer was taken off the month. To bring it back, enter the code again.",
-	SignedOut:      "This " + here + " was signed out. Sign in again.",
+	SignedOut:      map[bool]string{true: "This Mac was signed out. Sign in again.", false: "Sign in to use the VPN."}[here == "Mac"],
 	BalanceEmpty:   "Your GRID is used up.",
 	AccountFrozen:  "We have stopped your account. Questions? Write to support@iogrid.org.",
 	MonthEnded:     "Your paid month is over. Sign in to go on.",

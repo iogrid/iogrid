@@ -31,5 +31,10 @@ func unlock(f *os.File) {
 	_ = f.Close()
 }
 
+// isBusy: somebody reads the file, like the window at every look or what looks for viruses, and Windows does not let it be replaced.
+func isBusy(err error) bool {
+	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED)
+}
+
 // isRefusal: there is a network, and nobody listens there.
 func isRefusal(way *net.OpError) bool { return errors.Is(way, windows.WSAECONNREFUSED) }

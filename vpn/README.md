@@ -21,9 +21,9 @@ iogrid-vpn off
 sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall   # leaves only the number of this computer, without its key; with --forget nothing
 ```
 
-**The VPN goes on for whoever is signed in** ([account-app-v1.md](../docs/contracts/account-app-v1.md)): on a Mac in the app, on Windows and Linux in the window or with `iogrid-vpn sign-in`. The service gets a key for this computer and nothing else of the person. On Windows and Linux the sign-in lies with the person, in a file that only they can open ([`account/`](./account), [`secret/`](./secret)). Signing out ends the key at our server first.
+**The VPN goes on for whoever is signed in** ([account-app-v1.md](../docs/contracts/account-app-v1.md)): on a Mac in the app, on Windows and Linux in the window or with `iogrid-vpn sign-in`. The service gets a key for this computer and nothing else of the person. On Windows and Linux the sign-in lies with the person, in a file that only they can open ([`account/`](./account), [`secret/`](./secret)). Signing out ends the key at our server first. Whoever brings the key has to be the one at the screen, so an administrator cannot sign in over ssh for somebody else. Where two people have a screen each, the second one hears that somebody else uses the VPN of this computer now, and takes it over with a press or with `iogrid-vpn sign-in`: never by itself.
 
-Until 0.1.24 a computer was only a number for our server, and a month could be paid on it. On Windows and Linux such a month goes on until it is over, and only then the sign-in is asked ([`computer/number.go`](./computer/number.go)). So `uninstall` leaves the number there where one is paid. In a container nobody can sign in: it has its number, and `iogrid-vpn month` there asks for the code of a month ([vpn-month-v1.md](../docs/contracts/vpn-month-v1.md)).
+Until 0.1.24 a computer was only a number for our server, and a month could be paid on it. On Windows and Linux such a month goes on until our server says that it is over, and only then the sign-in is asked ([`computer/number.go`](./computer/number.go)). The number is put aside then, and is gone when somebody has signed in. So until then `uninstall` leaves it there. In a container nobody can sign in: it has its number, and `iogrid-vpn month` there asks for the code of a month ([vpn-month-v1.md](../docs/contracts/vpn-month-v1.md)).
 
 | While it is on | |
 |---|---|
@@ -99,9 +99,11 @@ iogrid-vpn sign-in               # asks for your email, and then for the code fr
 iogrid-vpn places
 iogrid-vpn on gb-london
 iogrid-vpn off
-iogrid-vpn sign-out              # before you take it away: the sign-in lies in your own folder
+iogrid-vpn sign-out
 sudo apt remove iogrid-vpn       # leaves only a month that was paid before there were accounts; "purge" takes that too
 ```
+
+Taking it away takes this computer out of the account that is signed in here: root starts the program as that person, because only their own sign-in can do it ([`cmd/iogrid-vpn/takeout_linux.go`](./cmd/iogrid-vpn/takeout_linux.go)). Where our server cannot be reached it says that this computer is still in the account.
 
 Where there is no package of ours (Arch, Alpine), the program makes itself a service of systemd or OpenRC: `sudo ./iogrid-vpn install`, and `sudo iogrid-vpn uninstall`. It is one file that needs no library, for amd64 and arm64, and Linux 5.12 or newer.
 

@@ -90,8 +90,8 @@ func putBack() error {
 }
 
 // Uninstall leaves only the number of this computer behind, in a file for the system alone. Who forgets it too loses what
-// is left of a paid month.
-func Uninstall(forget bool) error {
+// is left of a paid month. The app has taken this Mac out of the account before.
+func Uninstall(forget bool, _ func()) error {
 	if os.Geteuid() != 0 {
 		return errNotRoot
 	}

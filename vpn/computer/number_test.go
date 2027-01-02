@@ -67,8 +67,8 @@ func TestAPaidMonthGoesOnUntilItIsOver(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 	w.soon(t, "the open internet")
-	if got := w.file(t); strings.Contains(got, codeOne) || strings.Contains(got, codeTwo) {
-		t.Error("the codes are still there: ", got)
+	if got := w.file(t); !strings.Contains(got, codeOne) || !strings.Contains(got, `"paid":"over"`) {
+		t.Error("the month is thrown away before anybody has signed in: ", got)
 	}
 	if s, _ = w.line(t, `{"do":"on"}`); s.State != Failed || s.Reason != SignedOut {
 		t.Errorf("%+v", s)
@@ -78,9 +78,12 @@ func TestAPaidMonthGoesOnUntilItIsOver(t *testing.T) {
 	if s, _ = w.line(t, `{"do":"status"}`); s.State != Off || s.Reason != "" || s.Place != "de-frankfurt" {
 		t.Errorf("%+v", s)
 	}
-	heard := len(w.asked())
 
 	w.line(t, signInLine(deviceOne, personOne, keyOne))
+	if got := w.file(t); strings.Contains(got, codeOne) || strings.Contains(got, codeTwo) {
+		t.Error("the codes are still there: ", got)
+	}
+	heard := len(w.asked())
 	w.on(t, "")
 	w.until(t, On, "de-frankfurt", 20*time.Second)
 	w.line(t, `{"do":"sign-out"}`)
@@ -112,11 +115,15 @@ func TestANumberWithNothingPaidIsNotUsed(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 	w.line(t, `{"do":"on"}`)
-	w.engine.look(t.Context())
-	if got := w.asked()[heard:]; len(got) > 0 {
-		t.Error("it is asked about more than once: ", got)
+	for range 3 {
+		w.engine.look(t.Context())
 	}
-	// Taken away, nothing stays: no month is on this number.
+	if got := w.asked()[heard:]; !slices.Equal(slices.Compact(got), []string{number}) || len(got) > 3 { // the plan, and each code
+		t.Error("it is asked about more than once after a start: ", got)
+	}
+	// Taken away, the number stays as long as nobody has signed in.
+	w.line(t, signInLine(deviceOne, personOne, keyOne))
+	w.line(t, `{"do":"sign-out"}`)
 	w.end()
 	if err := rest(w.folder); err != nil {
 		t.Fatal(err)
@@ -124,7 +131,79 @@ func TestANumberWithNothingPaidIsNotUsed(t *testing.T) {
 	if _, err := os.Stat(memoryOf(w.folder)); !os.IsNotExist(err) {
 		t.Error("the number stays: ", err)
 	}
-	_ = number
+}
+
+// What is not from our server ends nobody's month: a page of the network on the way, which has no code of ours in it.
+func TestAForeignNoEndsNoMonth(t *testing.T) {
+	t.Parallel()
+	for name, onlyNumber := range map[string]bool{"the number alone": true, "with the code": false} {
+		t.Run(name, func(t *testing.T) {
+			w, number := oldWorld(t, true)
+			if onlyNumber {
+				if err := write(memoryOf(w.folder), fmt.Appendf(nil, `{"number":%q}`, number)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.ours.status, w.ours.says = 401, "<html>Unauthorized</html>"
+			w.start(t)
+			w.engine.look(t.Context())
+			if got := w.file(t); !strings.Contains(got, `"paid":"?"`) {
+				t.Error("somebody on the way has ended it: ", got)
+			}
+			w.ours.mu.Lock()
+			w.ours.status = 0
+			w.ours.mu.Unlock()
+			w.engine.look(t.Context())
+			if s, _ := w.line(t, `{"do":"status"}`); s.PaidUntil == "" {
+				t.Errorf("%+v %s", s, w.file(t))
+			}
+		})
+	}
+}
+
+// The clock of this computer is years ahead. Our server names a day because the month goes on, so it does.
+func TestTheClockEndsNoMonth(t *testing.T) {
+	t.Parallel()
+	w, _ := oldWorld(t, true)
+	w.ends = time.Now().Add(-1000 * time.Hour).UTC().Format(time.RFC3339)
+	w.start(t)
+	s := w.until(t, On, "de-frankfurt", 20*time.Second)
+	if s.PaidUntil != w.ends || s.Reason != "" {
+		t.Errorf("%+v", s)
+	}
+	w.line(t, `{"do":"off"}`)
+	w.on(t, "")
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+	if s, _ = w.line(t, signInLine(deviceOne, personOne, keyOne)); s.SignedIn || s.PaidUntil == "" {
+		t.Errorf("whoever signs in loses the month: %+v", s)
+	}
+	if got := w.file(t); !strings.Contains(got, codeOne) {
+		t.Error("the code is gone: ", got)
+	}
+}
+
+// Our server has said that nothing is paid, and then that it is: a month that was put aside is here again.
+func TestAMonthComesBack(t *testing.T) {
+	t.Parallel()
+	w, _ := oldWorld(t, true)
+	w.start(t)
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+	w.paid(func(m *paid) { m.isClosed = true })
+	w.engine.look(t.Context())
+	w.until(t, Failed, "de-frankfurt", 10*time.Second)
+	w.paid(func(m *paid) { m.isClosed = false })
+	w.engine.look(t.Context())
+	if s, _ := w.line(t, `{"do":"status"}`); s.PaidUntil != "" {
+		t.Errorf("it is asked about all the time: %+v", s)
+	}
+	w.end()
+	w.start(t)
+	w.engine.look(t.Context())
+	if s, _ := w.line(t, `{"do":"status"}`); s.PaidUntil != "2999-02-01T00:00:00Z" || s.State != Off || s.Reason != "" {
+		t.Errorf("%+v", s)
+	}
+	w.on(t, "")
+	w.until(t, On, "de-frankfurt", 20*time.Second)
 }
 
 // As long as our server does not say what is paid, nobody is sent away and nothing is used up.
@@ -211,12 +290,26 @@ func TestTwoPeopleOfAServer(t *testing.T) {
 	w.left(t, "1600000000", "1000")
 	says("1000", `{"do":"on","place":"de-frankfurt"}`)
 	w.until(t, On, "de-frankfurt", 20*time.Second)
-	if s := says("1001", `{"do":"status"}`); s.SignedIn || s.Device != "" || s.Available != "" {
+	if s := says("1001", `{"do":"status"}`); s.SignedIn || s.Device != "" || s.Available != "" || s.Other != Uses {
 		t.Errorf("the second one sees the first one's: %+v", s)
 	}
-	if s := says("1001", `{"do":"on"}`); s.State != Failed || s.Reason != SignedOut {
-		t.Errorf("the second one uses it up: %+v", s)
+	// The second one hears that it is somebody else's, and changes nothing for the first one.
+	for _, line := range []string{`{"do":"on"}`, `{"do":"on","place":"nl-amsterdam"}`, `{"do":"sign-out"}`} {
+		if s := says("1001", line); s.State != On || s.Place != "de-frankfurt" || s.Other != Uses {
+			t.Errorf("%s: %+v", line, s)
+		}
 	}
+	if s := says("1000", `{"do":"status"}`); !s.SignedIn || s.State != On || s.Other != "" {
+		t.Errorf("%+v", s)
+	}
+	// With a sign-in of their own they take it over, and the first one hears the same.
+	if s := says("1001", signInLine(deviceTwo, personTwo, keyTwo)); !s.SignedIn || s.Device != deviceTwo || s.Other != "" {
+		t.Errorf("%+v", s)
+	}
+	if s := says("1000", `{"do":"status"}`); s.SignedIn || s.Other != Uses || s.Available != "" {
+		t.Errorf("%+v", s)
+	}
+	says("1000", signInLine(deviceOne, personOne, keyOne))
 	// Somebody sits down at the screen of the server while it is on.
 	says("1000", `{"do":"on","place":"de-frankfurt"}`)
 	w.until(t, On, "de-frankfurt", 20*time.Second)

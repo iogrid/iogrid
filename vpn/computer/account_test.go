@@ -314,25 +314,29 @@ func TestTheAccountBelongsToWhoeverSits(t *testing.T) {
 		w.sitting = who
 		w.pretend.mu.Unlock()
 	}
+	says := func(who, line string) Status {
+		s, _ := w.engine.answer(t.Context(), who, []byte(line)).(Status)
+		return s
+	}
 	sits("501")
-	w.line(t, signInLine(deviceOne, personOne, keyOne))
-	w.left(t, "1600000000")
-	w.on(t, "de-frankfurt")
+	says("501", signInLine(deviceOne, personOne, keyOne))
+	w.left(t, "1600000000", "501")
+	says("501", `{"do":"on","place":"de-frankfurt"}`)
 	w.until(t, On, "de-frankfurt", 20*time.Second)
 	sits("502")
-	s, _ := w.line(t, `{"do":"on"}`)
+	s := says("502", `{"do":"on"}`)
 	if s.State != Failed || s.Reason != SignedOut || s.SignedIn || s.Device != "" || s.Available != "" {
 		t.Errorf("somebody else uses it up: %+v", s)
 	}
 	w.soon(t, "the open internet")
 	sits("501")
-	if s, _ = w.line(t, `{"do":"status"}`); !s.SignedIn || s.Device != deviceOne {
+	if s = says("501", `{"do":"status"}`); !s.SignedIn || s.Device != deviceOne {
 		t.Errorf("the first one comes back: %+v", s)
 	}
 	sits("502")
-	w.line(t, signInLine(deviceTwo, personTwo, keyTwo))
+	says("502", signInLine(deviceTwo, personTwo, keyTwo))
 	sits("501")
-	if s, _ = w.line(t, `{"do":"status"}`); s.SignedIn || strings.Contains(w.file(t), keyOne) {
+	if s = says("501", `{"do":"status"}`); s.SignedIn || strings.Contains(w.file(t), keyOne) {
 		t.Errorf("two are signed in: %+v", s)
 	}
 }

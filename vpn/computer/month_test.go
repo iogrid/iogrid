@@ -1,6 +1,7 @@
 package computer
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -30,7 +31,7 @@ func (o *ours) hasPaid(number string) bool {
 func (o *ours) plan(w http.ResponseWriter, number string, month map[string]any) {
 	out := map[string]any{"used_bytes": 5, "free_bytes": 2 << 30}
 	if o.hasPaid(number) {
-		out["paid_until"] = "2999-02-01T00:00:00Z"
+		out["paid_until"] = cmp.Or(o.ends, "2999-02-01T00:00:00Z")
 	}
 	maps.Copy(out, month)
 	_ = json.NewEncoder(w).Encode(out)

@@ -25,13 +25,24 @@ func signIn(ctx context.Context, a *account.Account, in io.Reader, out io.Writer
 	if day := paidUntil(s); day != "" && !s.SignedIn {
 		return errors.New("a month is paid on this computer until " + day + ". Sign in after that")
 	}
+	switch s.Other {
+	case computer.Sits: // before they type anything: the key would be refused
+		return computer.NotAllowed
+	case computer.Uses:
+		if err := say(out, account.InUse.Error()); err != nil {
+			return err
+		}
+	}
 	if a.State().Step == account.In {
-		_ = a.Settle(ctx) // what is wrong stands in the state
+		_ = a.Take(ctx) // what is wrong stands in the state
 		_ = a.Look(ctx)
 	}
 	if a.State().Step != account.In {
 		if err := enter(ctx, a, bufio.NewReader(io.LimitReader(in, 4<<10)), out); err != nil {
 			return err
+		}
+		if s.Other == computer.Uses { // whoever says sign-in here wants to use it
+			_ = a.Take(ctx)
 		}
 	}
 	now := a.State()
@@ -114,11 +125,18 @@ func signOut(ctx context.Context, a *account.Account, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if !s.SignedIn && a.State().Step != account.In {
+	if isMine := a.State().Step == account.In; !isMine && s.Other == computer.Sits && s.SignedIn {
+		return computer.NotAllowed // it is theirs
+	} else if !isMine && !s.SignedIn {
 		return say(out, "Nobody is signed in.")
 	}
-	if err := a.SignOut(ctx); err != nil {
+	if err := a.SignOut(ctx); errors.Is(err, account.Stays) {
+		return say(out, err.Error())
+	} else if err != nil {
 		return errors.New(a.State().Wrong)
+	}
+	if s.Other != "" { // the VPN is somebody else's, and nothing has changed for them
+		return say(out, "Signed out.")
 	}
 	return say(out, "Signed out. The VPN is off.")
 }
@@ -128,6 +146,10 @@ func settle(ctx context.Context, c computer.Client) error {
 	a, err := account.Mine(c)
 	if err != nil {
 		return nil //nolint:nilerr // somebody without a home has not signed in there: the service says so
+	}
+	// The VPN of somebody else would say that it is on.
+	if s, err := c.Status(ctx); err == nil && s.Other == computer.Uses {
+		return errors.New(account.InUse.Error() + " To use it yourself: iogrid-vpn sign-in")
 	}
 	if err := a.Settle(ctx); err != nil && a.State().Problem != "" {
 		return errors.New(problemOf(a.State()))

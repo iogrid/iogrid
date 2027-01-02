@@ -72,12 +72,45 @@ func (e *Engine) signedIn(asks string) *account {
 	return a
 }
 
+// Other is how somebody else of this computer is before the one who asks.
+type Other string
+
+const (
+	// Sits: they sit at the screen, and nobody signs in for them. Only root and an administrator are let in to hear this.
+	Sits Other = "sits"
+	// Uses: nobody has the computer alone, and its VPN is paid by them now. A sign-in takes it over.
+	Uses Other = "uses"
+)
+
+// other needs mu.
+func (e *Engine) other(asks string) Other {
+	if !e.asksForAccount || asks == "" {
+		return ""
+	}
+	if now := e.sits(); now != "" {
+		if now != asks {
+			return Sits
+		}
+		return "" // and the account of whoever sat here before gives way
+	}
+	if a := e.memory.Account; a != nil && a.For != "" && a.For != asks {
+		return Uses
+	}
+	return ""
+}
+
 // says is the status for this person. It needs mu.
 func (e *Engine) says(asks string) Status {
 	s := e.status
-	s.WasOn = e.memory.WasOn
-	if a := e.signedIn(asks); a != nil {
-		s.SignedIn, s.Device, s.Available, s.Price = true, a.Device, e.purse.Available, e.purse.Price
+	s.WasOn, s.Other = e.memory.WasOn, e.other(asks)
+	switch a := e.signedIn(asks); {
+	case a != nil:
+		s.SignedIn, s.Device = true, a.Device
+		if asks == "" || a.For == "" || a.For == asks { // root may switch it, and has no business with the balance
+			s.Available, s.Price = e.purse.Available, e.purse.Price
+		}
+	case e.asksForAccount && !e.mayBePaid(): // what our server says about the number is for nobody then
+		s.Used, s.Free, s.PaidUntil, s.Devices, s.MonthReason = 0, 0, "", 0, ""
 	}
 	return s
 }
@@ -100,8 +133,15 @@ func (e *Engine) me() (who, error) {
 }
 
 // signIn takes the key that the app has got for this device. The VPN goes off if it was on for another one. While a month is
-// paid on the number it takes none, or whoever signs in would lose that month.
+// paid on the number it takes none, or whoever signs in would lose that month. And it takes none for somebody else: they would
+// see and use up the balance of whoever brings it.
 func (e *Engine) signIn(ctx context.Context, asks, device, customer, key string) (Status, error) {
+	e.mu.Lock()
+	isForAnother := e.other(asks) == Sits
+	e.mu.Unlock()
+	if isForAnother {
+		return Status{}, NotAllowed
+	}
 	if err := e.clearNumber(ctx); err != nil && !problem(err).endsAll() {
 		return Status{}, err
 	}
@@ -111,7 +151,10 @@ func (e *Engine) signIn(ctx context.Context, asks, device, customer, key string)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.isPaid() {
+	if e.other(asks) == Sits { // since our server was asked
+		return Status{}, NotAllowed
+	}
+	if e.mayBePaid() {
 		return e.says(asks), nil
 	}
 	now := e.person(asks)
@@ -129,8 +172,11 @@ func (e *Engine) signIn(ctx context.Context, asks, device, customer, key string)
 func (e *Engine) signOut(asks string) (Status, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.mayBePaid() {
-		return e.says(asks), nil // nobody is signed in, and the month goes on
+	switch {
+	case e.other(asks) == Sits:
+		return Status{}, NotAllowed
+	case e.mayBePaid(), e.other(asks) == Uses:
+		return e.says(asks), nil // this person is not signed in, and what the other one has goes on
 	}
 	if err := e.belongsTo(nil); err != nil {
 		return Status{}, err
@@ -142,8 +188,11 @@ func (e *Engine) signOut(asks string) (Status, error) {
 func (e *Engine) belongsTo(a *account) error {
 	m := e.memory
 	was, status := *m, e.status
-	m.Account, m.Left, m.On, m.WasOn = a, a == nil, false, false
-	e.leaveNumber()
+	// An account of before that could not be opened would be here again after this one.
+	m.Account, m.Sealed, m.Left, m.On, m.WasOn = a, nil, a == nil, false, false
+	if a != nil {
+		e.leaveNumber() // not before: until then a month that our server finds after all is still here
+	}
 	if err := m.save(); err != nil {
 		*m, e.status = was, status
 		return err

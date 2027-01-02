@@ -186,7 +186,7 @@ func whole(ctx context.Context, args []string, out io.Writer) (isOne bool, err e
 	case "put-back":
 		return true, computer.PutBack(isOff)
 	default:
-		return true, computer.Uninstall(forget)
+		return true, computer.Uninstall(forget, func() { takeOut(out) })
 	}
 }
 

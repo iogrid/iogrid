@@ -39,5 +39,8 @@ func tryLock(f *os.File) (isMine bool, err error) {
 
 func unlock(f *os.File) { _ = f.Close() }
 
+// isBusy: here a file can be replaced while somebody reads it.
+func isBusy(error) bool { return false }
+
 // isRefusal: there is a network, and nobody listens there.
 func isRefusal(way *net.OpError) bool { return errors.Is(way, unix.ECONNREFUSED) }

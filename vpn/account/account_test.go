@@ -3,6 +3,7 @@ package account
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -42,7 +43,7 @@ func (v *vpn) SignIn(_ context.Context, device, customer, key string) (computer.
 	defer v.mu.Unlock()
 	v.heard = append(v.heard, "in")
 	if v.err == nil && v.takes && customer == standin.Customer {
-		v.now.SignedIn, v.now.Device, v.key = true, device, key
+		v.now.SignedIn, v.now.Device, v.now.Other, v.key = true, device, "", key
 	}
 	return v.now, v.err
 }
@@ -371,10 +372,180 @@ func TestSomebodySignsOut(t *testing.T) {
 	if err := a.SignOut(t.Context()); err != nil || a.State().Step != Email || v.now.SignedIn {
 		t.Errorf("%v %+v", err, a.State())
 	}
-	// Only the service has a key.
+	// Only the service has a key. It goes from here, and the person hears that it is still good.
 	v.now.SignedIn, v.now.Device = true, "0b9c0000-0000-4000-8000-00000000000a"
-	if err := a.SignOut(t.Context()); err != nil || v.now.SignedIn {
-		t.Errorf("%v %+v", err, v.now)
+	if err := a.SignOut(t.Context()); !errors.Is(err, Stays) || v.now.SignedIn || a.State().Wrong != string(Stays) {
+		t.Errorf("%v %+v %+v", err, v.now, a.State())
+	}
+}
+
+// Nobody can end the key when the sign-in itself is over. The person hears it, and the next sign-in makes up for it.
+func TestSomebodySignsOutTooLate(t *testing.T) {
+	for name, hasLooked := range map[string]bool{"at once": false, "after a look": true} {
+		t.Run(name, func(t *testing.T) {
+			a, ours, v := signedIn(t)
+			old := v.now.Device
+			_ = a.with(t.Context(), func(_ context.Context, s *session) error {
+				s.Expires, s.Refresh = time.Time{}, "used-up"
+				return a.keep(*s)
+			})
+			if hasLooked {
+				_ = a.Look(t.Context())
+			}
+			if err := a.SignOut(t.Context()); !errors.Is(err, Stays) || v.now.SignedIn {
+				t.Errorf("%v %+v", err, v.now)
+			}
+			if s := a.State(); s.Step != Email || s.Wrong != string(Stays) || ours.Devices[old] == "" {
+				t.Errorf("%+v %v", s, ours.Devices)
+			}
+			if err := a.SendCode(t.Context(), somebody); err != nil || a.State().Wrong != "" {
+				t.Errorf("%v %+v", err, a.State())
+			}
+			if err := a.UseCode(t.Context(), standin.Digits); err != nil || ours.Devices[old] != "" || len(ours.Devices) != 1 {
+				t.Errorf("the key of before is still good: %v %v", err, ours.Devices)
+			}
+			if err := a.SignOut(t.Context()); err != nil || len(ours.Devices) != 0 {
+				t.Errorf("%v %v", err, ours.Devices)
+			}
+			if _, err := os.Stat(a.File); !os.IsNotExist(err) {
+				t.Error("something is still there: ", err)
+			}
+		})
+	}
+}
+
+// What stayed in the account of another address waits for that one.
+func TestAKeyOfAnotherAddress(t *testing.T) {
+	a, ours, v := signedIn(t)
+	old := v.now.Device
+	ours.Set(func(s *standin.Server) { s.Says["POST /v1/auth/refresh"] = http.StatusUnauthorized })
+	_ = a.with(t.Context(), func(_ context.Context, s *session) error { s.Expires = time.Time{}; return a.keep(*s) })
+	_ = a.SignOut(t.Context())
+	_ = a.SendCode(t.Context(), "another@example.org")
+	if err := a.UseCode(t.Context(), standin.Digits); err != nil || ours.Asked("DELETE /api/v1/vpn/devices/"+old) != 0 {
+		t.Errorf("%v %v", err, ours.Heard)
+	}
+	ours.Set(func(s *standin.Server) { clear(s.Says) })
+	if err := a.SignOut(t.Context()); err != nil || ours.Devices[old] == "" || len(ours.Devices) != 1 {
+		t.Errorf("%v %v", err, ours.Devices)
+	}
+	_ = a.SendCode(t.Context(), somebody)
+	if err := a.UseCode(t.Context(), standin.Digits); err != nil || ours.Devices[old] != "" {
+		t.Errorf("%v %v", err, ours.Devices)
+	}
+}
+
+// Two people have a screen each. The second one is signed in, and takes the VPN only with a press.
+func TestSomebodyElseUsesIt(t *testing.T) {
+	a, ours, v := world(t)
+	v.now.Other = computer.Uses
+	_ = a.SendCode(t.Context(), somebody)
+	if err := a.UseCode(t.Context(), standin.Digits); err != nil || a.State().Step != In || a.State().Problem != "" {
+		t.Errorf("%v %+v", err, a.State())
+	}
+	for range 3 {
+		a.Follow(v.now)
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := a.Settle(t.Context()); !errors.Is(err, InUse) || ours.Asked("POST /api/v1/vpn/devices") != 0 || len(v.heard) != 0 {
+		t.Errorf("without a press: %v %v %v", err, ours.Heard, v.heard)
+	}
+	if err := a.Take(t.Context()); err != nil || !v.now.SignedIn || v.now.Other != "" || len(ours.Devices) != 1 {
+		t.Errorf("%v %+v %v", err, v.now, ours.Devices)
+	}
+	// The other one has taken it back, and this one signs out: that ends their own key, and nothing of the other one.
+	v.now.SignedIn, v.now.Device, v.now.Other, v.heard = false, "", computer.Uses, nil
+	if err := a.SignOut(t.Context()); err != nil || len(ours.Devices) != 0 || len(v.heard) != 0 {
+		t.Errorf("%v %v %v", err, ours.Devices, v.heard)
+	}
+}
+
+// An administrator whose session goes on behind the screen makes no key for whoever sits there.
+func TestSomebodyElseSits(t *testing.T) {
+	a, ours, v := world(t)
+	v.now.Other = computer.Sits
+	_ = a.SendCode(t.Context(), somebody)
+	_ = a.UseCode(t.Context(), standin.Digits)
+	a.Follow(v.now)
+	if err := a.Take(t.Context()); !errors.Is(err, computer.NotAllowed) || a.State().Problem != string(computer.NotAllowed) {
+		t.Errorf("%v %+v", err, a.State())
+	}
+	if ours.Asked("POST /api/v1/vpn/devices") != 0 || len(v.heard) != 0 {
+		t.Errorf("%v %v", ours.Heard, v.heard)
+	}
+}
+
+// Before the VPN is taken off a computer, the computer is taken out of the account.
+func TestTheVPNIsTakenOff(t *testing.T) {
+	a, ours, v := signedIn(t)
+	device := v.now.Device
+	v.err = computer.ErrNoService // the file knows it too
+	if err := a.TakeOut(t.Context(), ""); err != nil || len(ours.Devices) != 0 || a.State().Step != Email {
+		t.Errorf("%v %v %+v", err, ours.Devices, a.State())
+	}
+	if slices.Contains(v.heard, "out") {
+		t.Error("the service is on its way out, and nobody waits for it")
+	}
+	// Where it is there it hears it. So nobody says later that this computer is still in the account.
+	a, ours, v = signedIn(t)
+	if err := errors.Join(a.TakeOut(t.Context(), v.now.Device), a.TakeOut(t.Context(), "")); err != nil || len(ours.Devices) != 0 || v.now.SignedIn {
+		t.Errorf("%v %v %+v", err, ours.Devices, v.now)
+	}
+	// Our server is not there: it says so, and the person stays signed in for the next time.
+	a, ours, _ = signedIn(t)
+	ours.Set(func(s *standin.Server) { s.Says["DELETE /api/v1/vpn/devices/"+device] = http.StatusBadGateway })
+	if err := a.TakeOut(t.Context(), ""); err == nil || len(ours.Devices) != 1 || a.State().Step != In {
+		t.Errorf("%v %v %+v", err, ours.Devices, a.State())
+	}
+	// The sign-in is over, and only the service has a key.
+	a, _, v = world(t)
+	v.now.SignedIn, v.now.Device = true, device
+	if err := a.TakeOut(t.Context(), ""); !errors.Is(err, Stays) {
+		t.Error(err)
+	}
+	// Or only root knows of it. The next sign-in here ends it.
+	a, ours, v = world(t)
+	v.err, device = computer.ErrNoService, "0b9c0000-0000-4000-8000-00000000000f"
+	ours.Set(func(s *standin.Server) { s.Devices[device] = "desk" })
+	if err := a.TakeOut(t.Context(), device); !errors.Is(err, Stays) {
+		t.Error(err)
+	}
+	v.err = nil
+	_ = a.SendCode(t.Context(), somebody)
+	if err := a.UseCode(t.Context(), standin.Digits); err != nil || len(ours.Devices) != 1 || ours.Devices[device] != "" {
+		t.Errorf("%v %v", err, ours.Devices)
+	}
+	// Somebody who has never signed in here hears nothing, and gets no folder. The key is somebody else's.
+	a, _, v = world(t)
+	v.now.SignedIn, v.now.Device, v.now.Other = true, device, computer.Sits
+	if err := a.TakeOut(t.Context(), ""); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(filepath.Dir(a.File)); !os.IsNotExist(err) {
+		t.Error("a folder: ", err)
+	}
+}
+
+// On Windows nobody replaces a file while somebody reads it, so it is tried again for a moment.
+func TestPatiently(t *testing.T) {
+	busy, other := errors.New("busy"), errors.New("no such folder")
+	isBusy := func(err error) bool { return errors.Is(err, busy) }
+	n := 0
+	if err := patiently(isBusy, func() error {
+		if n++; n < 5 {
+			return busy
+		}
+		return nil
+	}); err != nil || n != 5 {
+		t.Error(err, n)
+	}
+	n = 0
+	if err := patiently(isBusy, func() error { n++; return other }); !errors.Is(err, other) || n != 1 {
+		t.Error(err, n)
+	}
+	begun := time.Now()
+	if err := patiently(isBusy, func() error { return busy }); !errors.Is(err, busy) || time.Since(begun) > 4*time.Second {
+		t.Error(err, time.Since(begun))
 	}
 }
 

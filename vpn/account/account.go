@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,15 @@ const (
 	NoAddress Sentence = "That is not an email address."
 	WrongCode Sentence = "That is not the code. Look at the newest mail."
 	OldCode   Sentence = "This code is too old. Send a new one."
+)
+
+const (
+	// InUse: the VPN of this computer is paid by somebody else of it now. Take is the way to use it oneself.
+	InUse Sentence = "Somebody else uses the VPN of this computer now."
+	// Stays: the key of this computer is still good, because nobody was signed in who could end it. The next sign-in here does.
+	Stays Sentence = "Signed out. This computer is still in your account. To take it out, sign in here again and then sign out."
+	// StillIn is for whoever takes the VPN away, where TakeOut has not worked.
+	StillIn Sentence = "This computer is still in the ioGrid account that was signed in here. To take it out, install ioGrid VPN again, sign in, and then sign out."
 )
 
 // Step is how far the sign-in is.
@@ -182,14 +192,15 @@ func (a *Account) UseCode(ctx context.Context, code string) error {
 		if err := a.ask(ctx, http.MethodPost, "/v1/auth/code/use", "", map[string]string{"email": email, "browser": secret, "code": code}, &in); err != nil {
 			return refused(err, true)
 		}
-		*s = session{Email: email}
+		*s = session{Email: email, Stays: s.Stays}
 		if err := a.take(s, in); err != nil {
 			return err
 		}
 		a.mu.Lock()
 		a.state, a.secret = State{Step: In, Email: email}, ""
 		a.mu.Unlock()
-		a.settled(a.settle(ctx, s))
+		a.settled(a.settle(ctx, s, false))
+		_ = a.endOld(ctx, s)
 		_ = a.look(ctx, s)
 		return nil
 	})
@@ -200,9 +211,15 @@ func (a *Account) UseCode(ctx context.Context, code string) error {
 // MARK: the key of this computer
 
 // Settle gives this computer a key when it has none, and notices when somebody has ended it on another device: the service,
-// our server and this sign-in have to speak of the same one. It asks nobody but the service when they do.
-func (a *Account) Settle(ctx context.Context) error {
-	err := a.with(ctx, a.settle)
+// our server and this sign-in have to speak of the same one. It asks nobody but the service when they do. From somebody else
+// it takes nothing away: that is for a person to decide, with Take.
+func (a *Account) Settle(ctx context.Context) error { return a.settleAll(ctx, false) }
+
+// Take is for whoever wants to use the VPN of this computer while it is paid by somebody else of it.
+func (a *Account) Take(ctx context.Context) error { return a.settleAll(ctx, true) }
+
+func (a *Account) settleAll(ctx context.Context, takes bool) error {
+	err := a.with(ctx, func(ctx context.Context, s *session) error { return a.settle(ctx, s, takes) })
 	a.settled(err)
 	return err
 }
@@ -211,7 +228,7 @@ func (a *Account) settled(err error) {
 	a.set(func(s *State) { s.Problem = problem(err) })
 }
 
-func (a *Account) settle(ctx context.Context, s *session) error {
+func (a *Account) settle(ctx context.Context, s *session, takes bool) error {
 	if s.Refresh == "" {
 		return nil
 	}
@@ -221,6 +238,10 @@ func (a *Account) settle(ctx context.Context, s *session) error {
 		return err
 	case !now.SignedIn && now.PaidUntil != "": // the month that was paid before there were accounts goes first
 		return nil
+	case now.Other == computer.Sits:
+		return computer.Refusal{Why: computer.NotAllowed} // the service would say so, and a key would be made for nothing
+	case now.Other == computer.Uses && !takes:
+		return InUse
 	case now.SignedIn && now.Device == s.Device:
 		return nil
 	}
@@ -270,8 +291,11 @@ func (a *Account) makeKey(ctx context.Context, s *session) error {
 }
 
 // Follow takes what the service has just said. Where it has no key for somebody who is signed in, they get one, and the
-// next try is a minute later.
+// next try is a minute later. While the VPN is somebody else's nothing is done: two windows would take it from each other.
 func (a *Account) Follow(now computer.Status) {
+	if now.Other != "" {
+		return
+	}
 	a.mu.Lock()
 	if now.Available != "" && now.Available != a.heard {
 		a.heard, a.state.Available = now.Available, now.Available
@@ -325,33 +349,107 @@ func (a *Account) look(ctx context.Context, s *session) error {
 
 // MARK: out
 
-// SignOut ends the key at our server first: without that a copy of it would stay good.
+// SignOut ends the key at our server first: without that a copy of it would stay good. Where that needs a new sign-in the person
+// is signed out here all the same, and hears it: Stays.
 func (a *Account) SignOut(ctx context.Context) error {
 	err := a.with(ctx, func(ctx context.Context, s *session) error {
 		now, err := a.Service.Status(ctx)
 		if err != nil {
 			return err
 		}
-		ours := map[string]bool{s.Device: s.Device != ""}
-		if now.SignedIn {
-			ours[now.Device] = true
+		ended := a.endAll(ctx, s, now)
+		if ended != nil && !errors.Is(ended, Stays) {
+			return ended
 		}
-		for device, is := range ours {
-			if !is || s.Refresh == "" {
-				continue // without a sign-in nobody can end it from here any more
+		if now.Other == "" { // else what the service has is not of this person
+			if _, err := a.Service.SignOut(ctx); err != nil {
+				return err
 			}
-			if err := a.end(ctx, s, device); err != nil && s.Refresh != "" {
-				return refused(err, false)
-			}
-		}
-		if _, err := a.Service.SignOut(ctx); err != nil {
-			return err
 		}
 		_ = a.leave(ctx, s, "")
-		return nil
+		return ended
 	})
 	a.set(func(s *State) { s.Wrong = sentence(err) })
 	return err
+}
+
+// TakeOut is for the moment before the VPN is taken off this computer: it ends the key at our server, and the sign-in with it.
+// With an error this computer is still in the account of this person, and their sign-in stays for the next time. Device is what
+// the service has said about this computer, where that is known already.
+func (a *Account) TakeOut(ctx context.Context, device string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	now, err := a.Service.Status(ctx)
+	if err != nil {
+		now = computer.Status{} // then there is what the file says
+	}
+	if _, err := os.Stat(a.File); errors.Is(err, os.ErrNotExist) && device == "" && (!now.SignedIn || now.Other != "") {
+		return nil // this person has never signed in here
+	}
+	return a.within(ctx, 15*time.Second, func(ctx context.Context, s *session) error {
+		if err := a.endAll(ctx, s, now, device); err != nil {
+			if errors.Is(err, Stays) {
+				_ = a.keep(*s)
+			}
+			return err
+		}
+		if now.SignedIn && now.Other == "" {
+			_, _ = a.Service.SignOut(ctx) // it ends anyway in a moment, and until then it says what is true
+		}
+		return a.leave(ctx, s, "")
+	})
+}
+
+// endAll ends what this person has of this computer in the account. What nobody could end, because the sign-in is over, is kept
+// for the next one, and the answer is Stays.
+func (a *Account) endAll(ctx context.Context, s *session, now computer.Status, more ...string) error {
+	email, ours := s.Email, append(more, s.Device)
+	if now.SignedIn && now.Other == "" {
+		ours = append(ours, now.Device)
+	}
+	for _, old := range s.Stays {
+		if old.Email == "" || old.Email == email {
+			ours = append(ours, old.Device)
+		}
+	}
+	slices.Sort(ours)
+	var left error
+	for _, device := range slices.Compact(ours) {
+		if device == "" {
+			continue
+		}
+		if s.Refresh != "" {
+			err := a.end(ctx, s, device)
+			if err == nil {
+				s.forgets(device)
+				continue
+			}
+			if s.Refresh != "" {
+				return refused(err, false)
+			}
+		}
+		s.remembers(device, email)
+		left = Stays
+	}
+	return left
+}
+
+// endOld ends what stayed in this account when the sign-in before was over. What is in another one waits for its person.
+func (a *Account) endOld(ctx context.Context, s *session) error {
+	if len(s.Stays) == 0 || s.Refresh == "" {
+		return nil
+	}
+	s.forgets(s.Device) // it is in use again
+	for _, old := range slices.Clone(s.Stays) {
+		if old.Email != "" && old.Email != s.Email {
+			continue
+		}
+		if err := a.end(ctx, s, old.Device); err != nil {
+			return err // it waits for the next time
+		}
+		s.forgets(old.Device)
+	}
+	return a.keep(*s)
 }
 
 // end ends the key of a device.
@@ -377,7 +475,7 @@ func (a *Account) leave(ctx context.Context, s *session, why string) error {
 }
 
 func (a *Account) forget(s *session, why string) error {
-	*s = session{}
+	*s = session{Stays: s.Stays}
 	a.mu.Lock()
 	a.state, a.secret, a.heard, a.word = State{Step: Email, Wrong: why}, "", "", word{}
 	a.mu.Unlock()

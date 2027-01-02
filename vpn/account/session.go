@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,6 +26,23 @@ type session struct {
 	Refresh string    `json:"refresh_token"`
 	// Device is the key of this computer, by its number in the account.
 	Device string `json:"device"`
+	// Stays are those of before that are still good, because the sign-in was over when they should have ended.
+	Stays []stay `json:"stays,omitempty"`
+}
+
+type stay struct {
+	Device string `json:"device"`
+	Email  string `json:"email"` // of the account it is in. "": that is not known any more
+}
+
+func (s *session) remembers(device, email string) {
+	if device != "" && !slices.ContainsFunc(s.Stays, func(old stay) bool { return old.Device == device }) {
+		s.Stays = append(slices.Clone(s.Stays), stay{device, email})
+	}
+}
+
+func (s *session) forgets(device string) {
+	s.Stays = slices.DeleteFunc(slices.Clone(s.Stays), func(old stay) bool { return old.Device == device })
 }
 
 // bundle is how our server gives one.
@@ -37,12 +55,16 @@ type bundle struct {
 // with is for one at a time on this computer: each renewal uses up the one before, so the window and the command must not
 // renew it at once. What has begun is finished, also when nobody waits for it any more: a code and a renewal are good once.
 func (a *Account) with(ctx context.Context, do func(context.Context, *session) error) error {
+	return a.within(ctx, 40*time.Second, do)
+}
+
+func (a *Account) within(ctx context.Context, most time.Duration, do func(context.Context, *session) error) error {
 	free, err := lock(ctx, a.File+".lock")
 	if err != nil {
 		return err
 	}
 	defer free()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 40*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), most)
 	defer cancel()
 	s := a.read()
 	return do(ctx, &s)
@@ -63,8 +85,8 @@ func (a *Account) read() (s session) {
 
 // keep writes it for this person alone, on Windows sealed too. In one step: a computer may go off at any moment.
 func (a *Account) keep(s session) error {
-	if s.Refresh == "" {
-		if err := os.Remove(a.File); !errors.Is(err, os.ErrNotExist) {
+	if s.Refresh == "" && len(s.Stays) == 0 {
+		if err := patiently(isBusy, func() error { return os.Remove(a.File) }); !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		return nil
@@ -83,12 +105,22 @@ func (a *Account) keep(s session) error {
 	}
 	_, err = f.Write(sealed)
 	if err = errors.Join(err, f.Sync(), f.Close()); err == nil {
-		err = os.Rename(f.Name(), a.File)
+		err = patiently(isBusy, func() error { return os.Rename(f.Name(), a.File) })
 	}
 	if err != nil {
 		return errors.Join(err, os.Remove(f.Name()))
 	}
 	return nil
+}
+
+// patiently tries again for two seconds while somebody else has the file: a renewal that is not written down is lost, and the
+// person would have to sign in again.
+func patiently(isBusy func(error) bool, do func() error) error {
+	for until := time.Now().Add(2 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if err := do(); err == nil || !isBusy(err) || time.Now().After(until) {
+			return err
+		}
+	}
 }
 
 func (a *Account) take(s *session, b bundle) error {
@@ -223,6 +255,7 @@ func (a *Account) renew(ctx context.Context, s *session) error {
 	if statusOf(err) == http.StatusUnauthorized {
 		// The VPN has a key of its own and goes on.
 		const again = Sentence("Sign in again.")
+		s.remembers(s.Device, s.Email)
 		return errors.Join(again, a.forget(s, string(again)))
 	}
 	if err != nil {

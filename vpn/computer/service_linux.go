@@ -3,6 +3,7 @@ package computer
 import (
 	"bytes"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -37,8 +38,8 @@ var (
 var (
 	errPackaged = errors.New(`it came with the package iogrid-vpn of this system, which also brings its updates. To take it away:
   sudo apt remove iogrid-vpn   or   sudo dnf remove iogrid-vpn
-The key of this computer goes with it; "iogrid-vpn sign-out" before that ends your sign-in too. A month that was paid here
-before there were accounts stays for the next time. "apt purge" takes that away as well; after "dnf remove" it is the
+It takes this computer out of the account that is signed in here. A month that was paid here before there were accounts stays
+for the next time. "apt purge" takes that away as well; after "dnf remove" it is the
 folder ` + Folder)
 	errNoServices = errors.New("the VPN needs systemd or OpenRC, and this Linux has neither")
 )
@@ -104,8 +105,8 @@ func Install() error {
 
 // Uninstall takes the key of this computer away; a sign-in lies with its person (vpn/account). Where a month was paid
 // before there were accounts it leaves the number of this computer, in a file for the system alone, and who forgets that
-// loses what is left of the month.
-func Uninstall(forget bool) error {
+// loses what is left of the month. First is done before anything changes, once it is clear that it goes.
+func Uninstall(forget bool, first func()) error {
 	if os.Geteuid() != 0 {
 		return errNotRoot
 	}
@@ -116,6 +117,7 @@ func Uninstall(forget bool) error {
 	if err != nil {
 		return err
 	}
+	first()
 	if isThere(s.file) {
 		if err := all(s.stop); err != nil {
 			return err
@@ -129,6 +131,19 @@ func Uninstall(forget bool) error {
 	}
 	_ = os.Remove(Folder) // when nothing is in it
 	return err
+}
+
+// Owner is the account of this system whose key is here, and what this computer is in their account of ioGrid. It is for root,
+// and asks the file: the service may have ended.
+func Owner() (who, device string) { return ownerIn(Folder) }
+
+func ownerIn(folder string) (who, device string) {
+	var m memory
+	b, err := os.ReadFile(memoryOf(folder))
+	if err != nil || json.Unmarshal(b, &m) != nil || m.Account == nil {
+		return "", ""
+	}
+	return m.Account.For, m.Account.Device
 }
 
 func all(commands [][]string) error {
