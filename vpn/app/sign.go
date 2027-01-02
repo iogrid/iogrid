@@ -27,6 +27,8 @@ const (
 // SignOf is the sign for an answer of the service; nil where there is none.
 func SignOf(s *computer.Status) Sign {
 	switch {
+	case s != nil && s.Other == computer.Uses:
+		return Sign{"ioGrid VPN: somebody else uses it now", empty}
 	case s != nil && s.State == computer.On:
 		return Sign{"ioGrid VPN: on", full}
 	case s != nil && s.State == computer.Connecting && s.Since != "":

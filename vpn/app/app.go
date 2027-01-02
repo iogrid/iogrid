@@ -73,7 +73,8 @@ func This() Computer {
 //	POST /ask     one line of the contract; the answer is that of the service, or {"error":"silent"} where there is none
 //	GET  /here    {"north":47.4,"east":8.5}, or {} when it is not known
 //	GET, POST /account  who is signed in, account.State; {} where nobody can. POST does one thing first:
-//	              {"do":"code","email":..}, {"do":"use","code":..}, {"do":"change"}, {"do":"look"} or {"do":"sign-out"}
+//	              {"do":"code","email":..}, {"do":"use","code":..}, {"do":"change"}, {"do":"look"}, {"do":"sign-out"}, or
+//	              {"do":"take"}: the VPN of this computer, which somebody else of it uses now
 //	GET, POST /earn  the parts with which a computer earns, docs/contracts/earn-computer-v1.md; {} without them
 //	GET  /beside  {"closed":true} while the printers and disks beside this computer are; {} where they never are
 //	POST /settings opens the page of the system where the person can change that

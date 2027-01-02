@@ -25,6 +25,7 @@ const (
 	earnPage  = "https://iogrid.org/providers"
 	signIn    = computer.Problem("sign_in")
 	signInWeb = "http://captive.apple.com/hotspot-detect.html" // a network that wants a sign-in answers it with its own page
+	inUse     = "Somebody else uses the VPN of this computer now"
 )
 
 // agent is the program of one person: the sign beside the clock with its menu, and the way to the panel.
@@ -44,7 +45,7 @@ type agent struct {
 	heard   int              // the one whose answer is the newest
 	status  *computer.Status // nil: none yet, a refusal, or no service
 	why     computer.Problem // there is none
-	isOn    bool             // as far as we know: a service that does not answer may still have it on
+	isOn    bool             // for this person, as far as we know: a service that does not answer may still have it on
 	silent  time.Time        // since when nobody answers
 	last    []string         // places
 	waiting int              // the order from the menu whose end nobody has seen yet
@@ -195,6 +196,9 @@ func statusIn(answer []byte) *computer.Status {
 
 // take keeps the answer to question n, but not when a later one has been answered already.
 func (a *agent) take(n int, s *computer.Status, why computer.Problem) {
+	if s != nil && s.Other == computer.Sits { // an administrator hears it so, everybody else is refused
+		s, why = nil, computer.NotAllowed
+	}
 	a.mu.Lock()
 	if n < a.heard {
 		a.mu.Unlock()
@@ -203,11 +207,11 @@ func (a *agent) take(n int, s *computer.Status, why computer.Problem) {
 	if s == nil && a.status != nil || a.heard == 0 {
 		a.silent = time.Now()
 	}
-	wasOn := a.status != nil && a.status.State == computer.On
+	wasOn := a.status != nil && a.status.State == computer.On && !isUsed(a.status)
 	a.heard, a.status, a.why = n, s, why
 	isGoing := s != nil && s.State == computer.Connecting
 	if s != nil || why == computer.NotAllowed { // whoever answers so has somebody else at the screen
-		a.isOn = isGoing || s != nil && s.State == computer.On
+		a.isOn = !isUsed(s) && (isGoing || s != nil && s.State == computer.On)
 	}
 	if s != nil && a.isOn && s.Place != "" {
 		a.remember(s.Place)
@@ -219,8 +223,11 @@ func (a *agent) take(n int, s *computer.Status, why computer.Problem) {
 			said = words(s.Reason)
 		}
 	}
-	if wasOn && s != nil && s.State == computer.Failed && slices.Contains(ofAccount, s.Reason) {
-		said = words(s.Reason) // nobody has touched the switch, and perhaps no window is open
+	switch { // nobody has touched the switch, and perhaps no window is open
+	case wasOn && isUsed(s):
+		said = "Yours has gone off."
+	case wasOn && s != nil && s.State == computer.Failed && slices.Contains(ofAccount, s.Reason):
+		said = words(s.Reason)
 	}
 	a.mu.Unlock()
 	if s != nil && a.c.Account != nil {
@@ -234,6 +241,9 @@ func (a *agent) take(n int, s *computer.Status, why computer.Problem) {
 
 // ofAccount is why the VPN ends by itself when nothing is wrong with the computer.
 var ofAccount = []computer.Problem{computer.BalanceEmpty, computer.SignedOut, computer.AccountFrozen, computer.MonthEnded}
+
+// isUsed: somebody else of this computer pays for its VPN now. What the status says is of theirs.
+func isUsed(s *computer.Status) bool { return s != nil && s.Other == computer.Uses }
 
 // settle gets a key for whoever is signed in, before the VPN goes on and has none. Why it fails is in the state of the
 // account, and the service says that it has no key.
@@ -264,6 +274,9 @@ func (a *agent) order(what, place string) {
 	s, why := a.say(context.Background(), string(line))
 	if s != nil {
 		a.take(n, s, "")
+		if what == "on" && isUsed(s) {
+			_ = a.open("") // there they can take it
+		}
 	} else {
 		a.mu.Lock()
 		a.waiting = 0
@@ -306,7 +319,7 @@ func (a *agent) draw() {
 
 func (a *agent) menu() []entry {
 	s, why := a.status, a.why
-	if s != nil {
+	if s != nil && !isUsed(s) {
 		why = s.Reason
 	}
 	if why == Silent && time.Since(a.silent) < soon {
@@ -326,6 +339,8 @@ func (a *agent) menu() []entry {
 		all = append(all, entry{id: "off", words: "Switch off", do: func() { a.order("off", "") }})
 	case hasToSignIn:
 		all = append(all, entry{id: "on", words: "Sign in", do: func() { _ = a.open("") }})
+	case isUsed(s):
+		all = append(all, entry{id: "on", words: "Use it yourself", do: func() { _ = a.open("") }})
 	case s != nil:
 		all = append(all, entry{id: "on", words: "Switch on", do: func() { a.order("on", "") }})
 	default:
@@ -334,7 +349,7 @@ func (a *agent) menu() []entry {
 	all = append(all, entry{id: "line 1"})
 	for _, p := range a.last {
 		e := entry{id: "place " + p, words: computer.Name(p), isPlace: true, isMarked: isOn && s.Place == p}
-		if hasToSignIn {
+		if hasToSignIn || isUsed(s) {
 			e.do = func() { _ = a.open("") }
 		} else if s != nil {
 			e.do = func() { a.order("on", p) }
@@ -362,6 +377,8 @@ func headline(s *computer.Status, why computer.Problem) string {
 	case s == nil:
 		first, _, _ := strings.Cut(words(why), ". ")
 		return first
+	case isUsed(s):
+		return inUse
 	case s.State == computer.On:
 		return "You are in " + computer.Name(s.Place)
 	case s.State == computer.Connecting && s.Since != "":

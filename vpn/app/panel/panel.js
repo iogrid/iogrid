@@ -18,10 +18,11 @@ const troubles = {
   other_person: ['Another person sat down at this computer', 'So the VPN has gone off. Switch it on if you want it.'],
   interrupted: ['The VPN has stopped by itself', 'You are on your own connection now. Switch it on again.'],
   not_allowed: ['Somebody else sits at this computer', 'Only the person at the screen can switch the VPN.'],
+  in_use: ['Somebody else uses the VPN of this computer now', ''],
   // About the account. The first one stands in large letters.
   balance_empty: ['Your GRID is used up', ''],
   account_frozen: ['We have stopped your account', 'Questions? Write to support@iogrid.org.'],
-  signed_out: ['This computer was signed out', ''],
+  signed_out: ['Sign in to use the VPN', ''],
   month_ended: ['Your paid month is over', ''],
   // Two of ours: the service does not answer, and the program that has shown this page does not either.
   silent: ['The VPN does not run', 'It starts again by itself. If it stays so, restart the computer.'],
@@ -134,6 +135,7 @@ async function look(order) {
 }
 
 function take(answer) {
+  if (answer.other === 'sits') answer = { error: 'not_allowed' } // an administrator hears it so, everybody else is refused
   if (!answer.error) {
     silentSince = 0
     vpn.status = answer.state ? answer : null
@@ -168,6 +170,12 @@ async function lookBeside() {
 
 /** Nobody is signed in here. It stays so while the service starts again, and nobody loses what he has typed. */
 const hasToSignIn = () => vpn.isOut && !vpn.refused && !vpn.hasEnded && !!vpn.account?.step && vpn.account.step !== 'in'
+
+/** Two people have a screen each, and the other one's key is here. What the status says is of their VPN then. */
+const isOfOthers = () => vpn.status?.other === 'uses'
+
+/** And this one is signed in, so a press takes it. */
+const isUsed = () => isOfOthers() && !hasToSignIn() && vpn.account?.step === 'in'
 
 let turn = 0
 
@@ -237,7 +245,7 @@ function go(place = now()) {
 
 /** A click on a light of the globe, or on a place in the list. */
 function goOrKeep(place) {
-  if (!hasToSignIn()) return go(place)
+  if (!hasToSignIn() && !isOfOthers()) return go(place)
   vpn.wanted = place
   show()
 }
@@ -259,7 +267,8 @@ async function findPlaces() {
 const fresh = () => Math.abs(Date.now() - vpn.heard) < 5000 ? vpn.status : null
 
 /** The place of the service, or for somebody who has not chosen yet the one that it would take. */
-const now = () => vpn.wanted ?? (vpn.status?.place ? placeOf(vpn.status.place) : suggested(vpn.places, vpn.here))
+const chosen = () => isOfOthers() ? '' : vpn.status?.place
+const now = () => vpn.wanted ?? (chosen() ? placeOf(chosen()) : suggested(vpn.places, vpn.here))
 
 /** Connecting, and until then this computer is on its own connection for longer than a moment. */
 const isBare = (s) => s.state === 'connecting' && !s.since && !!s.reason
@@ -267,6 +276,7 @@ const isBare = (s) => s.state === 'connecting' && !s.since && !!s.reason
 function words(s, place) {
   const own = 'This computer is on its own connection'
   if (hasToSignIn()) return vpn.account.step === 'code' ? ['Enter the code', vpn.account.email] : ['Sign in', '']
+  if (s && isOfOthers()) return [troubles.in_use[0], '']
   if (s?.reason === 'balance_empty') return [troubles.balance_empty[0], own]
   switch (s?.state) {
     case undefined: return [vpn.hasEnded ? 'This page has ended' : vpn.refused ? 'The VPN is off' : 'One moment', '\u00a0']
@@ -281,6 +291,7 @@ function words(s, place) {
 
 function showTimer() {
   if (fresh()?.state !== 'on' && !$('safe').hidden) return show()
+  if ($('safe').hidden) return text($('timer'), '')
   const since = Date.parse(vpn.status?.since ?? '')
   if (vpn.status?.state !== 'on' || !since) return text($('timer'), '')
   const s = Math.max(0, Math.floor((Date.now() - since) / 1000)), two = (n) => String(n).padStart(2, '0')
@@ -288,7 +299,7 @@ function showTimer() {
 }
 
 function show() {
-  const s = fresh(), place = now(), isOn = s?.state === 'on', isGoing = s?.state === 'connecting' || vpn.isAsking
+  const s = fresh(), place = now(), state = isOfOthers() ? '' : s?.state, isOn = state === 'on', isGoing = state === 'connecting' || vpn.isAsking
   const [title, under] = words(s, place), isOut = hasToSignIn(), code = isOut ? '' : why(s), isClosed = isOn && !code && !!vpn.isClosed
   text($('title'), title)
   text($('under'), under)
@@ -296,11 +307,11 @@ function show() {
   $('safe').hidden = !isOn
   showTimer()
   const button = $('switch')
-  button.setAttribute('aria-checked', isOn || s?.state === 'connecting')
+  button.setAttribute('aria-checked', isOn || state === 'connecting')
   button.setAttribute('aria-disabled', !s || vpn.isAsking)
   button.classList.toggle('none', !s)
   $('choice').hidden = vpn.hasEnded
-  button.hidden = vpn.hasEnded || isOut
+  button.hidden = vpn.hasEnded || isOut || isOfOthers()
   button.classList.toggle('going', isGoing)
   showTrouble($('trouble'), troubleOf(code))
   $('sign-in').hidden = code !== 'sign_in'
@@ -308,7 +319,7 @@ function show() {
   text($('said'), [title, isOn ? 'Protected' : under.trim(), ...troubleOf(code) ?? [], isOut && vpn.isSigning && 'One moment', isClosed && 'Printers and disks here are closed'].filter(Boolean).join('. '))
 
   text($('choice-name'), place?.name ?? 'Choose a place')
-  text($('choice-note'), !place ? '' : vpn.wanted || vpn.status?.place ? place.country : 'Suggested')
+  text($('choice-note'), !place ? '' : vpn.wanted || chosen() ? place.country : 'Suggested')
   $('choice-world').toggleAttribute('hidden', !!place)
   $('choice-flag').hidden = !place
   if (place) flag($('choice-flag'), place)
@@ -319,24 +330,28 @@ function show() {
 
 /** Why the VPN is off, or what is with the account. What already stands in large letters is not said twice. */
 function why(s) {
-  const a = vpn.account?.step === 'in' ? vpn.account : null, code = vpn.refused || s?.reason || ''
+  const a = vpn.account?.step === 'in' ? vpn.account : null, code = vpn.refused || !isOfOthers() && s?.reason || ''
   if (code === 'balance_empty') return ''
   // Who is signed in gets a new key, and hears only why there is none.
   return a && (!code || code === 'signed_out' || code === 'month_ended') ? a.problem : code
 }
 
-let shownStep = ''
+let shownStep // undefined: nothing is known yet
 
 function showSignIn(isOut) {
-  const a = vpn.account, step = isOut ? a.step : '', isBusy = vpn.isSigning
-  // This computer was signed out meanwhile, or its month is over. Who has begun already needs no reason.
-  const reason = ['signed_out', 'month_ended'].find((code) => code === vpn.status?.reason)
+  const a = vpn.account, step = isOut ? a.step : isUsed() ? 'take' : '', isBusy = vpn.isSigning
+  // Why it asks: nobody has signed in yet, or the month is over. Who has begun already needs no reason.
+  const reason = isOfOthers() ? 'in_use' : ['signed_out', 'month_ended'].find((code) => code === vpn.status?.reason)
   const wrong = !isOut || isBusy ? '' : a.wrong || (step === 'email' && reason ? troubles[reason][0] + '.' : '')
-  $('home').classList.toggle('signing', isOut)
+  $('home').classList.toggle('signing', isOut || step === 'take')
   $('enter-email').hidden = step !== 'email'
   $('enter-code').hidden = step !== 'code'
   text($('wrong'), isBusy ? '' : wrong)
+  $('wrong').classList.toggle('calm', !a?.wrong)
   $('wrong').hidden = !isOut
+  $('take').hidden = step !== 'take'
+  $('take').setAttribute('aria-disabled', isBusy)
+  text($('take'), isBusy ? 'One moment' : 'Use it yourself')
   for (const field of [$('email'), $('digits')]) field.setAttribute('aria-invalid', !!wrong && !!a.wrong)
   $('send').setAttribute('aria-disabled', isBusy || !$('email').value.trim())
   text($('send'), isBusy ? 'One moment' : 'Continue')
@@ -349,12 +364,13 @@ function showSignIn(isOut) {
   text($('again'), isSent ? 'Sent' : 'Send again')
   $('again').setAttribute('aria-disabled', isSent || isBusy)
   $('change').setAttribute('aria-disabled', isBusy)
-  if (step === shownStep) return
-  // Who signs in types at once, and then has the switch under the same key.
+  if (step === shownStep || !vpn.heard) return
+  // Who signs in types at once, and then has the switch under the same key. Nobody takes the VPN with a key that was for
+  // something else.
   const before = shownStep
   shownStep = step
-  if ($('home').hidden) return
-  if (step) $(step === 'email' ? 'email' : 'digits').focus({ preventScroll: true })
+  if ($('home').hidden || step === 'take' && !before) return
+  if (step) $({ email: 'email', code: 'digits', take: 'take' }[step]).focus({ preventScroll: true })
   else if (before) $('switch').focus({ preventScroll: true })
 }
 
@@ -373,6 +389,7 @@ function showAccount() {
   $('account').classList.toggle('asking', vpn.isSigning)
   text($('stays'), a && !vpn.isSigning ? a.wrong : '')
   $('stays').hidden = !$('stays').textContent
+  $('goes-off').hidden = isOfOthers()
   if (hasToSignIn() && !$('account').hidden) open('home')
 }
 
@@ -414,7 +431,7 @@ function row(place, note) {
   mark.setAttribute('aria-hidden', 'true')
   two.append(make('b', '', place.name), ...note ? [make('span', '', note)] : [])
   button.append(mark, two)
-  if (place.id === vpn.status?.place) {
+  if (place.id === chosen()) {
     button.append(icon('tick'))
     button.setAttribute('aria-current', 'true')
   }
@@ -483,6 +500,7 @@ $('digits').addEventListener('input', () => { show(); useCode() })
 $('enter-code').addEventListener('submit', (e) => { e.preventDefault(); useCode() })
 $('again').addEventListener('click', sendAgain)
 $('change').addEventListener('click', () => { if (!vpn.isSigning) sign({ do: 'change' }) })
+$('take').addEventListener('click', () => sign({ do: 'take' }))
 $('leave').addEventListener('click', () => { leaving(true); $('leave-no').focus() })
 $('leave-no').addEventListener('click', () => { leaving(false); $('leave').focus() })
 $('leave-yes').addEventListener('click', () => { leaving(false); $('leave').focus(); sign({ do: 'sign-out' }) })

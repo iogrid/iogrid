@@ -54,6 +54,9 @@ func (s *service) computer() Computer {
 		case "places":
 			return []byte(`{"places":[{"id":"gb-london","computers":1},{"id":"jp-tokyo","computers":1}]}`), nil
 		case "on":
+			if was.Other == computer.Uses {
+				break // it changes nothing
+			}
 			if s.asks && !was.SignedIn {
 				return json.Marshal(trouble{computer.SignedOut})
 			}

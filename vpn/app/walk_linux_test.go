@@ -51,6 +51,11 @@ func TestInABrowser(t *testing.T) {
 		ours.Set(func(o *standin.Server) { clear(o.Devices) })
 		s.set(func(s *service) { s.status = computer.Status{State: computer.Off, Reason: computer.SignedOut} })
 	})
+	happens.HandleFunc("/somebody-else", func(http.ResponseWriter, *http.Request) { // with a screen of their own
+		s.set(func(s *service) {
+			s.status = computer.Status{State: computer.On, Place: "jp-tokyo", Since: "2027-01-01T12:00:00Z", Other: computer.Uses}
+		})
+	})
 	test := httptest.NewServer(happens)
 	defer test.Close()
 	c := exec.Command("node", "walk.mjs", address, test.URL)

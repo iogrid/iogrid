@@ -1,8 +1,10 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,9 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"github.com/iogrid/iogrid/vpn/account"
+	"github.com/iogrid/iogrid/vpn/computer"
 )
 
 // What the installer needs. It runs as the system, where nobody sits: what belongs to a person is done as that person.
@@ -36,29 +41,72 @@ func End() error {
 }
 
 // EndAll ends the switch of everybody who is signed in.
-func EndAll() error { return everybody(20*time.Second, "end") }
+func EndAll() error {
+	_, err := everybody(20*time.Second, "end")
+	return err
+}
 
 // SignAll begins it for everybody who is signed in, as their next sign-in would.
-func SignAll() error { return everybody(0, "--sign") }
+func SignAll() error {
+	_, err := everybody(0, "--sign")
+	return err
+}
 
-// Leave ends it everywhere and takes away what it has kept for anybody.
+// Leave ends it everywhere, takes this computer out of the account of whoever is signed in to Windows, and takes away what it
+// has kept for anybody. The service still runs.
 func Leave() error {
-	return errors.Join(EndAll(), forgetPeople())
+	err := EndAll()
+	endVPN() // then the way to our server is the one of this computer
+	people, err2 := everybody(25*time.Second, "take-out")
+	isOut := map[string]bool{}
+	for _, p := range people {
+		isOut[p.who] = p.isDone
+		if !p.isDone {
+			tellAt(p.session, account.StillIn.Error())
+		}
+	}
+	return errors.Join(err, err2, forgetPeople(isOut))
+}
+
+// TakeOut takes this computer out of the account of this person.
+func TakeOut() error {
+	a, err := account.Mine(computer.Client{Socket: computer.Socket})
+	if err != nil {
+		return err
+	}
+	return a.TakeOut(context.Background(), "")
+}
+
+func endVPN() {
+	ctx, done := context.WithTimeout(context.Background(), 10*time.Second)
+	defer done()
+	c := computer.Client{Socket: computer.Socket}
+	for s, err := c.Off(ctx); err == nil && s.State != computer.Off && s.State != computer.Failed; s, err = c.Status(ctx) {
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// person is somebody who is signed in to Windows, and whether this program has done for them what it was told.
+type person struct {
+	session uint32
+	who     string
+	isDone  bool
 }
 
 // everybody starts this program once for each person who is signed in, as that person, and waits so long until all have ended.
-func everybody(wait time.Duration, word string) error {
+func everybody(wait time.Duration, word string) ([]person, error) {
 	self, err := os.Executable()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var first *windows.WTS_SESSION_INFO
 	var n uint32
 	if err := windows.WTSEnumerateSessions(0, 0, 1, &first, &n); err != nil {
-		return err
+		return nil, err
 	}
 	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(first)))
-	var all []windows.Handle
+	var people []person
+	var all []windows.Handle // one for each of them, 0 where it did not start
 	var errs []error
 	for _, s := range unsafe.Slice(first, n) {
 		var t windows.Token
@@ -67,25 +115,49 @@ func everybody(wait time.Duration, word string) error {
 			continue // nobody is signed in there
 		}
 		if err == nil {
-			var p windows.Handle
-			p, err = as(t, self, word)
+			p := person{session: s.SessionID}
+			if user, err := t.GetTokenUser(); err == nil {
+				p.who = user.User.Sid.String()
+			}
+			var h windows.Handle
+			h, err = as(t, self, word)
 			_ = t.Close()
-			all = append(all, p)
+			people, all = append(people, p), append(all, h)
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("session %d: %w", s.SessionID, err))
 		}
 	}
 	until := time.Now().Add(wait)
-	for _, p := range all {
-		if p != 0 {
-			if wait > 0 {
-				_, _ = windows.WaitForSingleObject(p, uint32(max(time.Until(until), 0)/time.Millisecond))
-			}
-			_ = windows.CloseHandle(p)
+	for i, h := range all {
+		if h == 0 {
+			continue
 		}
+		if wait > 0 {
+			code := uint32(1)
+			if what, _ := windows.WaitForSingleObject(h, uint32(max(time.Until(until), 0)/time.Millisecond)); what == windows.WAIT_OBJECT_0 {
+				_ = windows.GetExitCodeProcess(h, &code)
+			}
+			people[i].isDone = code == 0
+		}
+		_ = windows.CloseHandle(h)
 	}
-	return errors.Join(errs...)
+	return people, errors.Join(errs...)
+}
+
+var wtsSendMessage = windows.NewLazySystemDLL("wtsapi32.dll").NewProc("WTSSendMessageW")
+
+// tellAt shows a sentence on somebody's screen and does not wait until they have read it.
+func tellAt(session uint32, words string) {
+	const isInformation = 0x40
+	title, err := windows.UTF16FromString("ioGrid VPN")
+	said, err2 := windows.UTF16FromString(words)
+	if err != nil || err2 != nil {
+		return
+	}
+	var answer uint32
+	_, _, _ = wtsSendMessage.Call(0, uintptr(session), uintptr(unsafe.Pointer(&title[0])), uintptr(2*len(title)),
+		uintptr(unsafe.Pointer(&said[0])), uintptr(2*len(said)), isInformation, 0, uintptr(unsafe.Pointer(&answer)), 0)
 }
 
 // as starts a program on the screen of somebody.
@@ -110,8 +182,8 @@ func as(who windows.Token, program, word string) (windows.Handle, error) {
 	return pi.Process, nil
 }
 
-// forgetPeople takes our folder out of the home of each account.
-func forgetPeople() error {
+// forgetPeople takes our folder out of the home of each account. isOut has those who are out of their account at ioGrid.
+func forgetPeople(isOut map[string]bool) error {
 	const list = `SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList`
 	k, err := registry.OpenKey(registry.LOCAL_MACHINE, list, registry.ENUMERATE_SUB_KEYS)
 	if err != nil {
@@ -137,7 +209,7 @@ func forgetPeople() error {
 			home, err = registry.ExpandString(home)
 		}
 		if err == nil {
-			err = forget(home)
+			err = forget(home, isOut[one])
 		}
 		if err != nil {
 			errs = append(errs, err)
@@ -146,8 +218,9 @@ func forgetPeople() error {
 	return errors.Join(errs...)
 }
 
-// forget never leaves this home: as the system we could take away anything, and a person can lead a folder elsewhere.
-func forget(home string) error {
+// forget never leaves this home: as the system we could take away anything, and a person can lead a folder elsewhere. Whoever
+// is not out of the account keeps the sign-in, which only they can read: with it their next sign-in here ends the old key.
+func forget(home string, isOut bool) error {
 	r, err := os.OpenRoot(home)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -157,10 +230,32 @@ func forget(home string) error {
 	}
 	defer func() { _ = r.Close() }()
 	for range 25 { // the browser of the window may still be ending
-		if err = r.RemoveAll(filepath.Join("AppData", "Local", ownFolder)); err == nil {
+		if err = takeFolder(r, filepath.Join("AppData", "Local", ownFolder), isOut); err == nil {
 			return nil
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
 	return err
+}
+
+func takeFolder(home *os.Root, folder string, isOut bool) error {
+	const session = "session"
+	at, err := home.Lstat(folder)
+	file, err2 := home.Lstat(filepath.Join(folder, session))
+	if isOut || err != nil || err2 != nil || !at.IsDir() || !file.Mode().IsRegular() {
+		return home.RemoveAll(folder)
+	}
+	r, err := home.OpenRoot(folder)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = r.Close() }()
+	all, err := fs.ReadDir(r.FS(), ".")
+	errs := []error{err}
+	for _, one := range all {
+		if one.Name() != session {
+			errs = append(errs, r.RemoveAll(one.Name()))
+		}
+	}
+	return errors.Join(errs...)
 }

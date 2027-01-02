@@ -35,6 +35,8 @@ func (c Computer) signIn(w http.ResponseWriter, r *http.Request) {
 			c.Account.ChangeEmail()
 		case "look":
 			_ = c.Account.Look(ctx)
+		case "take":
+			_ = c.Account.Take(ctx)
 		case "sign-out":
 			_ = c.Account.SignOut(ctx)
 		default:

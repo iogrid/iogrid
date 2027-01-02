@@ -59,6 +59,10 @@ const states = {
   'stopped-account': { status: { ...at, state: 'failed', reason: 'account_frozen' }, account: { ...signed, problem: 'account_frozen' } },
   'no-key-offline': { status: out(), account: { ...signed, available: '', problem: 'offline' } },
   'no-key-later': { status: out('signed_out'), account: { ...signed, problem: 'Too many tries. Wait an hour.' } },
+  'used': { status: { ...out(), state: 'on', since: ago(61), other: 'uses' } },
+  'used-offline': { status: { ...out(), state: 'on', since: ago(61), other: 'uses' }, account: { ...signed, problem: 'offline' } },
+  'used-sign-in': { status: { ...out(), state: 'on', since: ago(61), other: 'uses' }, account: asks },
+  'somebody-sits': { status: { ...at, signed_in: false, other: 'sits' } },
   'account': { status: at, act: open('#to-account') },
   'account-gift': { status: { ...at, available: '0' }, account: more, act: open('#to-account') },
   'account-leave': { status: at, act: async (p) => { await p.click('#to-account'); await p.click('#leave') } },
@@ -222,6 +226,16 @@ check('signed out on another device', await titled('Sign in') && await wrong_('T
 await signIn()
 await page.keyboard.type('123456')
 await titled('Where to?')
+await fetch(test + '/somebody-else')
+const inUse = 'Somebody else uses the VPN of this computer now'
+check('somebody else uses it: the page says so, and nothing of theirs', await titled(inUse) && await page.locator('#switch').isHidden() && await page.locator('#safe').isHidden() &&
+  await page.textContent('#timer') === '' && await page.textContent('#choice-name') !== 'Tokyo' && await page.getByRole('status').textContent() === inUse, await page.getByRole('status').textContent())
+await page.click('#choice')
+await page.locator('#list .row', { hasText: 'Tokyo' }).last().click()
+check('a place is only picked', await page.textContent('#choice-name') === 'Tokyo' && await titled(inUse))
+await page.focus('#take')
+await page.keyboard.press('Enter')
+check('a press takes it, and then the switch is there', await titled('Where to?') && await has('switch') && await page.locator('#take').isHidden())
 await page.keyboard.press('Tab')
 await page.keyboard.press('Tab')
 await page.keyboard.press('Enter')

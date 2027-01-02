@@ -149,15 +149,21 @@ state() { echo "$(field state) $(field reason)"; }
 email=somebody@example.org session=/root/.local/state/iogrid-vpn/session
 sign_in() { printf '%s\n' "$@" | iogrid-vpn sign-in >build/signin.txt 2>&1; }
 so() { curl -fs -m 5 -o /dev/null "$IOGRID_VPN_SERVER/trial/$1"; }
+devices() { curl -fs -m 5 "$IOGRID_VPN_SERVER/trial/devices"; }
+as_me() { runuser -u $me -- env HOME=/home/$me iogrid-vpn "$@"; }
+ask_played() { # the service asks the one who plays our server, until it is installed again
+  local file
+  for file in /etc/systemd/system/iogrid-vpn.service /etc/init.d/iogrid-vpn; do
+    [ ! -e $file ] || sed -i "s|=serve\$|=\"serve --server http://$played\"|; s|iogrid-vpn serve\$|& --server http://$played|" $file
+  done
+  if systemd; then systemctl daemon-reload; systemctl restart iogrid-vpn; else rc-service iogrid-vpn restart; fi
+  sleep 2; until_ off
+}
 # The service asks past the tunnel, at the card of the network, so the one who plays our server is there.
 played=$(ip -4 -o addr show "$card" | awk '{sub("/.*", "", $4); print $4; exit}'):8790
 export IOGRID_VPN_SERVER=http://$played # for the command
 "build/standin-$kind" "$played" >build/standin.txt 2>&1 & plays=$!
-for file in /etc/systemd/system/iogrid-vpn.service /etc/init.d/iogrid-vpn; do
-  [ ! -e $file ] || sed -i "s|=serve\$|=\"serve --server http://$played\"|; s|iogrid-vpn serve\$|& --server http://$played|" $file
-done
-if systemd; then systemctl daemon-reload; systemctl restart iogrid-vpn; else rc-service iogrid-vpn restart; fi
-sleep 2; until_ off
+ask_played
 iogrid-vpn on; check "nobody is signed in: it does not go on, and says so" is "$? $(state)" "1 failed signed_out"
 sign_in somebody $email 000000 "" 123456; rc=$?; cat build/signin.txt; echo
 check "a wrong address and a wrong code have their sentence" is "$(grep -c -e 'not an email address' -e 'That is not the code' build/signin.txt)" 2
@@ -166,8 +172,9 @@ check "nobody else reads the key" is "$(stat -c '%U %a' /var/lib/iogrid-vpn /var
 check "nor the sign-in" is "$(stat -c '%U %a' "$(dirname $session)" $session | tr '\n' ' ')" "root 700 root 600 "
 if said | grep -e iog_ -e renews- -e opens- -e $email; then false; fi; check "and the log has none of it" is $? 0
 usermod -aG iogrid-vpn $me
-check "another account is not signed in by that" grep -q '"signed_in":false' <(runuser -u $me -- iogrid-vpn status --json)
-runuser -u $me -- iogrid-vpn on; check "and does not use it" is $? 1
+check "another account is not signed in by that, and hears that somebody else is" grep -q '"signed_in":false,.*"other":"uses"' <(as_me status --json)
+as_me status; check "also in words" is $? 0
+as_me on; check "and does not use it" is $? 1
 gpasswd -d $me iogrid-vpn >/dev/null
 so used-up; iogrid-vpn on; check "the GRID is used up: it says so, and does not go on" is "$? $(state) $(field signed_in)" "1 failed balance_empty true"
 so given; so signed-out; iogrid-vpn on; check "signed out on another device: it says so, and goes on with nothing else" is "$? $(state) $(field signed_in)" "1 failed signed_out false"
@@ -175,8 +182,17 @@ sign_in $email 123456; check "signed in again" is "$? $(field signed_in)" "0 tru
 if systemd; then systemctl restart iogrid-vpn; else rc-service iogrid-vpn restart; fi
 sleep 2; until_ off; check "the service starts anew: still, and off" is "$(field state) $(field signed_in)" "off true"
 iogrid-vpn sign-out; check "signed out, and nothing of it is left" is "$? $(field signed_in) $(ls $session 2>/dev/null)" "0 false "
+mine=/home/$me/.local/state/iogrid-vpn/session
+usermod -aG iogrid-vpn $me
+printf '%s\n' $email 123456 | as_me sign-in >build/signin.txt 2>&1; check "another account signs in for itself" is "$? $(devices) $(stat -c %U $mine)" "0 1 $me"
+iogrid-vpn uninstall; check "uninstalled by root: this computer is out of their account too" is "$? $(devices) $(ls $mine 2>/dev/null)" "0 0 "
+"build/iogrid-vpn-$kind" install; hash -r; ask_played
+printf '%s\n' $email 123456 | as_me sign-in >build/signin.txt 2>&1; check "installed and signed in again" is "$? $(devices)" "0 1"
 kill $plays; wait $plays 2>/dev/null
-"build/iogrid-vpn-$kind" install; until_ off; check "the service asks our real server again" test "$(pgrep -fc 'iogrid-vpn serve$')" != 0
+iogrid-vpn uninstall >build/gone.txt 2>&1; rc=$?; cat build/gone.txt
+check "uninstalled while our server is away: it says what is left, and keeps the sign-in for the next time" is "$rc $(grep -c 'still in the ioGrid account' build/gone.txt) $(stat -c %U $mine)" "0 1 $me"
+rm -r "$(dirname $mine)"; gpasswd -d $me iogrid-vpn >/dev/null
+"build/iogrid-vpn-$kind" install; hash -r; until_ off; check "the service asks our real server again" test "$(pgrep -fc 'iogrid-vpn serve$')" != 0
 network >build/signin-after.txt; check "nothing of the network has changed by that" diff build/before.txt build/signin-after.txt
 if [ -z "${SIGN_IN:-}" ]; then
   iogrid-vpn uninstall; check "uninstalled, and nothing is left" is "$? $(ls -A /var/lib/iogrid-vpn 2>/dev/null)" "0 "

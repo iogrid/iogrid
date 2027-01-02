@@ -69,7 +69,22 @@ func state(t *testing.T, panel http.Handler, order string) (s account.State) {
 	return s
 }
 
-const somebody = `{"do":"code","email":"somebody@example.org"}`
+const (
+	somebody = `{"do":"code","email":"somebody@example.org"}`
+	digits   = `{"do":"use","code":"` + standin.Digits + `"}`
+)
+
+func lineOf(t *testing.T, a *agent, id string) entry {
+	t.Helper()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	all := a.menu()
+	i := slices.IndexFunc(all, func(e entry) bool { return e.id == id })
+	if i < 0 {
+		t.Fatal("no line ", id)
+	}
+	return all[i]
+}
 
 func TestThePageSignsSomebodyIn(t *testing.T) {
 	s := &service{status: computer.Status{State: computer.Off}}
@@ -91,7 +106,7 @@ func TestThePageSignsSomebodyIn(t *testing.T) {
 	if now := state(t, panel, `{"do":"use","code":"999999"}`); now.Step != account.Code || now.Wrong == "" {
 		t.Errorf("%+v", now)
 	}
-	now := state(t, panel, `{"do":"use","code":"`+standin.Digits+`"}`)
+	now := state(t, panel, digits)
 	if at, _ := s.Status(t.Context()); now.Step != account.In || now.Available != "2000000000" || !at.SignedIn {
 		t.Errorf("%+v %+v", now, at)
 	}
@@ -124,16 +139,7 @@ func TestTheMenuOfSomebodyWhoIsNotSignedIn(t *testing.T) {
 	opened, told := 0, []string{}
 	a.window = func(string) bool { opened++; return true }
 	a.tell = func(title, words string) { told = append(told, title+". "+words) }
-	line := func(id string) entry {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		all := a.menu()
-		i := slices.IndexFunc(all, func(e entry) bool { return e.id == id })
-		if i < 0 {
-			t.Fatal("no line ", id)
-		}
-		return all[i]
-	}
+	line := func(id string) entry { t.Helper(); return lineOf(t, a, id) }
 
 	a.ask(t.Context())
 	if on := line("on"); on.words != "Sign in" {
@@ -153,7 +159,7 @@ func TestTheMenuOfSomebodyWhoIsNotSignedIn(t *testing.T) {
 	s.set(func(s *service) { s.status.PaidUntil = "" })
 
 	state(t, a.door.panel, somebody)
-	state(t, a.door.panel, `{"do":"use","code":"`+standin.Digits+`"}`)
+	state(t, a.door.panel, digits)
 	a.ask(t.Context())
 	if line("on").words != "Switch on" {
 		t.Error(line("on").words)
@@ -181,5 +187,67 @@ func TestTheMenuOfSomebodyWhoIsNotSignedIn(t *testing.T) {
 	a.ask(t.Context())
 	if !slices.Equal(told, []string{"The VPN is off. Your GRID is used up."}) {
 		t.Errorf("%q", told)
+	}
+}
+
+// Two people are signed in to this computer, each with a screen, and the other one has taken the VPN. This one hears it once,
+// takes nothing back by itself, and can with a press.
+func TestSomebodyElseUsesIt(t *testing.T) {
+	s := &service{status: computer.Status{State: computer.Off}}
+	c, ours := withAccount(t, s)
+	a := newAgent(c, filepath.Join(t.TempDir(), "places"))
+	opened, hasStopped, told := 0, false, []string{}
+	a.window = func(string) bool { opened++; return true }
+	a.stop = func() { hasStopped = true }
+	a.tell = func(title, words string) { told = append(told, title+". "+words) }
+	line := func(id string) entry { t.Helper(); return lineOf(t, a, id) }
+	state(t, a.door.panel, somebody)
+	state(t, a.door.panel, digits)
+	a.ask(t.Context())
+	line("on").do()
+	if !a.isOn || !slices.Equal(a.last, []string{"gb-london"}) || len(told) > 0 {
+		t.Fatal(a.isOn, a.last, told)
+	}
+
+	theirs := computer.Status{State: computer.On, Place: "jp-tokyo", Since: "2027-01-01T12:00:00Z", Other: computer.Uses}
+	s.set(func(s *service) { s.status, s.lines = theirs, nil })
+	a.ask(t.Context())
+	a.ask(t.Context())
+	if !slices.Equal(told, []string{"Somebody else uses the VPN of this computer now. Yours has gone off."}) {
+		t.Errorf("%q", told)
+	}
+	if now := SignOf(a.status); now.shape != empty || !strings.Contains(now.Words, "somebody else") {
+		t.Errorf("%+v", now)
+	}
+	if line("state").words != inUse || line("on").words != "Use it yourself" || line("quit").words != "Quit" || !slices.Equal(a.last, []string{"gb-london"}) {
+		t.Error(line("state").words, line("on").words, line("quit").words, a.last)
+	}
+	line("on").do()
+	line("place gb-london").do()
+	if opened != 2 || len(ours.Devices) != 1 || strings.Contains(strings.Join(s.lines, ""), `"on"`) {
+		t.Error(opened, len(ours.Devices), s.lines)
+	}
+	// A menu from before that is still open: it changes nothing either, and shows where one can.
+	a.order("on", "gb-london")
+	if now, _ := s.Status(t.Context()); opened != 3 || now != theirs {
+		t.Errorf("%d %+v", opened, now)
+	}
+	if a.quit(); !hasStopped || s.heard(`{"do":"off"}`) > 0 {
+		t.Error("whoever quits leaves the VPN of the other one alone: ", hasStopped, s.lines)
+	}
+
+	now := state(t, a.door.panel, `{"do":"take"}`)
+	if at, _ := s.Status(t.Context()); now.Step != account.In || now.Problem != "" || !at.SignedIn || at.Other != "" || len(ours.Devices) != 1 {
+		t.Errorf("%+v %+v %v", now, at, ours.Devices)
+	}
+	a.ask(t.Context())
+	if line("on").words != "Switch on" {
+		t.Error(line("on").words)
+	}
+
+	// An administrator is not refused. He hears the same as everybody else who is not at the screen.
+	a.take(a.number(), &computer.Status{State: computer.On, SignedIn: true, Other: computer.Sits}, "")
+	if a.status != nil || a.why != computer.NotAllowed || a.isOn || len(told) != 1 {
+		t.Errorf("%+v %q %v %q", a.status, a.why, a.isOn, told)
 	}
 }

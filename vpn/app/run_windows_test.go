@@ -363,13 +363,32 @@ func TestForgetStaysInThatHome(t *testing.T) {
 		}
 		return names
 	}
+	// Whoever is still in the account keeps the sign-in, and nothing else.
+	session := filepath.Join(local, ownFolder, "session")
+	if err := errors.Join(os.WriteFile(session, []byte("sealed"), 0o600), os.WriteFile(filepath.Join(local, ownFolder, "places"), nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
 	link(filepath.Join(local, ownFolder, "WebView2", "elsewhere"))
-	if err := forget(home); err != nil || len(left()) != 0 {
+	err := forget(home, false)
+	all, _ := os.ReadDir(filepath.Dir(session))
+	if is, _ := os.ReadFile(session); err != nil || len(all) != 1 || string(is) != "sealed" {
+		t.Errorf("the sign-in does not stay alone: %v %q %v", all, is, err)
+	}
+	if err := errors.Join(forget(home, true), os.MkdirAll(filepath.Join(local, ownFolder, "WebView2"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	link(filepath.Join(local, ownFolder, "WebView2", "elsewhere"))
+	if err := forget(home, false); err != nil || len(left()) != 0 {
 		t.Error("a link inside: ", left(), err)
 	}
-	link(filepath.Join(local, ownFolder))
-	if err := forget(home); err != nil || len(left()) != 0 {
-		t.Error("the folder is a link: ", left(), err)
+	for _, isOut := range []bool{true, false} {
+		link(filepath.Join(local, ownFolder))
+		if err := errors.Join(os.WriteFile(filepath.Join(other, "session"), nil, 0o600), forget(home, isOut)); err != nil || len(left()) != 0 {
+			t.Error("the folder is a link: ", left(), err)
+		}
+		if _, err := os.Stat(filepath.Join(other, "session")); err != nil {
+			t.Error("it has gone through the link: ", err)
+		}
 	}
 	if err := os.Remove(local); err != nil {
 		t.Fatal(err)
@@ -378,14 +397,14 @@ func TestForgetStaysInThatHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	link(local)
-	_ = forget(home) // an error is fine, going there is not
+	_ = forget(home, false) // an error is fine, going there is not
 	if _, err := os.Stat(filepath.Join(other, ownFolder)); err != nil {
 		t.Error("it has gone out of that home")
 	}
 	if _, err := os.Stat(keep); err != nil {
 		t.Error("it has taken something else away")
 	}
-	if err := forget(filepath.Join(home, "nobody")); err != nil {
+	if err := forget(filepath.Join(home, "nobody"), false); err != nil {
 		t.Error("a home that is not there: ", err)
 	}
 }

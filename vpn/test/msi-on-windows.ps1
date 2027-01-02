@@ -33,10 +33,14 @@ function NothingLeft {
     -not (Get-NetAdapter -IncludeHidden -Name 'ioGrid VPN' -ErrorAction SilentlyContinue)
 }
 $goes = $(if ($env:SIGN_IN) { 'on' } else { 'off' })
-# The sign-in goes with the package, so each time it is a new one.
+# The sign-in goes with the package, so each time it is a new one. Where somebody sits at the screen, nobody signs in for them.
+$sits = $false
 function On_ {
     if ($goes -eq 'off') { Say 'NOT RUN with the VPN on: SIGN_IN is not set'; return }
-    Show (Typed $email, '123456')
+    if ($sits) {
+        Set-Content "$dir\typed.txt" $email, '123456' -Encoding Ascii
+        Show (AtScreen 'person' "`"$vpn`" sign-in < $dir\typed.txt" 60).lines
+    } else { Show (Typed $email, '123456') }
     Show (& $vpn on 2>&1)
     Check 'on' (Until 'on' 60)
 }
@@ -180,6 +184,7 @@ $word = People
 Add-LocalGroupMember -SID 'S-1-5-32-544' -Member person
 Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name ConsentPromptBehaviorAdmin -Value 0
 if (-not (SignIn 'person' $word)) { Write-Output "WRONG nobody could be signed in at the screen: $((& query.exe session 2>&1) -join ' | ')"; Write-Output 'ENDED'; return }
+$sits = $true
 Start-Sleep 30 # the desktop of a new account
 Copy-Item $newer "$dir\warning.msi"
 Stage 'msi-warning' 150 "$dir\warning.msi"
@@ -202,6 +207,7 @@ Check "the newer one, and the VPN is $goes again at the same place" ((Version_) 
 Stage 'msi-away' 400 $newer
 Check 'nothing is left' (NothingLeft)
 Check 'nothing is left in the home of the person' (-not (Test-Path "$env:SystemDrive\Users\person\AppData\Local\ioGrid VPN"))
+Check 'nor in the account' ((Devices $env:IOGRID_VPN_SERVER) -eq '0')
 Check 'the older one once more' ((Msi /i $old) -eq 0)
 On_
 Stage 'line' 300
