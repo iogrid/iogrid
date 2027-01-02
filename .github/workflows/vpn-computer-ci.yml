@@ -6,7 +6,11 @@ name: vpn-computer-ci
 # vpn/test/on-a-mac.sh, runs on a Mac of ioGrid. That of the container is here, and uses a part of the free amount.
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      real:
+        description: a version whose packages people can download, as 0.1.25. Then only "one app of a Mac grows and goes" runs, with them
+        default: ""
 
 permissions:
   contents: read
@@ -18,6 +22,7 @@ concurrency:
 jobs:
   service:
     name: the service and the switch, for every system
+    if: ${{ !inputs.real }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -50,6 +55,7 @@ jobs:
 
   container:
     name: the container, in Docker and Podman, against the live VPN (${{ matrix.system }})
+    if: ${{ !inputs.real }}
     strategy:
       fail-fast: false
       matrix:
@@ -83,6 +89,7 @@ jobs:
 
   mac:
     name: the menu and the package of a Mac
+    if: ${{ !inputs.real }}
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
@@ -112,14 +119,18 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/install-protoc
+        if: ${{ !inputs.real }}
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        if: ${{ !inputs.real }}
         with:
           go-version-file: vpn/go.mod
           cache-dependency-path: vpn/go.sum
       # By hand, before a release: with a test account of ours, the VPN is on while the whole ioGrid comes, and this Mac joins
-      # an account. Without them the trial says what it has not tried.
+      # an account. Without them the trial says what it has not tried. With the packages that people download:
+      #   gh workflow run vpn-computer-ci.yml --ref <branch> -f real=0.1.25
       - name: The trial
         env:
+          REAL: ${{ inputs.real }}
           MAC_TRIAL_SIGN_IN: ${{ github.event_name == 'workflow_dispatch' && secrets.MAC_TRIAL_SIGN_IN || '' }}
           MAC_TRIAL_TOKEN: ${{ github.event_name == 'workflow_dispatch' && secrets.MAC_TRIAL_TOKEN || '' }}
         run: |
@@ -131,6 +142,7 @@ jobs:
 
   mac-wrong-packages:
     name: wrong packages on a Mac
+    if: ${{ !inputs.real }}
     runs-on: macos-latest
     timeout-minutes: 25
     steps:

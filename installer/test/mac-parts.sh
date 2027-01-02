@@ -4,8 +4,12 @@
 # program as the app, with the same words. Only on a Mac that can be thrown away, and sudo may not ask.
 #
 #   mac-parts.sh [a version whose packages people have]
+#   REAL=0.1.25 mac-parts.sh [the version before]
 #
-# It needs Xcode and Go, and Rust unless IOGRIDD_ARM64 and IOGRIDD_AMD64 are the iogridd of this tree, with their whole paths.
+# With REAL it makes nothing, and nobody stands in for Apple or for our servers: these are the packages of that version that
+# people download. Then it also looks at what macOS says of them, and how often the window comes when 0.1.24 had the VPN on.
+#
+# Without REAL it needs Xcode and Go, and Rust unless IOGRIDD_ARM64 and IOGRIDD_AMD64 are the iogridd of this tree, with their whole paths.
 # Apple signs nothing for a trial. So the programs here fetch from this Mac itself, and Apple's part of the proof is answered
 # by a folder of this test. What macOS itself says of a package is tried in mac-wrong-packages.sh.
 #
@@ -14,8 +18,15 @@
 #   TOKEN     a file with {"token":"…"}, a pairing token for an account of a trial: this Mac joins it
 # shellcheck disable=SC2024 # what root says goes into files of whoever runs this
 set -euo pipefail
+# The program names the account of this Mac. Everybody can read this log.
+if [ -z "${HIDDEN:-}" ]; then
+    HIDDEN=1 bash "$0" "$@" 2>&1 | perl -pe '$|=1; s/[\w.+-]+@[\w-]+(\.[\w-]+)+/<address>/g' || exit 1
+    exit 0
+fi
 cd "$(dirname "$0")/../.."
 published=${1:-0.1.24}
+real=${REAL:-}
+[[ -z $real || $real =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "REAL is a version, as 0.1.25"; exit 2; }
 made=$PWD/build/parts
 P=/Library/PrivilegedHelperTools/io.iogrid.vpn
 folder="/Library/Application Support/iogrid-vpn"
@@ -69,7 +80,30 @@ sign() { launchctl print "gui/$number/io.iogrid.statusbar" 2>/dev/null | awk '$1
 sign_runs() { [ -n "$(sign)" ]; }
 big_pid() { sudo launchctl print system/org.iogrid.daemon | awk '$1 == "pid" { print $3; exit }'; }
 known() { sudo launchctl print "system/$1" >/dev/null 2>&1; }
-put() { sudo installer -pkg "$1" -target / >/dev/null || { tail -n 60 /var/log/install.log; exit 1; }; }
+ends() { # <why it cannot go on>
+    echo "WRONG $1"
+    echo "== it ends here, $((bad + 1)) WRONG"
+    exit 1
+}
+put() { sudo installer -pkg "$1" -target / >/dev/null || { tail -n 60 /var/log/install.log; ends "macOS does not install $1"; }; }
+get() { # <file> <version> <package>
+    curl -fsSL --retry 3 -o "$made/$1" "https://releases.iogrid.org/v$2/$3" || ends "$3 of $2 does not come"
+}
+# What macOS says, as it is. Where that question is switched off, it says yes to everything and names no source.
+macos_likes() { # <command...>
+    local said code=0
+    said=$("$@" 2>&1) || code=$?
+    printf '$ %s\n%s\n' "$*" "$said"
+    [ "$code" = 0 ] && { [ "$1" = codesign ] || grep -qx 'source=Notarized Developer ID' <<<"$said"; }
+}
+vpn_says() {
+    "$P" status --json 2>/dev/null | /usr/bin/python3 -I -c '
+import json, sys
+a = json.load(sys.stdin)
+print(*(f"{k}={a[k]}" for k in ("version", "state", "reason", "signed_in", "was_on") if k in a))' 2>/dev/null || echo "no answer"
+}
+vpn_was_on() { [ "$(vpn_says)" = "version=$version state=off reason=signed_out signed_in=False was_on=True" ]; }
+windows() { grep -c comes "$made/windows.seen" || true; }
 # Everything of ioGrid, wherever it is.
 left() {
     sudo find /Library /usr/local /private/var/log /private/var/run /private/var/iogrid /private/etc /Applications "$HOME/Library" \
@@ -131,73 +165,153 @@ faults() {
 part "make it"
 rm -rf "$made"
 mkdir -p "$made/kit" "$made/www/api/v1/earn"
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' daemon/Cargo.toml | head -n 1)
-for kind in arm64:aarch64 amd64:x86_64; do
-    arch=${kind%:*}
-    target=${kind#*:}-apple-darwin
-    name=IOGRIDD_$(echo "$arch" | tr '[:lower:]' '[:upper:]')
-    its=${!name:-}
-    if [ -z "$its" ]; then
-        (cd daemon && rustup target add "$target" && cargo build --release --locked --target "$target" -p iogrid-core)
-        its=daemon/target/$target/release/iogridd
-    fi
-    cp "$its" "$made/iogridd-$arch"
-    codesign -f -s - -i org.iogrid.daemon "$made/iogridd-$arch"
-done
 # What macOS says of a package that is ours, with our number at Apple.
-curl -fsSL --retry 3 -o "$made/published.pkg" "https://releases.iogrid.org/v$published/iogrid.pkg"
+get published.pkg "$published" iogrid.pkg
+get published-vpn.pkg "$published" iogrid-vpn.pkg
 pkgutil --check-signature "$made/published.pkg" >"$made/kit/says"
 team=$(sed -n 's/.*1\. Developer ID Installer: .* (\([A-Z0-9]*\))$/\1/p' "$made/kit/says")
 check "the package that people have is signed" [ -n "$team" ]
-cat >"$made/kit/pkgutil" <<'EOF'
+small=$made/small.pkg
+if [ -n "$real" ]; then
+    version=$real
+    get small.pkg "$real" iogrid-vpn.pkg
+    get whole.pkg "$real" iogrid.pkg
+    # It says each time that a window of the app comes to the screen. The panel under the sign and a question are smaller.
+    cat >"$made/windows.swift" <<'EOF'
+import AppKit
+
+var there: Set<Int> = []
+while true {
+    var now: Set<Int> = []
+    for one in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [] {
+        guard let id = one[kCGWindowNumber as String] as? Int, let owner = one[kCGWindowOwnerPID as String] as? Int,
+              NSRunningApplication(processIdentifier: pid_t(owner))?.bundleIdentifier == "org.iogrid.statusbar",
+              let place = one[kCGWindowBounds as String] as? [String: Any], let width = place["Width"] as? Double, width >= 700
+        else { continue }
+        now.insert(id)
+        if !there.contains(id) {
+            FileHandle.standardOutput.write(Data("window \(id) of process \(owner) comes, \(Int(width)) wide, \(Date())\n".utf8))
+        }
+    }
+    there = now
+    usleep(100_000)
+}
+EOF
+    swiftc "$made/windows.swift" -o "$made/windows"
+else
+    version=$(sed -n 's/^version = "\(.*\)"/\1/p' daemon/Cargo.toml | head -n 1)
+    for kind in arm64:aarch64 amd64:x86_64; do
+        arch=${kind%:*}
+        target=${kind#*:}-apple-darwin
+        name=IOGRIDD_$(echo "$arch" | tr '[:lower:]' '[:upper:]')
+        its=${!name:-}
+        if [ -z "$its" ]; then
+            (cd daemon && rustup target add "$target" && cargo build --release --locked --target "$target" -p iogrid-core)
+            its=daemon/target/$target/release/iogridd
+        fi
+        cp "$its" "$made/iogridd-$arch"
+        codesign -f -s - -i org.iogrid.daemon "$made/iogridd-$arch"
+    done
+    cat >"$made/kit/pkgutil" <<'EOF'
 #!/bin/sh
 case $1 in --check-signature) exec cat "$(dirname "$0")/says" ;; esac
 exec /usr/sbin/pkgutil "$@"
 EOF
-cat >"$made/kit/spctl" <<'EOF'
+    cat >"$made/kit/spctl" <<'EOF'
 #!/bin/sh
 echo "$5: accepted"
 echo "source=Notarized Developer ID"
 EOF
-cat >"$made/kit/codesign" <<'EOF'
+    cat >"$made/kit/codesign" <<'EOF'
 #!/bin/sh
 # The name that is asked for, without Apple and the team behind it.
 name=$(echo "$3" | sed 's/^-R=\(identifier "[^"]*"\).*/\1/')
 exec /usr/bin/codesign --verify --strict "-R=$name" "$4"
 EOF
-chmod 755 "$made"/kit/{pkgutil,spctl,codesign}
-its=github.com/iogrid/iogrid/vpn
-for arch in arm64 amd64; do
-    (cd vpn && GOWORK=off CGO_ENABLED=0 GOARCH=$arch go build -trimpath -o "$made/vpn-$arch" \
-        -ldflags "-X main.version=$version -X $its/computer.team=$team -X $its/computer.kit=$made/kit \
-        -X $its/computer.versions=http://$here -X $its/earn.Service=http://$here" ./cmd/iogrid-vpn)
-    codesign -f -s - -i io.iogrid.vpn "$made/vpn-$arch"
-done
-make -C installer/macos programs VERSION="$version" ARM64="$made/iogridd-arm64" AMD64="$made/iogridd-amd64"
-# The signature of the app is not Apple's either.
-mkdir "$made/mac"
-tar -xzf installer/macos/dist/Mac.tar.gz -C "$made/mac"
-codesign -f -s - "$made/mac/iogridd.app"
-COPYFILE_DISABLE=1 tar --format ustar --no-xattrs -czf installer/macos/dist/Mac.tar.gz -C "$made/mac" iogridd iogridd.app
-none=$(printf '0%.0s' {1..40})
-make -C installer/macos/vpn program package VERSION="$version" COMMIT="$none" ARM64="$made/vpn-arm64" AMD64="$made/vpn-amd64"
-# As we publish it: without the VPN in it.
-make -C installer/macos package VERSION="$version" COMMIT="$none"
-small=$made/small.pkg
-cp installer/macos/vpn/dist/iogrid-vpn.pkg "$small"
-mkdir "$made/www/v$version"
-cp installer/macos/dist/iogrid.pkg "$made/www/v$version/"
-echo '{"open":["internet","models","programs","iphone","android"]}' >"$made/www/api/v1/earn/open"
-/usr/bin/python3 -I -m http.server 8765 --bind 127.0.0.1 --directory "$made/www" >"$made/asked" 2>&1 &
-server=$!
-trap 'kill "$server" 2>/dev/null || true' EXIT
+    chmod 755 "$made"/kit/{pkgutil,spctl,codesign}
+    its=github.com/iogrid/iogrid/vpn
+    for arch in arm64 amd64; do
+        (cd vpn && GOWORK=off CGO_ENABLED=0 GOARCH=$arch go build -trimpath -o "$made/vpn-$arch" \
+            -ldflags "-X main.version=$version -X $its/computer.team=$team -X $its/computer.kit=$made/kit \
+            -X $its/computer.versions=http://$here -X $its/earn.Service=http://$here" ./cmd/iogrid-vpn)
+        codesign -f -s - -i io.iogrid.vpn "$made/vpn-$arch"
+    done
+    make -C installer/macos programs VERSION="$version" ARM64="$made/iogridd-arm64" AMD64="$made/iogridd-amd64"
+    # The signature of the app is not Apple's either.
+    mkdir "$made/mac"
+    tar -xzf installer/macos/dist/Mac.tar.gz -C "$made/mac"
+    codesign -f -s - "$made/mac/iogridd.app"
+    COPYFILE_DISABLE=1 tar --format ustar --no-xattrs -czf installer/macos/dist/Mac.tar.gz -C "$made/mac" iogridd iogridd.app
+    none=$(printf '0%.0s' {1..40})
+    make -C installer/macos/vpn program package VERSION="$version" COMMIT="$none" ARM64="$made/vpn-arm64" AMD64="$made/vpn-amd64"
+    # As we publish it: without the VPN in it.
+    make -C installer/macos package VERSION="$version" COMMIT="$none"
+    cp installer/macos/vpn/dist/iogrid-vpn.pkg "$small"
+    mkdir "$made/www/v$version"
+    cp installer/macos/dist/iogrid.pkg "$made/www/v$version/"
+    echo '{"open":["internet","models","programs","iphone","android"]}' >"$made/www/api/v1/earn/open"
+    /usr/bin/python3 -I -m http.server 8765 --bind 127.0.0.1 --directory "$made/www" >"$made/asked" 2>&1 &
+    server=$!
+    trap 'kill "$server" 2>/dev/null || true' EXIT
+fi
 left >"$made/before"
 cat "$made/before"
+
+if [ -n "$real" ]; then
+    part "the VPN of before is on, and the new app comes over it"
+    put "$made/published-vpn.pkg"
+    check "the VPN of $published runs" soon vpn_runs off
+    check "and its sign" soon sign_runs
+    "$P" on >/dev/null || true
+    check "it is on, without an account" soon vpn_runs on
+    echo "      the VPN before: $(vpn_says)"
+    : >"$made/windows.seen"
+    "$made/windows" >"$made/windows.seen" &
+    watches=$!
+    trap 'kill "$watches" 2>/dev/null || true' EXIT
+    put "$small"
+    check "the window comes" soon grep -q comes "$made/windows.seen"
+    check "the VPN is off until somebody signs in, and says that it was on" soon vpn_was_on
+    echo "      the VPN after: $(vpn_says)"
+    sleep 45 # the app looks at this Mac every 20 seconds
+    check "the window has come once" is "$(windows)" 1
+    its_sign=$(sign)
+    launchctl kickstart -k "gui/$number/io.iogrid.statusbar"
+    sign_is_new() { sign_runs && not is "$(sign)" "$its_sign"; }
+    check "the app starts again, as at the next login" soon sign_is_new
+    sleep 30
+    check "and its window does not come again" is "$(windows)" 1
+    open "$app"
+    sleep 5
+    check "it does when somebody opens the app, so this trial sees windows" is "$(windows)" 2
+    cat "$made/windows.seen"
+    kill "$watches" || true
+    wait "$watches" 2>/dev/null || true
+
+    part "what macOS says of what people download"
+    # A Mac of GitHub may have that question switched off. People have it on.
+    sudo spctl --global-enable || true
+    check "macOS asks who has made a program" grep -q "assessments enabled" <<<"$(spctl --status 2>&1)"
+    check "the signature of the app" macos_likes codesign --verify --strict --verbose=2 "$app"
+    check "macOS starts the app" macos_likes spctl --assess --type execute --verbose=4 "$app"
+    check "macOS installs the package of the VPN" macos_likes spctl --assess --type install --verbose=4 "$small"
+    check "and that of the whole ioGrid" macos_likes spctl --assess --type install --verbose=4 "$made/whole.pkg"
+    icon=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist" || true)
+    echo "      its icon in Finder: ${icon:-none}"
+    check "the app names its icon" [ -n "$icon" ]
+    check "and the file is there" grep -q "Mac OS X icon" <<<"$(file "$app/Contents/Resources/${icon%.icns}.icns" | tee /dev/stderr)"
+
+    if answer=$(sudo "$P" parts remove --forget); then code=0; else code=$?; fi
+    echo "$answer"
+    check "all of it goes" is "$code" 0
+    sign_ends
+    left >"$made/after"
+    check "nothing is left" diff "$made/before" "$made/after"
+fi
 
 # The walk of somebody who has the version before: the new app comes over it, everything goes but the downloads, and the next one
 # finds them. The whole ioGrid of then cannot keep anything by itself.
 part "the version before, and the new app over it"
-curl -fsSL --retry 3 -o "$made/published-vpn.pkg" "https://releases.iogrid.org/v$published/iogrid-vpn.pkg"
 put "$made/published.pkg"
 put "$made/published-vpn.pkg"
 check "the whole ioGrid runs" soon known org.iogrid.daemon
@@ -283,7 +397,7 @@ if [ -n "${TOKEN:-}" ]; then
     check "this Mac is in the account" is "$code" 0
     check "and says so" soon holds 'a["account"] != "" and a["whole"]["connected"]'
 else skip "the way into an account: no TOKEN"; fi
-one=$(reads 'next((x["id"] for x in a["parts"] if not x["cannot"] and x["id"] != "internet"), "")')
+one=$(reads 'next((x["id"] for x in a["parts"] if x["open"] and not x["cannot"] and x["id"] != "internet"), "")')
 if [ -n "$one" ]; then
     check "$one is not switched on unread" refuses read_first "$P" parts on "$one"
     check "$one can be switched on" "$P" parts on "$one" --agreed
@@ -291,7 +405,19 @@ if [ -n "$one" ]; then
     check "$one can be switched off" "$P" parts off "$one"
     check "$one is off" soon holds "not p['$one']['on'] and not a['whole']['awaited']"
     check "off once more is no fault" "$P" parts off "$one"
-else skip "a part on and off: this Mac can have none"; fi
+else skip "a part on and off: this Mac can have none that is open today"; fi
+if [ -n "$real" ] && [ -z "$one" ] && [ -n "${TOKEN:-}" ]; then
+    # Then the half of it: whoever had the AI models on before this version can switch them off in the app.
+    sudo sed -i '' 's/^programs = false$/programs = true/' "$state/config.toml"
+    check "the settings have AI models on" sudo grep -q '^programs = true$' "$state/config.toml"
+    sudo launchctl kickstart -k system/org.iogrid.daemon
+    check "AI models that were on before are on" soon holds 'p["models"]["on"]'
+    check "the app switches them off" "$P" parts off models
+    check "they are off" soon holds 'not p["models"]["on"] and not a["whole"]["awaited"]'
+    if holds 'not p["internet"]["open"]'; then
+        check "a part that is not open yet is not switched on, and says so" refuses coming "$P" parts on internet --agreed
+    fi
+fi
 "$P" parts || true
 
 part "something took a day to come"
@@ -309,6 +435,7 @@ its_identity=$(identity)
 for what in iphone models; do
     check "the app can offer to keep $what, with its size" holds "40e6 < p['$what']['bytes'] < 60e6" sizes
 done
+check "these are all that can be kept: $keep" is "$(reads '",".join(p)' sizes)" "$keep"
 "$P" parts remove --keep iphone,everything 2>/dev/null && code=0 || code=$?
 check "a word that nobody knows changes nothing" is "$code $(reads 'a["whole"]["there"]')" "1 True"
 
