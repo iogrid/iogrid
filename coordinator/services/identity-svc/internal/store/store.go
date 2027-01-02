@@ -604,9 +604,10 @@ func (s *Store) CreateSession(ctx context.Context, q Querier, sess *Session) err
 }
 
 // FindSessionByRefreshHash returns the live (non-revoked, not-expired)
-// session matching the supplied hash, also when it is the one before and nobody
-// has used the newest yet: the answer that carried it can have been lost. It
-// locks the row, so that two renewals at once come one after the other.
+// session matching the supplied hash. As long as nobody has used a newer one, for
+// a week at most, the one before is good too, because the answer that carried the
+// newest can have been lost; and so is the other one that it has asked for. It
+// locks the row.
 func (s *Store) FindSessionByRefreshHash(ctx context.Context, q Querier, hash string) (*Session, error) {
 	if q == nil {
 		q = s.Pool
@@ -622,7 +623,7 @@ func (s *Store) FindSessionByRefreshHash(ctx context.Context, q Querier, hash st
 		       expires_at, revoked_at, step_up_until, address
 		  FROM sessions
 		 WHERE (refresh_token_hash = $1
-		        OR previous_refresh_hash = $1 AND rotated_at > now() - interval '7 days')
+		        OR (previous_refresh_hash = $1 OR other_refresh_hash = $1) AND rotated_at > now() - interval '7 days')
 		   AND revoked_at IS NULL
 		   AND expires_at > now()
 		   FOR UPDATE`, hash).
@@ -642,14 +643,16 @@ func (s *Store) FindSessionByRefreshHash(ctx context.Context, q Querier, hash st
 
 // RotateSession replaces the refresh-token hash for an existing session,
 // stamps last_used_at, and extends the expiry. The hash that asked for it stays
-// good until the new one asks (FindSessionByRefreshHash); every other one ends.
+// good until a newer one asks (FindSessionByRefreshHash). When it asks once more,
+// the newest until then stays beside the new one. Every other one ends.
 func (s *Store) RotateSession(ctx context.Context, q Querier, id uuid.UUID, asked, newHash string, newExpiresAt time.Time) error {
 	if q == nil {
 		q = s.Pool
 	}
 	tag, err := q.Exec(ctx, `
 		UPDATE sessions
-		   SET rotated_at = CASE WHEN refresh_token_hash = $4 THEN now() ELSE rotated_at END,
+		   SET rotated_at = CASE WHEN previous_refresh_hash = $4 THEN rotated_at ELSE now() END,
+		       other_refresh_hash = CASE WHEN previous_refresh_hash = $4 THEN refresh_token_hash END,
 		       previous_refresh_hash = $4,
 		       refresh_token_hash = $2,
 		       last_used_at = now(),

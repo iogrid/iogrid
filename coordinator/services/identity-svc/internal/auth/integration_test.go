@@ -217,25 +217,39 @@ func TestRefreshRotatesAndRevokesOld(t *testing.T) {
 			t.Errorf("%s is still good: %v", what, err)
 		}
 	}
+	later := func(days int) {
+		t.Helper()
+		if _, err := pool.Exec(context.Background(), `UPDATE sessions SET rotated_at = rotated_at - make_interval(days => $1)`, days); err != nil {
+			t.Fatal(err)
+		}
+	}
 	lost := renews(first.RefreshToken) // its answer never arrives
 	second := renews(first.RefreshToken)
-	ended("the one that was lost", lost)
 	third := renews(second)
+	ended("the one that was lost, after the other one was used", lost)
 	ended("the first one, after a newer one was used", first.RefreshToken)
-	// After a week only the newest is good, however often somebody has come with the one before.
-	fourth := renews(second)
-	if _, err := pool.Exec(context.Background(), `UPDATE sessions SET rotated_at = rotated_at - interval '8 days'`); err != nil {
-		t.Fatal(err)
-	}
-	ended("the one before, after a week", second)
+	// It asks twice, and the first question is answered last: the phone has the token that is not the newest.
+	has := renews(third)
+	late := renews(third)
+	fourth := renews(has)
+	ended("the late one", late)
 	ended("the third one", third)
+	// The week does not begin anew when the one before asks again.
 	renews(fourth)
-	// Whoever signs out with the one before is signed out.
+	later(4)
+	beside := renews(fourth)
 	fifth := renews(fourth)
-	if err := svc.SignOut(context.Background(), fourth); err != nil {
+	later(4)
+	ended("the one before, after a week", fourth)
+	ended("the one beside the newest, after a week", beside)
+	sixth := renews(fifth)
+	// Whoever signs out with any of them is signed out.
+	seventh := renews(fifth)
+	if err := svc.SignOut(context.Background(), sixth); err != nil {
 		t.Fatal(err)
 	}
-	ended("the newest, after a sign-out", fifth)
+	ended("the one before, after a sign-out", fifth)
+	ended("the newest, after a sign-out", seventh)
 }
 
 // TestAutoMergeFromMagicLinkToGoogle: a magic-link user exists; a Google
