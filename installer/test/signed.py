@@ -23,6 +23,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 TEAM = "A1B2C3D4E5"
+UPDATE_KEY = base64.b64encode(bytes(range(32))).decode()
 TICKET = b"ticket of Apple"
 KEY = "-----BEGIN PRIVATE KEY-----\nonly for this test\n-----END PRIVATE KEY-----\n"
 SECRET = base64.b64encode(KEY.encode()).decode()
@@ -274,7 +275,7 @@ class Release:
         (self.stage / "calls").write_text("")
         given = self.stage / "given"  # what "notarize" gives to the workflow
         env = {"PATH": f"{self.folder / 'bin'}:{os.environ['PATH']}", "STAGE": self.stage, "RUNNER_TEMP": self.temp, "RUNS": "4",
-               "GITHUB_REPOSITORY": "o/r", "TEAM": TEAM, "OUT": self.out}  # fmt: skip
+               "GITHUB_REPOSITORY": "o/r", "TEAM": TEAM, "UPDATE_KEY": UPDATE_KEY, "OUT": self.out}  # fmt: skip
         if self.name != "iogrid":
             env["PACKAGE"] = self.name
         if step in ("order", "check"):
@@ -314,14 +315,14 @@ def refused(release, step, why, **env):
 def makes(new):
     """The unsigned package: the script is of main, and what it builds is the release, on a Mac that has no more than the order."""
 
-    def ready(built_for=TEAM, vpn="0.1.7"):
+    def ready(built_for=TEAM, vpn="0.1.7", vpn_for=TEAM, vpn_key=UPDATE_KEY):
         one = new()
         (one.release / f"{one.name}-unsigned.pkg").unlink()
         folder = one.folder / "programs"
         (folder / "iogridd.app/Contents/MacOS").mkdir(parents=True)
         one.program(folder / "iogridd", f"#!/bin/sh\necho 'iogridd 0.1.7 (test)'\n# {built_for}\n")
         one.program(folder / "iogridd.app/Contents/MacOS/iogridd-statusbar", "the menu bar")
-        one.program(folder / "io.iogrid.vpn", f"#!/bin/sh\necho {vpn}\n")
+        one.program(folder / "io.iogrid.vpn", f"#!/bin/sh\necho {vpn}\n# {vpn_for} {vpn_key}\n")
         for name, parts in (("Mac", ("iogridd", "iogridd.app")), ("VPN", ("io.iogrid.vpn",))):
             if name == "VPN" and one.name == "iogrid":
                 continue
@@ -364,10 +365,13 @@ def makes(new):
     assert "make" not in refused(one, "package", "and not of ours")
     one.tale(entitlements="<plist/>")
     assert "make" not in refused(one, "package", "has entitlements")
-    assert "make" not in refused(ordered(built_for=""), "package", "built without our number at Apple")
+    assert "make" not in refused(ordered(built_for=""), "package", "iogridd was built without our number at Apple")
     if one.name == "iogrid-vpn":
         # What takes the place of the program in trials must not get a signature.
         assert "make" not in refused(ordered(vpn="stand-in"), "package", "of another version: stand-in")
+        assert "make" not in refused(ordered(vpn_for=""), "package", "io.iogrid.vpn was built without our number at Apple")
+        assert "make" not in refused(ordered(vpn_key=""), "package", "io.iogrid.vpn was built without the key of our updates")
+        assert "make" not in refused(ordered(vpn_key=""), "package", "UPDATE_KEY of the repository is no key", UPDATE_KEY="")
         one = ordered()
         one.tale(vpn="org.iogrid.daemon")
         assert "make" not in refused(one, "package", "is not io.iogrid.vpn")
@@ -698,6 +702,15 @@ def builders():
     assert back == set().union(*given.values())
     taken = {step["with"]["name"] for step in jobs["publish"]["steps"] if step.get("with", {}).get("path") == "mac"}
     assert set().union(*(given[name] for name in taken)) == {"Mac.tar.gz", "VPN.tar.gz", "VPN.tar.gz.order"}
+    # Without these a program of the VPN never takes its next version by itself (docs/adr/0035).
+    (step,) = [step for step in jobs["macos-package"]["steps"] if "vpn/programs.sh" in step.get("run", "")]
+    assert step["env"] == {"IOGRID_APPLE_TEAM": "${{ vars.APPLE_TEAM_ID }}", "IOGRID_UPDATE_KEY": "${{ vars.UPDATE_KEY }}",
+                           "IOGRID_UPDATE_KEY_NEXT": "${{ vars.UPDATE_KEY_NEXT }}"}  # fmt: skip
+    (step,) = [step for step in steps if step.get("id") == "settings"]
+    script = (ROOT / "installer/test/on-a-mac.sh").read_text()
+    for name, value in {"APPLE_TEAM": "APPLE_TEAM_ID", "UPDATE_KEY": "UPDATE_KEY", "UPDATE_KEY_NEXT": "UPDATE_KEY_NEXT"}.items():
+        assert step["env"][name] == f"${{{{ vars.{value} }}}}" and f'echo "{name}=${name}"' in step["run"], name
+        assert f'IOGRID_{name}="${{{name}:-}}"' in script, name
     print("passed: installer-ci.yml has the files of a release from one of two ways, and orders none for a pull request")
 
 

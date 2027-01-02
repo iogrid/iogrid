@@ -146,6 +146,12 @@ func (e *Engine) waits(ctx context.Context, w wish) bool {
 // letGo gives the person their own internet for as long as the VPN cannot be had: nobody could open the page of a hotel
 // without it. It says so first. The wish stays, and the tries go on.
 func (e *Engine) letGo(w wish, why Problem) {
+	if time.Now().Before(e.shutUntil) {
+		// It was on a moment ago, under another version: that is no reason to open everything.
+		e.next = wall().Add(2 * time.Second)
+		e.say(w, func(s *Status) { s.Reason = why })
+		return
+	}
 	if e.isAtPage = why == SignIn; e.isAtPage {
 		e.pause, e.next = 0, wall().Add(30*time.Second)
 	} else {

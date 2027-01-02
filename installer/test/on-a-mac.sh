@@ -9,8 +9,8 @@
 #
 #   on-a-mac.sh <commit>       what is built here, as "iogridd version" says it
 #
-# For a release APPLE_TEAM, PHONE_SHA256 and PHONE_URL say what the program is built with. An order
-# cannot set the names that the program knows: ioGrid keeps those with IOGRID_ for itself.
+# For a release APPLE_TEAM, UPDATE_KEY, UPDATE_KEY_NEXT, PHONE_SHA256 and PHONE_URL say what the programs are built
+# with. An order cannot set the names that they know: ioGrid keeps those with IOGRID_ for itself.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 CARGO_TERM_COLOR=never
@@ -53,7 +53,8 @@ quiet package make -C installer/macos package COMMIT="$VERGEN_GIT_SHA"
 installer/test/mac-package.sh installer/macos/dist/iogrid.pkg
 cp installer/macos/dist/Mac.tar.gz installer/macos/dist/iogrid.pkg installer/macos/dist/iogrid.pkg.order build/
 part "programs and package"
-quiet vpn installer/macos/vpn/programs.sh "$VERGEN_GIT_SHA"
+quiet vpn env IOGRID_APPLE_TEAM="${APPLE_TEAM:-}" IOGRID_UPDATE_KEY="${UPDATE_KEY:-}" IOGRID_UPDATE_KEY_NEXT="${UPDATE_KEY_NEXT:-}" \
+  installer/macos/vpn/programs.sh "$VERGEN_GIT_SHA"
 cp installer/macos/vpn/dist/VPN.tar.gz installer/macos/vpn/dist/VPN.tar.gz.order build/
 part "the program of the VPN"
 (cd build && shasum -a 256 iogridd-darwin-* Mac.tar.gz iogrid.pkg iogrid.pkg.order VPN.tar.gz VPN.tar.gz.order)
