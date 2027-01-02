@@ -6,10 +6,11 @@ struct MacPage: View {
     @ObservedObject var parts: Parts
     let account: Account
     let look: Look
+    var isIn = true
 
     var body: some View {
         Form {
-            Section { ForEach(parts.shown) { PartRow(part: $0, parts: parts, look: look) } }
+            Section { ForEach(parts.shown) { PartRow(part: $0, parts: parts, look: look, isIn: isIn) } }
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
@@ -51,6 +52,7 @@ private struct PartRow: View {
     let part: Part
     @ObservedObject var parts: Parts
     let look: Look
+    let isIn: Bool
 
     private var isBusy: Bool { parts.busy == part.id }
 
@@ -71,8 +73,7 @@ private struct PartRow: View {
             }
             Spacer(minLength: 12)
             Toggle(part.name, isOn: Binding(get: { isOn }, set: { turn($0) })).labelsHidden().toggleStyle(.switch)
-                // One after the other, and what runs can always be switched off.
-                .disabled(!parts.busy.isEmpty || !part.isOn && !part.cannot.isEmpty)
+                .disabled(!parts.canTurn(part, isIn: isIn))
         }
         .padding(.vertical, 5)
     }

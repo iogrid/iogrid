@@ -165,6 +165,9 @@ final class Parts: ObservableObject {
     var isSharing: Bool { all.contains(where: \.isOn) }
     var isWorking: Bool { !busy.isEmpty || work != nil }
 
+    /// One after the other. What runs can always be switched off, also without a sign-in.
+    func canTurn(_ part: Part, isIn: Bool) -> Bool { busy.isEmpty && (part.isOn || isIn && part.cannot.isEmpty) }
+
     func progress(of part: Part) -> Work? {
         if let work, work.part == part.id || work.part.isEmpty && busy == part.id { return work }
         return busy == part.id ? Work(part: part.id) : nil

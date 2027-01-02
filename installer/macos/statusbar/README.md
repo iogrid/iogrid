@@ -10,8 +10,9 @@ not get it back.
 ## The window
 
 Where the VPN is on a Mac (`/Library/LaunchDaemons/io.iogrid.vpn.plist`, from `../vpn` or the whole ioGrid), ioGrid has a window
-(`Window.swift`): the sign-in alone, and behind it a sidebar with the pages (`Pages.swift`). While it is open the app is in the
-Dock and has its menus. A click on the icon opens the quick switch (`Panel.swift`) with the same globe, words and switch.
+(`Window.swift`): the sign-in alone, and behind it a sidebar with the pages (`Pages.swift`). As long as this Mac works for
+others, "This Mac" stands beside the sign-in, and the panel has a line for it: off needs no account. While the window is open the
+app is in the Dock and has its menus. A click on the icon opens the quick switch (`Panel.swift`) with the same globe, words and switch.
 
 The colours, the globe, the sentences and the places are those of the iPhone app; `Place.swift` and `land.bin` are its files, and
 the CI compares them. The window shows what the service says, never what was clicked.
@@ -23,7 +24,10 @@ at the service, and the session last: so no copy of a key stays good. When our s
 signed in and can try again.
 
 Each renewal of the session uses the last one up, so the app never asks for two at a time. When a session has ended, the VPN goes
-on with its own key, and the app asks for a new sign-in.
+on with its own key, and the app asks for a new sign-in. When somebody else signs in then, the VPN goes off and that key out of
+the service first, and it goes on again with a key of the new person only.
+
+After an update from a version without a sign-in the VPN is off. If it was on, the window opens once and says so.
 
 In a network that wants a sign-in first, as in a hotel, it says "Not protected now" and has a button for the page of that
 network. The service goes on by itself after that.

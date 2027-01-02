@@ -1,4 +1,4 @@
-// The pages of the window, for whoever is signed in.
+// The pages of the window. Without a sign-in there is its page, and "This Mac" as long as this Mac works for others.
 
 import SwiftUI
 
@@ -33,11 +33,17 @@ final class Router: ObservableObject {
 struct Sidebar: View {
     @ObservedObject var router: Router
     @ObservedObject var parts: Parts
+    var isIn = true
 
     var body: some View {
         List(selection: Binding<Page?>(get: { router.page }, set: { if let page = $0 { router.page = page } })) {
-            // A Mac that can do nothing else has no such page.
-            ForEach(Page.allCases.filter { $0 != .mac || !parts.shown.isEmpty }) { page in Label(page.title, systemImage: page.picture).tag(page) }
+            if isIn {
+                // A Mac that can do nothing else has no such page.
+                ForEach(Page.allCases.filter { $0 != .mac || !parts.shown.isEmpty }) { page in Label(page.title, systemImage: page.picture).tag(page) }
+            } else {
+                Label("Sign in", systemImage: Page.account.picture).tag(Page.vpn)
+                Label(Page.mac.title, systemImage: Page.mac.picture).tag(Page.mac)
+            }
         }
         .listStyle(.sidebar)
         .modifier(UnderTitle())
@@ -50,6 +56,7 @@ struct PageView: View {
     let account: Account
     let parts: Parts
     let ways: PanelWays
+    var isIn = true
     var stands = false
     @Environment(\.colorScheme) private var scheme
 
@@ -58,8 +65,9 @@ struct PageView: View {
     var body: some View {
         Group {
             switch router.page {
+            case .vpn where !isIn: SignIn(account: account)
             case .vpn: FirstPage(vpn: vpn, account: account, parts: parts, look: look, ways: ways, stands: stands)
-            case .mac: MacPage(parts: parts, account: account, look: look)
+            case .mac: MacPage(parts: parts, account: account, look: look, isIn: isIn)
             case .account: AccountPage(account: account, parts: parts, look: look)
             }
         }

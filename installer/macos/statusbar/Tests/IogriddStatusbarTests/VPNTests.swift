@@ -259,7 +259,11 @@ final class VPNTests: Trial {
             try draw(Panel(vpn: vpn, account: person(vpn, name == "used-up" ? "0" : "1600000000"), note: note, ways: PanelWays(), stands: true), "\(folder)/panel-\(name)")
         }
         let out = vpn(["signed_in": false, "place": ""])
-        try draw(Panel(vpn: out, account: Account(vpn: out, name: "MacBook Air", step: .address), note: Note(), ways: PanelWays(), stands: true), "\(folder)/panel-signed-out")
+        for (name, words) in [("signed-out", ""), ("signed-out-shared", "This Mac works for others")] {
+            let note = Note()
+            note.show(words)
+            try draw(Panel(vpn: out, account: Account(vpn: out, name: "MacBook Air", step: .address), note: note, ways: PanelWays(), stands: true), "\(folder)/panel-\(name)")
+        }
         let signs = HStack(spacing: 12) {
             ForEach([status(), status(["state": "connecting"]), status(["state": "connecting", "reason": "sign_in"]), status(["state": "on"])].map { VPNSign($0).picture }, id: \.self) {
                 Image(systemName: $0)

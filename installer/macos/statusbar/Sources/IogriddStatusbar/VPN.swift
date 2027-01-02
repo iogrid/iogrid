@@ -23,6 +23,8 @@ struct VPNStatus: Equatable {
     var available = ""
     /// Of the service, which fetches its next one by itself.
     var version = ""
+    /// It was on when a version came that asks for a sign-in, and nobody has signed in since.
+    var wasOn = false
 
     /// nil: another program answers there.
     init?(_ fields: [String: Any]) {
@@ -35,6 +37,7 @@ struct VPNStatus: Equatable {
         device = fields["device"] as? String ?? ""
         available = fields["available"] as? String ?? ""
         version = fields["version"] as? String ?? ""
+        wasOn = fields["was_on"] as? Bool ?? false
     }
 
     /// Connecting, and until then this Mac is on its own connection for longer than a moment.

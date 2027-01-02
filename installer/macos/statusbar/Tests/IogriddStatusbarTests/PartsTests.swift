@@ -114,6 +114,32 @@ final class PartsTests: Trial {
         XCTAssertEqual(kept()["on"] as? [String], [])
     }
 
+    /// The session has ended, and this Mac still works for others.
+    @MainActor
+    func testWhatIsOnGoesOffWithoutASignIn() throws {
+        _ = NSApplication.shared
+        let parts = Parts(helper: try begin(["open": ["internet", "models"], "on": ["internet"], "whole": true])), vpn = VPN(here: athens)
+        let window = MainWindow(vpn: vpn, account: Account(vpn: vpn, keeper: Drawer(), name: "Mac"), parts: parts, ways: PanelWays(), stands: true)
+        window.open()
+        let real = try XCTUnwrap(window.window)
+        XCTAssertFalse(real.contentViewController is NSSplitViewController)
+        done { await parts.look() }
+        until("its switches are there") { real.contentViewController is NSSplitViewController }
+        window.open(.mac)
+        XCTAssertEqual(real.title, "This Mac")
+        let internet = try part("internet", in: parts), models = try part("models", in: parts)
+        XCTAssertTrue(parts.canTurn(internet, isIn: false))
+        XCTAssertFalse(parts.canTurn(models, isIn: false), "on is for who is signed in")
+        XCTAssertTrue(parts.canTurn(models, isIn: true))
+        done { await parts.switchOff(internet) }
+        XCTAssertEqual(kept()["on"] as? [String], [])
+        XCTAssertTrue(real.contentViewController is NSSplitViewController, "nothing goes away under the finger")
+        real.close()
+        window.open()
+        XCTAssertFalse(try XCTUnwrap(window.window).contentViewController is NSSplitViewController)
+        window.window?.close()
+    }
+
     /// Somebody else has used this Mac before.
     @MainActor
     func testEachPersonJoinsAnew() throws {
@@ -358,6 +384,11 @@ final class PartsTests: Trial {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.7))
                 try capture(real, "\(folder)/window-uninstall-\(name)-\(scheme).png")
                 real.orderOut(nil)
+            }
+            for (name, page) in [("sign-in-shared", Page.vpn), ("mac-signed-out", .mac)] {
+                let window = MainWindow(vpn: vpn, account: Account(vpn: vpn, name: "MacBook Air", step: .address), parts: Parts(helper: nobody, all: [internet, models]), ways: PanelWays(), stands: true)
+                window.open(page)
+                try take(XCTUnwrap(window.window), "\(folder)/window-\(name)-\(scheme).png")
             }
             let first = MainWindow(vpn: vpn, account: account, parts: Parts(helper: nobody, all: [models]), ways: PanelWays(), stands: true)
             first.open(.vpn)
