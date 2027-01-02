@@ -27,13 +27,10 @@ func KeepFresh(ctx context.Context, name string, every, again time.Duration, loa
 	}
 }
 
-// IsURL says whether a line of a feed is an address at all. A page that says "try again later" has none.
+// IsURL says whether a row of a feed is an address at all.
 func IsURL(line string) bool {
 	return strings.HasPrefix(line, "http://") || strings.HasPrefix(line, "https://")
 }
-
-// ErrNoURL is a feed without one address. The list from before stays.
-var ErrNoURL = errors.New("the answer has no address in it")
 
 // WithoutURL is err without the address that was asked: there can be a key in it, and the error goes into the log.
 func WithoutURL(err error) error {

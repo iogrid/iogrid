@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters"
 )
 
 const good = "# Destroylist - Primary Active | plain | 124,947 domains | 2027-01-01 20:15 UTC\n# https://list.example\n\nevil.example\nwww.bad.example\r\n"
@@ -17,8 +19,8 @@ func TestItIsAsOldAsItsFirstLineSays(t *testing.T) {
 		_, _ = w.Write([]byte(says))
 	}))
 	defer srv.Close()
-	f := New(srv.URL)
-	if !f.LastSync().IsZero() || len(f.URLs()) != 0 {
+	f := New(Options{FeedURL: srv.URL, Least: 2})
+	if !f.LastSync().IsZero() || len(f.Hosts()) != 0 {
 		t.Fatal("it has something before it is loaded")
 	}
 	if err := f.Refresh(t.Context()); err != nil {
@@ -30,8 +32,8 @@ func TestItIsAsOldAsItsFirstLineSays(t *testing.T) {
 		if now := time.Now(); want.After(now) {
 			want = now // a clock that is behind
 		}
-		if got := f.LastSync(); want.Sub(got).Abs() > time.Minute || !slices.Equal(f.URLs(), []string{"evil.example", "www.bad.example"}) {
-			t.Errorf("after %s: %v of %v", after, f.URLs(), got)
+		if got := f.LastSync(); want.Sub(got).Abs() > time.Minute || !slices.Equal(f.Hosts(), filters.Hosts{"evil.example", "www.bad.example"}) {
+			t.Errorf("after %s: %v of %v", after, f.Hosts(), got)
 		}
 	}
 	same("it has come")
@@ -40,6 +42,7 @@ func TestItIsAsOldAsItsFirstLineSays(t *testing.T) {
 		"nothing":                "",
 		"names without a date":   "evil.example\nother.example\n",
 		"a date without a name":  "# Destroylist | 2027-01-01 20:15 UTC\n\n",
+		"one name too few":       "# Destroylist | 2027-01-02 20:15 UTC\nevil.example\nevil.example\nbit.ly\n",
 		"a line that never ends": good + string(make([]byte, 1<<20)),
 	} {
 		says = bad
@@ -66,7 +69,7 @@ func TestADateToComeIsNow(t *testing.T) {
 		_, _ = w.Write([]byte("# Destroylist | 2999-01-01 00:00 UTC\nevil.example\n"))
 	}))
 	defer srv.Close()
-	f := New(srv.URL)
+	f := New(Options{FeedURL: srv.URL, Least: 1})
 	if err := f.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}

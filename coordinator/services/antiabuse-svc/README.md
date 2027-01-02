@@ -20,8 +20,8 @@ daemon so providers can audit them via the local UI bridge.
 | Adult domains | `domains.adult` | Static list (pornhub, onlyfans, …) | BLOCK unless provider opted-in (`category=ADULT_CONTENT`) |
 | Per-customer RPS | `ratelimit.customer` | 100 RPS default / 1000 RPS premium | BLOCK + `retry_after` |
 | Per-provider per-dest RPS | `ratelimit.provider_destination` | 10 RPS to LinkedIn / Facebook / Twitter / Google / Instagram | BLOCK + `retry_after` |
-| PhishTank | `phishtank` | URL feed, refreshed every 24h, after a failure every hour | BLOCK on match |
-| OpenPhish | `openphish` | URL feed, refreshed every 6h, after a failure every 5 minutes | BLOCK on match |
+| PhishTank | `phishtank` | the hosts of its bad addresses, and each address itself; at least 3,000 hosts; refreshed every 24h, after a failure every hour | BLOCK on match |
+| [Destroylist](https://github.com/phishdestroy/destroylist) (MIT License) | `destroylist` | names of hosts, at least 30,000; refreshed every 12h, after a failure every hour | BLOCK on match |
 | Google Safe Browsing | `google_safe_browsing` | per-request lookup, 5-min cache | BLOCK on match |
 | NCMEC PhotoDNA | `ncmec_photodna` | hash lookup against NCMEC (stub until partnership) | BLOCK on CSAM hit |
 | Container registry allowlist | `registry.docker_allowlist` | ghcr.io, docker.io/library, Bitnami/Grafana/Redis namespaces, quay.io, registry.k8s.io | BLOCK on miss |
@@ -29,6 +29,20 @@ daemon so providers can audit them via the local UI bridge.
 The orchestrator (`internal/filters/orchestrator.go`) fans every
 reputation backend in parallel and aggregates the strictest decision —
 a single feed outage cannot collapse the whole pipeline.
+
+The proxy asks for a host and never for a page, so PhishTank and
+Destroylist close whole hosts, each one exactly as it is written there.
+A host that many people use for themselves (a file store, a shortener of
+links) stays open, because one bad page would close it to everybody
+(`shared` in `internal/filters/hosts.go`).
+
+An answer with fewer hosts than a list has at least is not that list: the
+one from before stays, and the log says so each hour. While there is none
+from before, customers are checked by the other backends alone, and no
+home lets in a guest (`GET /v1/bad-hosts`).
+
+Before you add a list, read whether its terms allow a business and handing
+it on. `scripts/check-feed-terms.sh` keeps out one that allows neither.
 
 Every Check\* call emits an audit event to NATS JetStream (`AUDIT`
 stream, 90-day retention) per `docs/BUSINESS-STRATEGY.md` §6 — or to slog at INFO
@@ -43,7 +57,6 @@ when `NATS_URL` is unset.
 | `LISTEN_ADDR` | `:8080` | HTTP bind address |
 | `PHISHTANK_API_KEY` | _empty_ | Registered-app key for unthrottled PhishTank feed; empty falls back to the public feed, about 25 downloads a day (warning logged) |
 | `PHISHTANK_REFRESH` | `24h` | Cache refresh cadence |
-| `OPENPHISH_REFRESH` | `6h` | OpenPhish cache refresh cadence |
 | `GSB_API_KEY` | _empty_ | Google Safe Browsing v4 lookup API key; empty disables the backend |
 | `PHOTODNA_API_KEY` | _empty_ | NCMEC PhotoDNA key; empty puts the backend in stub mode (warning logged on first call) |
 | `REDIS_URL` | _empty_ | Redis connection URL for rate limiting; empty uses in-memory fallback (NOT safe for multi-replica deploys) |
@@ -74,13 +87,9 @@ Connect-RPC (HTTP/1.1 + HTTP/2 + gRPC + gRPC-Web) mounted at
 
 `GET /v1/bad-hosts` is for vpn-svc, which passes it on to the computers of the owners who share their internet
 ([ADR 0033](../../../docs/adr/0033-a-home-is-a-place-of-the-vpn.md)): the hosts of PhishTank, the names of
-[Destroylist](https://github.com/phishdestroy/destroylist) (MIT License, every 12 hours, after a failure every hour) and the
-domains of `BLOCK_DOMAINS`, with a hash and with the age of the older of the two. OpenPhish is not in it: its terms of use
-forbid to hand it on. A host that many people use for themselves (a file
-store, a shortener of links) is left out, because a computer there knows a host and never a page. `?have=<hash>` leaves
-the names out when nothing has changed. 503 while one of the two is missing or has fewer hosts
-than it must have (PhishTank 3,000, Destroylist 30,000): the log says which one, `vpn-svc` goes on with the last list that it
-has, and two days after that was written no home lets in a guest. Like the other routes it is open to whom the
+Destroylist and the domains of `BLOCK_DOMAINS`, with a hash and with the age of the older of the two. `?have=<hash>` leaves
+the names out when nothing has changed. 503 while one of the two has not come: the log says which one, `vpn-svc` goes on
+with the last list that it has, and two days after that was written no home lets in a guest. Like the other routes it is open to whom the
 NetworkPolicy lets in.
 
 The legacy JSON probe at `/v1/` returns
@@ -135,7 +144,7 @@ weeks. The required artefacts are:
    fire. Reviewers want enough specificity to understand the abuse
    model; rough numbers from `docs/BUSINESS-STRATEGY.md` §1 (Market) are sufficient.
 3. **Anti-abuse posture** — confirmation that other filters
-   (PhishTank / OpenPhish / Google Safe Browsing / domain deny-list /
+   (PhishTank / Destroylist / Google Safe Browsing / domain deny-list /
    port deny-list / per-customer KYC) are in place. `docs/BUSINESS-STRATEGY.md` §6
    ("Mandatory anti-abuse") is the canonical evidence.
 4. **Audit-log retention commitment** — written attestation that audit
@@ -195,7 +204,7 @@ Each report covers:
 - Total filter checks performed in the quarter
 - Total blocks issued, aggregate block rate
 - Per-category block counts (CSAM, phishing, fraud, rate-limit, etc.)
-- Per-backend hit rates (PhotoDNA, PhishTank, OpenPhish, GSB)
+- Per-backend hit rates (PhotoDNA, PhishTank, Destroylist, GSB)
 - Law-enforcement inquiries received + responses sent + breakdown by
   jurisdiction + request type
 - Audit-log retention compliance (configured vs required, last prune
@@ -215,7 +224,7 @@ Delivery channels:
 ## Tests
 
 Unit tests cover every layer — `go test ./...`. They make no external
-network calls; PhishTank / OpenPhish / GSB are mocked via
+network calls; PhishTank / Destroylist / GSB are mocked via
 `httptest.NewServer`.
 
 Integration tests live under `internal/handler/integration_test.go`

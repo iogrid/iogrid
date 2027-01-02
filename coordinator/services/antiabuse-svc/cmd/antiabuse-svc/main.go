@@ -24,7 +24,6 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/destroylist"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/gsb"
-	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/openphish"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/phishtank"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/photodna"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/guests"
@@ -154,14 +153,9 @@ func build(cfg config.Config, logger *slog.Logger) (*handler.Service, *guests.Li
 	}
 	pt.Start(ptCtx)
 
-	opCtx, opCancel := context.WithCancel(context.Background())
-	addCleanup(opCancel)
-	op := openphish.New(openphish.Options{Refresh: cfg.OpenPhishRefresh})
-	op.Start(opCtx)
-
 	dlCtx, dlCancel := context.WithCancel(context.Background())
 	addCleanup(dlCancel)
-	dl := destroylist.New("")
+	dl := destroylist.New(destroylist.Options{})
 	dl.Start(dlCtx)
 
 	gs := gsb.New(gsb.Options{APIKey: cfg.GSBAPIKey, ClientID: "iogrid", ClientVersion: serviceVersion})
@@ -193,7 +187,7 @@ func build(cfg config.Config, logger *slog.Logger) (*handler.Service, *guests.Li
 		}).Start(pdCtx)
 	}
 
-	orch := filters.NewOrchestrator(pt, op, gs, pd)
+	orch := filters.NewOrchestrator(pt, dl, gs, pd)
 
 	limiter := ratelimit.New(ratelimit.Config{
 		DefaultCustomerRate:   cfg.DefaultCustomerRPS,
@@ -243,7 +237,5 @@ func build(cfg config.Config, logger *slog.Logger) (*handler.Service, *guests.Li
 			cleanups[i]()
 		}
 	}
-	// Not OpenPhish: its terms of use forbid to give it to somebody else, and it has some two hundred hosts. What the others
-	// have to have is a quarter of what they had at the start of 2027.
-	return svc, &guests.Lists{Sources: []guests.Source{{Feed: pt, Least: 3_000}, {Feed: dl, Least: 30_000}}, Closed: closed}, cleanup
+	return svc, &guests.Lists{Sources: []guests.Feed{pt, dl}, Closed: closed}, cleanup
 }

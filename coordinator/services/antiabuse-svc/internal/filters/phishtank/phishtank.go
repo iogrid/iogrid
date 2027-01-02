@@ -13,7 +13,9 @@
 // file is there without a key: online-valid.json answers 404. Its terms
 // of use (phishtank.org/terms.php) allow commercial use without charge.
 // The cache is refreshed in the background (default 24h) and lookups
-// are pure-memory O(1) against a normalised set of URLs.
+// are pure-memory. A whole host is closed by one bad page on it, but
+// for those that many people share (see filters.Hosts): there only
+// that page is. The proxy asks for hosts and never for a page.
 package phishtank
 
 import (
@@ -24,9 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -63,10 +63,12 @@ type Backend struct {
 	feedURL string
 	refresh time.Duration
 	client  *http.Client
+	least   int
 	enabled bool
 
 	mu       sync.RWMutex
 	urls     map[string]struct{}
+	hosts    filters.Hosts
 	loaded   atomic.Bool
 	lastSync time.Time
 }
@@ -83,6 +85,10 @@ type Options struct {
 	Client *http.Client
 	// FeedURL overrides the feed location (used by tests).
 	FeedURL string
+	// Least is how many hosts the feed has at least (default 3,000, a
+	// quarter of what it had at the start of 2027). With fewer, the
+	// feed from before stays.
+	Least int
 }
 
 // New constructs the backend. It does NOT block on the first feed
@@ -93,11 +99,15 @@ func New(opts Options) *Backend {
 		feedURL: opts.FeedURL,
 		refresh: opts.Refresh,
 		client:  opts.Client,
+		least:   opts.Least,
 		urls:    map[string]struct{}{},
 		enabled: true,
 	}
 	if b.refresh <= 0 {
 		b.refresh = 24 * time.Hour
+	}
+	if b.least <= 0 {
+		b.least = 3_000
 	}
 	if b.client == nil {
 		b.client = &http.Client{Timeout: 60 * time.Second}
@@ -146,23 +156,26 @@ func (b *Backend) Refresh(ctx context.Context) error {
 		return fmt.Errorf("phishtank fetch: status %d", resp.StatusCode)
 	}
 	next := map[string]struct{}{}
+	var all []string
 	err = eachURL(resp.Body, func(url string) {
 		if u := normalizeURL(url); filters.IsURL(u) {
 			next[u] = struct{}{}
+			all = append(all, u)
 		}
 	})
 	if err != nil {
 		return fmt.Errorf("phishtank decode: %w", err)
 	}
-	if len(next) == 0 {
-		return fmt.Errorf("phishtank fetch: %w", filters.ErrNoURL)
+	hosts, err := filters.HostsOf(all, b.least)
+	if err != nil {
+		return fmt.Errorf("phishtank fetch: %w", err)
 	}
 	written := time.Now()
 	if at, err := http.ParseTime(resp.Header.Get("Last-Modified")); err == nil && at.Before(written) {
 		written = at
 	}
 	b.mu.Lock()
-	b.urls = next
+	b.urls, b.hosts = next, hosts
 	b.lastSync = written
 	b.mu.Unlock()
 	b.loaded.Store(true)
@@ -216,11 +229,11 @@ func (b *Backend) LastSync() time.Time {
 	return b.lastSync
 }
 
-// URLs are the addresses of the feed, in no order.
-func (b *Backend) URLs() []string {
+// Hosts are the hosts that the feed closes, and none before it has come.
+func (b *Backend) Hosts() filters.Hosts {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	return slices.Collect(maps.Keys(b.urls))
+	return b.hosts
 }
 
 // CheckURL performs the lookup against the cached set.
@@ -243,25 +256,25 @@ func (b *Backend) CheckURL(ctx context.Context, target string) filters.Result {
 	b.mu.RLock()
 	_, hit := b.urls[n]
 	b.mu.RUnlock()
-	if hit {
+	if hit || b.Hosts().Has(target) {
 		return filters.NewBlock(Name, "phishtank_listed",
-			"PhishTank reports this URL as a verified phish")
+			"PhishTank reports a verified phish there")
 	}
 	return filters.NewAllow(Name)
 }
 
-// CheckDomain hook — phishtank is URL-only, but we DO honour the
-// synthetic test corpus on the domain path too so SOCKS5 / CONNECT
-// flows (which only know host:port) can prove the deny path.
-
-// CheckDomain is mostly a no-op (PhishTank's real feed operates on
-// URLs), but it DOES match the synthetic test corpus so SOCKS5 /
-// HTTP-CONNECT flows (which surface host-only, no URL) can prove the
-// deny path end-to-end. See syntheticPhishHosts.
+// CheckDomain looks for the host alone. It matches the synthetic test
+// corpus too, so that SOCKS5 / HTTP-CONNECT flows (which surface
+// host-only, no URL) can prove the deny path end-to-end. See
+// syntheticPhishHosts.
 func (b *Backend) CheckDomain(ctx context.Context, domain string) filters.Result {
 	if _, hit := syntheticPhishHosts[strings.ToLower(strings.TrimSpace(domain))]; hit {
 		return filters.NewBlock(Name, "phishtank_listed",
 			"synthetic phish test host matched (proxy-gateway integration test)")
+	}
+	if b.enabled && b.Hosts().Has(domain) {
+		return filters.NewBlock(Name, "phishtank_listed",
+			"PhishTank reports a verified phish there")
 	}
 	return filters.NewAllow(Name)
 }

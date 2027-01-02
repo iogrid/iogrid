@@ -11,7 +11,7 @@ func TestLoad_Defaults(t *testing.T) {
 		"LISTEN_ADDR", "PHISHTANK_API_KEY", "GSB_API_KEY", "PHOTODNA_API_KEY",
 		"REDIS_URL", "NATS_URL", "HIGH_VALUE_TARGETS",
 		"DEFAULT_CUSTOMER_RPS", "PREMIUM_CUSTOMER_RPS", "HIGH_VALUE_PROVIDER_RPS",
-		"PHISHTANK_REFRESH", "OPENPHISH_REFRESH",
+		"PHISHTANK_REFRESH",
 	} {
 		t.Setenv(k, "")
 		_ = os.Unsetenv(k)
@@ -31,9 +31,6 @@ func TestLoad_Defaults(t *testing.T) {
 	}
 	if c.PhishTankRefresh != 24*time.Hour {
 		t.Errorf("PhishTankRefresh = %v, want 24h", c.PhishTankRefresh)
-	}
-	if c.OpenPhishRefresh != 6*time.Hour {
-		t.Errorf("OpenPhishRefresh = %v, want 6h", c.OpenPhishRefresh)
 	}
 	want := []string{"linkedin.com", "facebook.com", "twitter.com", "google.com", "instagram.com"}
 	if len(c.HighValueTargets) != len(want) {

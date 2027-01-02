@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +15,7 @@ import (
 	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters"
-	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/openphish"
+	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/destroylist"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/phishtank"
 )
 
@@ -44,44 +45,6 @@ func TestAFeedThatFailsIsAskedAgainSoon(t *testing.T) {
 	}
 }
 
-// What answers in place of the feed takes the old list away from nobody.
-func TestAnAnswerWithoutAnAddressIsNoFeed(t *testing.T) {
-	type feed interface {
-		Refresh(context.Context) error
-		URLs() []string
-		LastSync() time.Time
-	}
-	for name, c := range map[string]struct {
-		open      func(url string) feed
-		good, bad string
-	}{
-		"openphish": {func(url string) feed { return openphish.New(openphish.Options{FeedURL: url}) }, "https://evil.example/x\n", "<html>\nplease wait\n</html>"},
-		"phishtank": {func(url string) feed { return phishtank.New(phishtank.Options{FeedURL: url}) }, `[{"url":"https://evil.example/x"}]`, `[]`},
-	} {
-		var broken atomic.Bool
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			if broken.Load() {
-				_, _ = w.Write([]byte(c.bad))
-				return
-			}
-			_, _ = w.Write([]byte(c.good))
-		}))
-		f := c.open(srv.URL)
-		if err := f.Refresh(t.Context()); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		at := f.LastSync()
-		broken.Store(true)
-		if err := f.Refresh(t.Context()); !errors.Is(err, filters.ErrNoURL) {
-			t.Errorf("%s: %v", name, err)
-		}
-		if got := f.URLs(); len(got) != 1 || got[0] != "https://evil.example/x" || !f.LastSync().Equal(at) {
-			t.Errorf("%s: then it has %v of %v", name, got, f.LastSync())
-		}
-		srv.Close()
-	}
-}
-
 // The address of PhishTank has our key in it, and the error goes into the log.
 func TestTheKeyIsNotInTheError(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
@@ -89,5 +52,60 @@ func TestTheKeyIsNotInTheError(t *testing.T) {
 	err := phishtank.New(phishtank.Options{FeedURL: srv.URL + "/data/a-key/online-valid.json"}).Refresh(t.Context())
 	if err == nil || strings.Contains(err.Error(), "a-key") {
 		t.Errorf("got %v", err)
+	}
+}
+
+// What is not the whole list takes the one from before away from nobody, and is none where there is no other. Without a
+// number in its options each list asks for as many hosts as it is known to have.
+func TestAListThatIsTooShortIsNone(t *testing.T) {
+	type feed interface {
+		filters.Backend
+		Refresh(context.Context) error
+		Hosts() filters.Hosts
+		LastSync() time.Time
+	}
+	for name, c := range map[string]struct {
+		open                    func(url string, least int) feed
+		before, row, mid, after string
+		least                   int
+	}{
+		"phishtank": {func(url string, least int) feed {
+			return phishtank.New(phishtank.Options{FeedURL: url, Least: least})
+		}, "[", `{"url":"https://h%d.example/x"}`, ",", "]", 3_000},
+		"destroylist": {func(url string, least int) feed {
+			return destroylist.New(destroylist.Options{FeedURL: url, Least: least})
+		}, "# Destroylist | 2027-01-01 20:15 UTC\n", "h%d.example", "\n", "\n", 30_000},
+	} {
+		var hosts atomic.Int64
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			rows := make([]string, hosts.Load())
+			for i := range rows {
+				rows[i] = fmt.Sprintf(c.row, i)
+			}
+			_, _ = fmt.Fprint(w, c.before+strings.Join(rows, c.mid)+c.after)
+		}))
+		f := c.open(srv.URL, 0)
+		closed := func() bool {
+			return f.CheckURL(t.Context(), "https://h7.example:443/").Match && f.CheckDomain(t.Context(), "h7.example").Match
+		}
+		hosts.Store(int64(c.least) - 1)
+		if err := f.Refresh(t.Context()); err == nil || len(f.Hosts()) != 0 || !f.LastSync().IsZero() || closed() {
+			t.Errorf("%s: with one host too few it has %d: %v", name, len(f.Hosts()), err)
+		}
+		hosts.Store(int64(c.least))
+		if err := f.Refresh(t.Context()); err != nil || len(f.Hosts()) != c.least || !closed() {
+			t.Errorf("%s: with %d hosts it has %d: %v", name, c.least, len(f.Hosts()), err)
+		}
+		at := f.LastSync()
+		for _, few := range []int64{0, 1, int64(c.least) - 1} {
+			hosts.Store(few)
+			if err := f.Refresh(t.Context()); err == nil || len(f.Hosts()) != c.least || !f.LastSync().Equal(at) || !closed() {
+				t.Errorf("%s: after an answer with %d hosts it has %d of %v: %v", name, few, len(f.Hosts()), f.LastSync(), err)
+			}
+		}
+		if f = c.open(srv.URL, 1); f.Refresh(t.Context()) != nil {
+			t.Errorf("%s: a test cannot ask for less", name)
+		}
+		srv.Close()
 	}
 }

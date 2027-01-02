@@ -1,6 +1,6 @@
 // Package config centralises the env-var contract for antiabuse-svc.
 //
-// Each filter backend (PhishTank, OpenPhish, Google Safe Browsing,
+// Each filter backend (PhishTank, Google Safe Browsing,
 // NCMEC PhotoDNA) is conditional on its API key being set. When a key is
 // absent the corresponding filter is loaded in "disabled" mode — it logs
 // a startup warning and short-circuits to ALLOW. This makes local
@@ -25,9 +25,6 @@ type Config struct {
 	PhishTankAPIKey string
 	// PhishTankRefresh controls cache refresh cadence (default 24h).
 	PhishTankRefresh time.Duration
-
-	// OpenPhishRefresh controls cache refresh cadence (default 6h).
-	OpenPhishRefresh time.Duration
 
 	// GSBAPIKey is the Google Safe Browsing v4 lookup API key. Required
 	// to query the threatMatches:find endpoint.
@@ -115,7 +112,6 @@ func Load() Config {
 		ListenAddr:             getenv("LISTEN_ADDR", ":8080"),
 		PhishTankAPIKey:        os.Getenv("PHISHTANK_API_KEY"),
 		PhishTankRefresh:       durationEnv("PHISHTANK_REFRESH", 24*time.Hour),
-		OpenPhishRefresh:       durationEnv("OPENPHISH_REFRESH", 6*time.Hour),
 		GSBAPIKey:              os.Getenv("GSB_API_KEY"),
 		PhotoDNAAPIKey:         os.Getenv("PHOTODNA_API_KEY"),
 		PhotoDNAAllowUnscanned: boolEnv("PHOTODNA_ALLOW_UNSCANNED", false),

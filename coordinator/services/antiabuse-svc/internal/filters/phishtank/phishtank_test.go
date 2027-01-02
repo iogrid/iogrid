@@ -23,7 +23,7 @@ func TestRefreshAndLookup(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	b := New(Options{FeedURL: srv.URL, Refresh: time.Hour})
+	b := New(Options{FeedURL: srv.URL, Refresh: time.Hour, Least: 3})
 	if err := b.Refresh(context.Background()); err != nil {
 		t.Fatalf("Refresh err: %v", err)
 	}
@@ -53,17 +53,17 @@ func TestRefresh_HTTPError(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	b := New(Options{FeedURL: srv.URL})
+	b := New(Options{FeedURL: srv.URL, Least: 3})
 	if err := b.Refresh(context.Background()); err == nil {
 		t.Fatal("Refresh should fail on 500")
 	}
 }
 
-func TestCheckDomain_Noop(t *testing.T) {
+func TestCheckDomain_BeforeTheFeedHasCome(t *testing.T) {
 	b := New(Options{FeedURL: "http://unused"})
 	r := b.CheckDomain(context.Background(), "anything")
 	if r.Match {
-		t.Errorf("CheckDomain should never match (URL-only feed)")
+		t.Errorf("CheckDomain matches without a feed")
 	}
 }
 
@@ -72,11 +72,13 @@ func TestDisable_ShortCircuits(t *testing.T) {
 		_, _ = w.Write([]byte(sampleFeed))
 	}))
 	defer srv.Close()
-	b := New(Options{FeedURL: srv.URL})
-	_ = b.Refresh(context.Background())
+	b := New(Options{FeedURL: srv.URL, Least: 3})
+	if err := b.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	b.Disable()
 	r := b.CheckURL(context.Background(), "https://malicious.example.com/login")
-	if r.Match {
+	if r.Match || b.CheckDomain(context.Background(), "malicious.example.com").Match {
 		t.Errorf("disabled backend should never match")
 	}
 }
@@ -95,7 +97,7 @@ func TestThePackedFeedIsAsOldAsItSays(t *testing.T) {
 		_, _ = w.Write(body)
 	}))
 	defer srv.Close()
-	b := New(Options{FeedURL: srv.URL})
+	b := New(Options{FeedURL: srv.URL, Least: 3})
 	if err := b.Refresh(t.Context()); err != nil || b.Size() != 3 || !b.LastSync().Equal(written) {
 		t.Fatalf("%v: %d addresses of %v, want 3 of %v", err, b.Size(), b.LastSync(), written)
 	}

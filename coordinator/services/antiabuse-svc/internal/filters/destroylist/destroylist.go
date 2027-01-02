@@ -3,8 +3,7 @@
 // day or more.
 //
 // It comes from https://github.com/phishdestroy/destroylist under the MIT License, Copyright (c) 2019 PhishDestroy. That
-// licence allows to use it for a business and to hand it on. It is for the guests in a home (package guests); the checks
-// of what a customer asks for do not know it.
+// licence allows to use it for a business and to hand it on.
 package destroylist
 
 import (
@@ -26,24 +25,37 @@ const (
 	address = "https://raw.githubusercontent.com/phishdestroy/destroylist/main/rootlist/formats/primary_active/domains.txt"
 	// most is ten times what it has today.
 	most = 32 << 20
+	// least is a quarter of the hosts that it had at the start of 2027.
+	least = 30_000
 )
 
-// Feed is that list.
+// Options are for tests: without them it is the list of its makers.
+type Options struct {
+	FeedURL string
+	// Least is how many hosts it has at least. With fewer, the one from before stays.
+	Least int
+}
+
+// Feed is that list. It implements filters.Backend.
 type Feed struct {
 	url    string
+	least  int
 	client *http.Client
 
-	mu      sync.Mutex
-	names   []string
+	mu      sync.RWMutex
+	hosts   filters.Hosts
 	written time.Time
 }
 
-// New loads it from url, or from where its makers lay it. Nothing is loaded before Start or Refresh.
-func New(url string) *Feed {
-	if url == "" {
-		url = address
+// New loads nothing before Start or Refresh.
+func New(o Options) *Feed {
+	if o.FeedURL == "" {
+		o.FeedURL = address
 	}
-	return &Feed{url: url, client: &http.Client{Timeout: time.Minute}}
+	if o.Least <= 0 {
+		o.Least = least
+	}
+	return &Feed{url: o.FeedURL, least: o.Least, client: &http.Client{Timeout: time.Minute}}
 }
 
 // Start keeps it fresh until ctx ends.
@@ -69,9 +81,13 @@ func (f *Feed) Refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	hosts, err := filters.HostsOf(names, f.least)
+	if err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.names, f.written = names, written
+	f.hosts, f.written = hosts, written
 	return nil
 }
 
@@ -100,25 +116,38 @@ func read(from io.Reader) ([]string, time.Time, error) {
 	if err := lines.Err(); err != nil {
 		return nil, time.Time{}, err
 	}
-	if len(names) == 0 {
-		return nil, time.Time{}, errors.New("it has no name in it")
-	}
 	return names, written, nil
 }
 
-// Name is what the log calls it.
+// Name is what the log and the report call it.
 func (f *Feed) Name() string { return name }
 
-// URLs are its names, each without a scheme.
-func (f *Feed) URLs() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.names
+// Enabled is always so: it needs no key.
+func (f *Feed) Enabled() bool { return true }
+
+// Hosts are the hosts that it closes, and none before it has come.
+func (f *Feed) Hosts() filters.Hosts {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.hosts
+}
+
+// CheckURL looks for the host of an address: the list has no pages.
+func (f *Feed) CheckURL(_ context.Context, target string) filters.Result {
+	if f.Hosts().Has(target) {
+		return filters.NewBlock(name, "destroylist_listed", "Destroylist names this host as a site for fraud")
+	}
+	return filters.NewAllow(name)
+}
+
+// CheckDomain does the same with a name alone.
+func (f *Feed) CheckDomain(ctx context.Context, domain string) filters.Result {
+	return f.CheckURL(ctx, domain)
 }
 
 // LastSync is when its makers wrote it, and zero before it has come.
 func (f *Feed) LastSync() time.Time {
-	f.mu.Lock()
-	defer f.mu.Unlock()
+	f.mu.RLock()
+	defer f.mu.RUnlock()
 	return f.written
 }

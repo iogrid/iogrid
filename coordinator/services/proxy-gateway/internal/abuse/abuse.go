@@ -5,7 +5,7 @@
 // for every customer request BEFORE any bytes flow. The check covers:
 //
 //   - CSAM hash (NCMEC PhotoDNA)
-//   - Phishing feeds (PhishTank, OpenPhish, Google Safe Browsing)
+//   - Phishing feeds (PhishTank, Destroylist, Google Safe Browsing)
 //   - Per-customer + per-provider rate limits (Redis token bucket
 //     inside antiabuse-svc)
 //   - Domain class (banking → KYC required, .gov/.mil → block,

@@ -107,7 +107,7 @@ Every accepted connection — SOCKS5 or HTTP CONNECT — calls
 `antiabuse-svc.CheckUrl` BEFORE any bytes are relayed. The check covers:
 
 - CSAM hash (NCMEC PhotoDNA)
-- Phishing feeds (PhishTank, OpenPhish, Google Safe Browsing)
+- Phishing feeds (PhishTank, Destroylist, Google Safe Browsing)
 - Per-customer + per-provider rate limits (Redis token bucket inside antiabuse-svc)
 - Domain class (banking → KYC required, `.gov`/`.mil` → block, adult → opt-in required)
 

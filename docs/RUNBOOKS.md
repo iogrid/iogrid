@@ -978,7 +978,7 @@ caller gateway-bff antiabuse-svc 8080                # open
 kubectl diff -f $f; kubectl apply -f $f; sleep 10
 probe antiabuse-svc 8080                             # closed
 caller gateway-bff antiabuse-svc 8080                # open, and so for every caller in the table
-caller antiabuse-svc openphish.com 443               # open, and so for everything it reaches
+caller antiabuse-svc data.phishtank.com 443          # open, and so for everything it reaches
 caller antiabuse-svc iogrid-pg-rw 5432               # closed: it has no row for this
 ```
 

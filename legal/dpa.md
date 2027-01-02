@@ -258,7 +258,6 @@ iogrid implements the following measures. *[COUNSEL: this list is a starting poi
 | **NCMEC (National Center for Missing & Exploited Children)** | Hash-list checks for CSAM filtering | USA | Limited transfer (hash queries only, no personal data of data subjects); analyzed as non-applicable transfer |
 | **INHOPE / national hotlines** | CSAM-incident reporting | Mixed | Statutory reporting obligation; not a commercial transfer |
 | **PhishTank** | Phishing-list checks | USA | Limited transfer (URL queries only) |
-| **OpenPhish** | Phishing-list checks | USA | Limited transfer |
 | **Google Safe Browsing** (Google LLC) | Phishing / malware-list checks | USA | EU SCCs + DPF (Google's published terms) |
 | **MoonPay** | Off-ramp ($GRID / USDC → fiat) for token-tier Providers | USA + Ireland *[COUNSEL: confirm]* | EU SCCs + DPF |
 | **Solana RPC providers (Helius, etc.)** | Blockchain RPC for $GRID transactions | USA | EU SCCs |

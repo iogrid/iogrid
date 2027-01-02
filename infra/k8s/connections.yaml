@@ -159,7 +159,7 @@ connections:
   - {from: demo-gateway, to: demo-gateway, port: 8081, at: "coordinator/services/demo-gateway/internal/relay/pass.go"}
 
   # Lists of bad addresses. Its settings for Redis, NATS and Postgres are not used here.
-  - {from: antiabuse-svc, to: internet, port: 443, at: "coordinator/services/antiabuse-svc/internal/filters/openphish/openphish.go"}
+  - {from: antiabuse-svc, to: internet, port: 443, at: "coordinator/services/antiabuse-svc/internal/filters/destroylist/destroylist.go"}
   - {from: antiabuse-svc-transparency-report, to: gateway-bff, port: 8080, token: shown, at: "coordinator/services/antiabuse-svc/internal/transparency/publisher.go"}
 
   # What the main branch names. Nobody connects to it.
