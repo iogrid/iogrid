@@ -8,6 +8,8 @@
 # Both folders come from linux/repo.sh with URL=http://releases.iogrid.org:18080, and the packages iogrid-vpn in them lead
 # there too. As root. It needs the internet for what our packages need, and no account of ioGrid.
 set -euo pipefail
+# Nothing of a trial reaches the live service.
+echo "127.0.0.1 iogrid.org www.iogrid.org api.iogrid.org coordinator.iogrid.org build.iogrid.org relay.iogrid.org releases.iogrid.org" >>/etc/hosts
 here=$(cd "$(dirname "$0")" && pwd)
 old=$(cd "$1" && pwd)
 new=$(cd "$2" && pwd)
@@ -39,7 +41,6 @@ serve() {
     curl -fsS --retry 20 --retry-delay 1 --retry-connrefused "$url/latest/iogrid.sources" >/dev/null
 }
 "$here/as-a-stranger.sh" "$new" "$work/stranger"
-echo "127.0.0.1 releases.iogrid.org api.iogrid.org" >>/etc/hosts
 serve
 
 # Our service says which parts are open today. This one stands in for it, and only the command trusts it.
@@ -90,6 +91,7 @@ wrong() { # <code> <what>: it does not work, says why, and has left nothing runn
     if earn programs on; then fail "$2: it works"; fi
     because "$1" "$2"
     [ -z "$(version iogrid)" ] || fail "$2: something is installed"
+    for file in "${entries[@]}" /var/lib/iogrid-vpn/added.json; do [ ! -e "$file" ] || fail "$2: $file stays"; done
     ok "$2"
 }
 works() { # <what>
@@ -233,6 +235,13 @@ ok "another ioGrid stays as it is"
 
 earn programs on || fail "once more"
 works "added once more"
+printf '[Service]\nExecStart=/usr/bin/sleep infinity\n' >/etc/systemd/system/iogridd.service
+if earn remove; then fail "taken away beside the service of somebody else"; fi
+because other_iogrid "taken away beside the service of somebody else"
+[ -n "$(version iogrid)" ] || fail "taken away beside the service of somebody else"
+rm /etc/systemd/system/iogridd.service
+systemctl daemon-reload
+ok "beside another ioGrid nothing is taken away"
 gone iogrid-vpn >"$said" 2>&1 || fail "the package of the VPN does not go"
 for service in iogridd iogrid-programs; do
     if systemctl is-active --quiet "$service" || systemctl is-enabled --quiet "$service"; then fail "$service goes on without the application"; fi

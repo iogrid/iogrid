@@ -37,7 +37,7 @@ func IsRemovable() bool { return false }
 func Add(context.Context, string, int, func(Step)) (Modules, error) { return Modules{}, NotHere }
 
 // Remove would take away what was added.
-func Remove(context.Context, func(Step)) error { return NotHere }
+func Remove(context.Context, int, func(Step)) error { return NotHere }
 
 // Caller is the person who has asked for the administrator.
 func Caller() int { return 0 }

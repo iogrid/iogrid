@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +25,8 @@ type made struct {
 	d        *answers
 	lines    []string          // what was run
 	has      map[string]bool   // packages
+	half     map[string]string // and those that a fall of the power has left, with the word of dpkg for it
+	isEmpty  bool              // the same with rpm, which says that all is there
 	fails    map[string]string // a piece of a command, and what it says then
 	isOnce   bool              // it fails only the first time
 	accounts bool
@@ -31,7 +34,7 @@ type made struct {
 }
 
 func prepare(t *testing.T, files ...string) *made {
-	m := &made{t: t, has: map[string]bool{}, fails: map[string]string{}}
+	m := &made{t: t, has: map[string]bool{}, half: map[string]string{}, fails: map[string]string{}}
 	m.system = &system{root: t.TempDir(), pause: time.Millisecond, patience: patience{50 * time.Millisecond, 200 * time.Millisecond}}
 	m.run = m.does
 	m.daemon = Daemon{short(t)}
@@ -71,6 +74,9 @@ func (m *made) does(ctx context.Context, heard func(string), line ...string) (st
 	if m.before != nil {
 		m.before(all)
 	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	for piece, says := range m.fails {
 		if strings.Contains(all, piece) {
 			if m.isOnce {
@@ -85,10 +91,15 @@ func (m *made) does(ctx context.Context, heard func(string), line ...string) (st
 	last := line[len(line)-1]
 	switch {
 	case line[0] == "dpkg-query":
+		if state := m.half[last]; state != "" {
+			return state, nil
+		}
 		if !m.has[last] {
 			return "", errFailed
 		}
 		return "installed", nil
+	case line[0] == "apt-get" && slices.Contains(line, "install") && len(m.half) > 0:
+		return "E: The package iogrid-programs needs to be reinstalled, but I can't find an archive for it.", errFailed
 	case line[0] == "rpm" && line[1] == "-q":
 		if !m.has[last] {
 			return "", errFailed
@@ -101,24 +112,43 @@ func (m *made) does(ctx context.Context, heard func(string), line ...string) (st
 		m.accounts = true
 	case line[0] == "userdel":
 		m.accounts = false
-	case strings.Contains(all, "-only"):
+	case strings.Contains(all, "--download"):
 		heard("dlstatus:1:50.0000:Retrieving file 1 of 2")
 	case line[0] != "dpkg" && slices.Contains(line, "install"):
 		heard("pmstatus:iogrid:50.0000:Unpacking iogrid")
+		if line[0] == "dnf" && m.has["iogrid"] && m.has["iogrid-programs"] {
+			return "Nothing to do.", nil
+		}
 		for _, name := range names {
 			m.has[name] = true
 		}
 		m.lay(units+service, "")
 		m.lay(units+place, "")
 		m.lay(placeTools, "")
+	case strings.Contains(all, "systemctl enable") && m.isEmpty:
+		return "", errFailed
 	case strings.Contains(all, "systemctl enable"):
+		m.lay(wanted+service, "")
+		m.lay(wanted+place, "")
 		m.lay(placeSocket, "")
 		if m.d == nil {
 			m.d = listen(m.t, m.daemon.Socket, isOn)
 		}
-	case line[0] == "dpkg" && line[1] == "--purge", line[0] == "rpm" && line[1] == "-e":
+	case line[0] == "dpkg" && slices.Contains(line, "--purge"), line[0] == "rpm" && line[1] == "-e":
+		if len(m.half) > 0 && !slices.Contains(line, "--force-remove-reinstreq") {
+			return "Package is in a very bad inconsistent state", errFailed
+		}
 		for _, name := range line[2:] {
 			delete(m.has, name)
+			delete(m.half, name)
+		}
+		if !m.has["iogrid"] {
+			m.isEmpty = false
+			_ = os.Remove(m.at(units + service))
+			_ = os.Remove(m.at(units + place))
+		}
+		if !m.has["iogrid-programs"] {
+			_ = os.Remove(m.at(placeTools))
 		}
 	}
 	return "", nil
@@ -144,18 +174,29 @@ func (m *made) text(file string) string {
 
 func quiet(Step) {}
 
-// What is not noted stays for ever, and nobody knows why it is there.
-func TestNotesBeforeItAdds(t *testing.T) {
+// What is not noted stays for ever, and nobody knows why it is there. What is noted too early is taken away from somebody who
+// has brought it himself.
+func TestNotesJustBeforeItAdds(t *testing.T) {
 	m := prepare(t)
+	entry := added{Files: []string{aptEntry}}
+	coming := added{Files: entry.Files, Packages: names, Halfway: true}
+	all := added{Files: []string{aptEntry, installedBy}, Packages: names, Folders: keeps, Services: []string{place, service}, Account: true}
+	seen := 0
 	m.before = func(line string) {
-		if strings.Contains(line, "install") || strings.Contains(line, "update") || strings.Contains(line, "useradd") {
-			a := m.noted()
-			if !slices.Equal(a.Packages, names) || !slices.Contains(a.Files, aptEntry) || !slices.Contains(a.Files, installedBy) || !a.Account ||
-				!slices.Equal(a.Folders, keeps) || len(a.Services) != 2 {
-				t.Errorf("before %q there is only %+v", line, a)
+		for piece, want := range map[string]added{" update ": entry, "--download-only": entry, "--no-download": coming, "useradd": all, "systemctl enable": all} {
+			if strings.Contains(line, piece) {
+				seen++
+				if a := m.noted(); !reflect.DeepEqual(a, want) {
+					t.Errorf("before %q there is %+v", line, a)
+				}
 			}
 		}
 	}
+	defer func() {
+		if seen != 5 {
+			t.Errorf("%d of 5", seen)
+		}
+	}()
 	var steps []Step
 	now, err := m.add(t.Context(), Programs, person, forward(func(s Step) { steps = append(steps, s) }))
 	if err != nil || now.Part(Programs).State != "on" {
@@ -185,7 +226,7 @@ func TestTakesAwayWhatItHasAdded(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.lay(keeps[0]+"/state", "")
-	if err := m.remove(t.Context(), quiet); err != nil {
+	if err := m.remove(t.Context(), person, quiet); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(m.d.all(), `{"cmd":"switch","module":"programs","on":false}`+"\n") || !m.did("systemctl disable --quiet --now iogridd.service iogrid-programs.service") {
@@ -204,14 +245,14 @@ func TestTakesAwayWhatItHasAdded(t *testing.T) {
 	}
 	// Twice does no harm.
 	m.lines = nil
-	if err := m.remove(t.Context(), quiet); err != nil || m.lines != nil {
+	if err := m.remove(t.Context(), person, quiet); err != nil || m.lines != nil {
 		t.Error(err, m.lines)
 	}
 }
 
 // Somebody has had the package, its account and its entry before.
 func TestLeavesWhatWasThere(t *testing.T) {
-	m := prepare(t, "/etc/systemd/system/multi-user.target.wants/iogridd.service", keeps[0]+"/state", installedBy)
+	m := prepare(t, wanted+service, keeps[0]+"/state", installedBy)
 	m.lay("/etc/apt/sources.list.d/mine.list", "# deb https://old.example/latest ./\ndeb https://packages.example/latest ./\n")
 	m.has["iogrid"], m.accounts = true, true
 	if _, err := m.add(t.Context(), Programs, person, quiet); err != nil {
@@ -220,7 +261,7 @@ func TestLeavesWhatWasThere(t *testing.T) {
 	if !m.did("Dir::Etc::sourcelist=" + m.at("/etc/apt/sources.list.d/mine.list")) {
 		t.Errorf("not by the entry that is there: %q", m.lines)
 	}
-	if err := m.remove(t.Context(), quiet); err != nil {
+	if err := m.remove(t.Context(), person, quiet); err != nil {
 		t.Fatal(err)
 	}
 	for _, one := range []string{"/etc/apt/sources.list.d/mine.list", keeps[0] + "/state", installedBy} {
@@ -239,12 +280,12 @@ func TestTheNoteIsNoOrder(t *testing.T) {
 	text, _ := json.Marshal(added{Packages: []string{"coreutils"}, Folders: []string{"/etc", "/"}, Services: []string{"dbus.service"}})
 	m.lay(note, string(text))
 	m.has["coreutils"] = true
-	if err := m.remove(t.Context(), quiet); err != nil || !m.has["coreutils"] || !m.isThere("/etc/passwd") || m.did("dbus") {
+	if err := m.remove(t.Context(), person, quiet); err != nil || !m.has["coreutils"] || !m.isThere("/etc/passwd") || m.did("dbus") {
 		t.Error(err, m.has, m.lines)
 	}
 }
 
-func TestBrokenOffItGoesOn(t *testing.T) {
+func TestWhatFailsLeavesNothing(t *testing.T) {
 	for fails, want := range map[string]Problem{
 		"E: Failed to fetch https://packages.example: Could not resolve":                                                                                     Offline,
 		"W: GPG error: The following signatures couldn't be verified because the public key is not available: NO_PUBKEY 1\nE: The repository is not signed.": NotSigned,
@@ -258,14 +299,184 @@ func TestBrokenOffItGoesOn(t *testing.T) {
 		if m.did("--no-download") || m.did("systemctl") || m.accounts {
 			t.Errorf("it went on: %q", m.lines)
 		}
-		first := m.noted()
+		if m.isThere(note) || m.isThere(aptEntry) {
+			t.Errorf("there is still %q, %q", m.text(note), m.text(aptEntry))
+		}
 		m.fails = map[string]string{}
 		if _, err := m.add(t.Context(), Programs, person, quiet); err != nil {
 			t.Fatal(err)
 		}
-		if again := m.noted(); !slices.Equal(first.Packages, again.Packages) || !slices.Equal(first.Files, again.Files) {
-			t.Errorf("it has forgotten: %+v, %+v", first, again)
+		if a := m.noted(); !slices.Equal(a.Packages, names) || !slices.Contains(a.Files, aptEntry) {
+			t.Errorf("the second time: %+v", a)
 		}
+	}
+	// The packages are there, and the rest does not come.
+	m := prepare(t)
+	m.fails["useradd"] = "no"
+	if _, err := m.add(t.Context(), Programs, person, quiet); err == nil {
+		t.Fatal("it did not notice")
+	}
+	if a := m.noted(); !reflect.DeepEqual(a, added{Packages: names, Files: []string{aptEntry}, Folders: []string{}, Services: []string{}}) {
+		t.Errorf("%+v", a)
+	}
+}
+
+// his sets ioGrid up in his own way.
+func (m *made) his(more ...string) {
+	m.t.Helper()
+	m.has["iogrid"], m.accounts = true, true
+	for _, one := range append(more, aptEntry, keeps[0]+"/identity.json") {
+		m.lay(one, "his")
+	}
+}
+
+func (m *made) leavesHis() {
+	m.t.Helper()
+	if !m.has["iogrid"] || !m.accounts || m.text(keeps[0]+"/identity.json") != "his" || m.text(aptEntry) != "his" {
+		m.t.Errorf("gone is something of his: %v, %v, %q, %q; %q", m.has, m.accounts, m.text(keeps[0]+"/identity.json"), m.text(aptEntry), m.lines)
+	}
+}
+
+// The network was away, or he has thought better of it. Then he sets ioGrid up himself.
+func TestWhatHeBringsLaterIsHis(t *testing.T) {
+	failed := func(t *testing.T) *made {
+		m := prepare(t)
+		m.fails["--download-only"] = "E: Failed to fetch https://packages.example: Could not resolve"
+		if _, err := m.add(t.Context(), Programs, person, quiet); !errors.Is(err, Offline) {
+			t.Fatal(err)
+		}
+		m.fails = map[string]string{}
+		return m
+	}
+	m := failed(t)
+	m.his("/etc/systemd/system/" + service)
+	if err := m.remove(t.Context(), person, quiet); err != nil {
+		t.Error(err)
+	}
+	m.leavesHis()
+
+	m = failed(t)
+	m.his(units + service)
+	if _, err := m.add(t.Context(), Programs, person, quiet); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.remove(t.Context(), person, quiet); err != nil || m.has["iogrid-programs"] {
+		t.Error(err, m.has)
+	}
+	m.leavesHis()
+
+	// It is broken off just when it looks at what is there.
+	for _, look := range []string{"dpkg-query", "getent"} {
+		m = prepare(t)
+		m.his(units + service)
+		ctx, stop := context.WithCancel(t.Context())
+		m.before = func(line string) {
+			if strings.HasPrefix(line, look) {
+				stop()
+			}
+		}
+		if _, err := m.add(ctx, Programs, person, quiet); !errors.Is(err, context.Canceled) {
+			t.Errorf("%v, %q", err, m.lines)
+		}
+		if err := m.remove(t.Context(), person, quiet); err != nil || m.has["iogrid-programs"] {
+			t.Error(err, m.has)
+		}
+		m.leavesHis()
+	}
+}
+
+// He has one of his own by now, beside what was added. Both would lose by it.
+func TestTakesNothingAwayBesideAnotherIogrid(t *testing.T) {
+	m := prepare(t)
+	if _, err := m.add(t.Context(), Programs, person, quiet); err != nil {
+		t.Fatal(err)
+	}
+	before := m.noted()
+	m.his("/etc/systemd/system/" + service)
+	m.lines = nil
+	if err := m.remove(t.Context(), person, quiet); !errors.Is(err, OtherIogrid) || m.lines != nil || !reflect.DeepEqual(before, m.noted()) {
+		t.Errorf("%v, %q, %+v", err, m.lines, m.noted())
+	}
+	m.leavesHis()
+	if err := os.Remove(m.at("/etc/systemd/system/" + service)); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.remove(t.Context(), person, quiet); err != nil || len(m.has) != 0 {
+		t.Error(err, m.has)
+	}
+}
+
+// falls lets the power go when that command runs, and leaves what it does then.
+func (m *made) falls(during string, leaves func()) {
+	m.t.Helper()
+	defer func() {
+		if recover() != during {
+			m.t.Error("the power did not go")
+		}
+		m.before = nil
+		_ = os.Remove(m.at(placeSocket))
+		if m.d != nil {
+			m.d.set("")
+			_ = os.Remove(m.daemon.Socket)
+			m.d = nil
+		}
+	}()
+	m.before = func(line string) {
+		if strings.Contains(line, during) {
+			leaves()
+			panic(during)
+		}
+	}
+	_, _ = m.add(context.Background(), Programs, person, quiet)
+}
+
+func TestThePowerGoesWhileItInstalls(t *testing.T) {
+	half := func(m *made) {
+		m.half["iogrid"], m.half["iogrid-programs"] = "unpacked", "half-installed"
+		m.lay(units+service, "")
+		m.lay(units+place, "")
+	}
+	empty := func(m *made) { // and rpm says that both are installed
+		m.has["iogrid"], m.has["iogrid-programs"], m.isEmpty = true, true, true
+		for _, file := range []string{units + service, units + place, placeTools} {
+			m.lay(file, "")
+		}
+	}
+	for name, one := range map[string]struct {
+		system func(*testing.T, ...string) *made
+		during string
+		leaves func(*made)
+	}{
+		"apt": {prepare, "--no-download", half},
+		"dnf": {prepareDNF, "dnf -y install --setopt=install_weak_deps=0", empty},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := one.system(t)
+			m.falls(one.during, func() { one.leaves(m) })
+			if err := m.remove(t.Context(), person, quiet); err != nil || len(m.has)+len(m.half) != 0 || m.isThere(note) || m.isThere(units+service) {
+				t.Errorf("taken away: %v; %v, %v, %s", err, m.has, m.half, m.text(note))
+			}
+
+			m = one.system(t)
+			m.falls(one.during, func() { one.leaves(m) })
+			if now, err := m.add(t.Context(), Programs, person, quiet); err != nil || now.Part(Programs).State != "on" || len(m.half) != 0 || m.isEmpty {
+				t.Errorf("on again: %v, %v; %v, %q", now, err, m.half, m.lines)
+			}
+			if a := m.noted(); a.Halfway || !slices.Equal(a.Packages, names) {
+				t.Errorf("%+v", a)
+			}
+
+			// An update of it: what the computer is for ioGrid stays.
+			m.lay(keeps[0]+"/identity.json", "ours")
+			m.d.set(`{"ok":false,"error":"this iogridd does not know that"}` + "\n")
+			m.falls(one.during, func() { one.leaves(m) })
+			if _, err := m.add(t.Context(), Programs, person, quiet); err != nil || m.text(keeps[0]+"/identity.json") != "ours" {
+				t.Errorf("after an update: %v, %q", err, m.lines)
+			}
+			if err := m.remove(t.Context(), person, quiet); err != nil || m.isThere(keeps[0]) || m.accounts || m.isThere(note) {
+				t.Errorf("taken away at last: %v, %v, %s", err, m.accounts, m.text(note))
+			}
+		})
 	}
 }
 
@@ -281,7 +492,7 @@ func TestDoesNotComeUp(t *testing.T) {
 	if !errors.Is(err, Broken) || now.Parts != nil || !m.did("systemctl disable") {
 		t.Errorf("%+v, %v, %q", now, err, m.lines)
 	}
-	if err := m.remove(t.Context(), quiet); err != nil || len(m.has) != 0 {
+	if err := m.remove(t.Context(), person, quiet); err != nil || len(m.has) != 0 {
 		t.Error(err, m.has)
 	}
 }
@@ -358,7 +569,7 @@ func TestWhatItDoesNotDo(t *testing.T) {
 		if _, err := Add(t.Context(), Programs, person, quiet); !errors.Is(err, NotAllowed) {
 			t.Error(err)
 		}
-		if err := Remove(t.Context(), quiet); !errors.Is(err, NotAllowed) {
+		if err := Remove(t.Context(), person, quiet); !errors.Is(err, NotAllowed) {
 			t.Error(err)
 		}
 	}
@@ -473,7 +684,7 @@ func TestDNF(t *testing.T) {
 	if m.text(dnfKey) != "the key" || !strings.Contains(m.text(dnfEntry), "baseurl") || !m.did("--enablerepo=iogrid --setopt=iogrid.skip_if_unavailable=0") || m.did("apt-get") {
 		t.Errorf("%q", m.lines)
 	}
-	if err := m.remove(t.Context(), quiet); err != nil || !m.did("rpm -e iogrid iogrid-programs") || m.isThere(dnfKey) || m.isThere(dnfEntry) {
+	if err := m.remove(t.Context(), person, quiet); err != nil || !m.did("rpm -e --allmatches iogrid iogrid-programs") || m.isThere(dnfKey) || m.isThere(dnfEntry) {
 		t.Errorf("%v, %q", err, m.lines)
 	}
 

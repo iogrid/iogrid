@@ -45,8 +45,14 @@ for a person without a terminal, and a way to ask it which switches it has.
    somebody takes it away.
 10. **The account comes through the browser, as on a Mac.** The big one makes the address with a secret that counts once; the browser comes back to
     this computer with the permission of the account (ADR 0011). On Linux that was only possible with a command.
+    Every account of a computer reads the command lines of the others, and a browser is called with its address on one. So the panel gives it
+    an address of its own door, which leads on once and only for the person's own account. And the big one asks the kernel who brings the secret: it counts only
+    for the account that wanted it, and for root. *Pattern: a permission bound to who asked for it, as an app's own redirect with proof (RFC 8252, 7636).*
 11. **When nothing is switched on, the page offers to take the parts away.** Only what this way has installed goes, by a note that root keeps.
-    What was there before stays: if the computer already has an `iogridd` that came in another way, the page says so and touches nothing.
+    Each thing is written into it just before it comes, and taken out again when it does not come. So what somebody brings himself later is his.
+    If the computer has an `iogridd` that came in another way, nothing is added and nothing taken away, and the page says so.
+    While the packages come, the note says that too. Who finds that in it knows that the power has gone: the next "on" takes those packages out and
+    brings them anew, "take away" takes the halves too. *Pattern: a write-ahead note, with an undo for each step.*
 12. **The VPN stays as it is.** The traffic of the big one goes out beside it, as with any `iogridd` (ADR 0032): on Linux the VPN knows it by its
     service, also when that comes while the VPN is on. The installation restarts nothing of the small one.
 13. **A part has a switch only from the day on which it brings something.** Before that it stands there as coming, with a link that tells when it opens. Our service says
@@ -87,13 +93,14 @@ Without a desktop: `sudo iogrid-vpn earn programs on` does the same, says the sa
 | A program of the person calls the installer with something of its own | The same question appears. The installer takes one word from a list, no path, no name of a package, no address, and nothing from the surroundings of the caller |
 | A wrong server or a wrong package in between | apt and dnf refuse a list or a package that our key has not signed. The key came with the package of the VPN |
 | A person without rights switches on what is there | Only root and the person who set it up may. Everybody else hears `not_allowed`, and the page offers the administrator's question |
-| The sign-in of one person lands at another | The address counts once and is given only to who may change something. The page on the website shows the account before "Connect". A computer that is in an account refuses another one (ADR 0009) |
+| The sign-in of one person lands at another | The address counts once and is given only to who may change something, and its secret counts only from that account of the computer (point 10). The page on the website shows the account before "Connect". A computer that is in an account refuses another one (ADR 0009) |
+| Another account of the computer reads the secret on a command line, and brings it first | It stands on none (point 10). Who has it all the same is refused: his connection belongs to another account |
 | Somebody else at the same computer reads whose account it is | He sees that it is set up, not by whom |
 | A website switches something on | It can send a browser to the local page, and without the secret nothing happens (ADR 0011). `modules` and `switch` are only on the socket, which no browser reaches |
 | The switch says on and nothing runs | Point 8, and a test that ends the place while the switch is on |
-| Taking away takes what belongs to somebody | The note of point 11 is written before the installation, and holds only what was not there |
+| Taking away takes what belongs to somebody | The note of point 11 holds only what was not there and came this way. Beside an ioGrid that came in another way, "take away" refuses |
 | Somebody answers in the place of our service that a part is open | Only over TLS as `api.iogrid.org`. Even then it only shows a switch: the packages are still those that our key has signed |
-| The power goes in the middle | The package manager ends the work the next time, or says what it needs. The note is there already, so that both can be taken away |
+| The power goes in the middle | Point 11. The disk is written out before the packages come, so the note and the packages are whole. Afterwards the person's own package manager works again |
 
 When an administrator types his password for somebody else, that person has set it up, and it is his account.
 
@@ -102,6 +109,11 @@ When an administrator types his password for somebody else, that person has set 
 - The computer with a package manager other than apt or dnf. The page says that in one sentence, and the command of the website is still there.
 - Nothing is installed by itself: no part, and no newer version outside the updates of the system.
 - A Mac and a Windows computer: the contract has their side, the program comes next.
+- The power goes in the seconds between the note and the first package, and then the person installs the package `iogrid` himself and makes no service of his own:
+  "take away" takes that package for ours.
+- The package `iogrid` was the person's, and the power goes while this way brings its newer version on a Red Hat system: his package manager has to put it right
+  (`dnf reinstall iogrid`).
+- Another account of the computer can be in the way: with a program of its own called `iogridd`, nothing is added or taken away while that runs. Nothing is harmed.
 
 ## Not chosen
 

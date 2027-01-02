@@ -153,6 +153,12 @@ type added struct {
 	Folders  []string `json:"folders"`
 	Services []string `json:"services"`
 	Account  bool     `json:"account"`
+	// Halfway: the packages are on their way. Whoever finds it in the note knows that the power has gone since.
+	Halfway bool `json:"halfway,omitempty"`
+}
+
+func (a added) isEmpty() bool {
+	return len(a.Packages)+len(a.Files)+len(a.Folders)+len(a.Services) == 0 && !a.Account && !a.Halfway
 }
 
 func (s *system) readNote() (a added, err error) {
@@ -217,8 +223,8 @@ func (s *system) offered(ctx context.Context, part string) error {
 	return Coming
 }
 
-// Add fetches and starts what the part needs, and switches it on for that person, who may change it from then on. Broken off,
-// the next run goes on where this one has stopped.
+// Add fetches and starts what the part needs, and switches it on for that person, who may change it from then on. What does
+// not come leaves nothing here. After a fall of the power the next run puts it right.
 func Add(ctx context.Context, part string, person int, tell func(Step)) (Modules, error) {
 	if os.Geteuid() != 0 {
 		return Modules{}, NotAllowed
@@ -266,14 +272,23 @@ func (s *system) add(ctx context.Context, part string, person int, tell func(Ste
 		return now, why
 	}
 	tell(Step{Step: Listing})
-	_, old := s.daemon.Modules(ctx)
-	isInstalled := s.isInstalled() && !errors.Is(old, ErrTooOld)
-	from, isOurs := s.source()
-	if err := s.write(ctx, person, isInstalled, from, isOurs); err != nil {
+	a, err := s.readNote()
+	if err != nil {
 		return now, err
 	}
-	if !isInstalled {
-		if err := s.install(ctx, from, isOurs, tell); err != nil {
+	if a.Halfway { // files may be empty, whatever the system says of its packages
+		if err := s.take(context.WithoutCancel(ctx), a.Packages, bar{tell, Listing, 0, 0}); err != nil {
+			return now, err
+		}
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, s.forget(ctx))
+		}
+	}()
+	_, old := s.daemon.Modules(ctx)
+	if a.Halfway || !s.isInstalled() || errors.Is(old, ErrTooOld) {
+		if err := s.install(ctx, tell); err != nil {
 			return now, err
 		}
 	}
@@ -304,50 +319,55 @@ func (s *system) settled(ctx context.Context, part string) (Modules, error) {
 	}
 }
 
-// write notes what is going to be added, before anything of it is.
-func (s *system) write(ctx context.Context, person int, isInstalled bool, from source, isOurs bool) error {
+// jot changes the note. What is going to come stands in it just before it comes, and nothing earlier: what somebody brings
+// himself is his.
+func (s *system) jot(change func(*added)) error {
 	a, err := s.readNote()
 	if err != nil {
 		return err
 	}
-	more := func(all *[]string, one string) {
-		if !slices.Contains(*all, one) {
-			*all = append(*all, one)
+	change(&a)
+	if a.isEmpty() {
+		if err := os.Remove(s.at(note)); !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
+		return nil
 	}
-	if !isInstalled {
-		for _, name := range names {
-			if !s.packages().has(ctx, s, name) {
-				more(&a.Packages, name)
-			}
-		}
-		if isOurs {
-			for _, f := range from.lay {
-				if !s.isThere(f.to) {
-					more(&a.Files, f.to)
-				}
-			}
-		}
-	}
-	if person != 0 && !s.isThere(installedBy) {
-		more(&a.Files, installedBy)
-	}
-	for _, one := range keeps {
-		if !s.isThere(one) {
-			more(&a.Folders, one)
-		}
-	}
-	for _, one := range []string{place, service} {
-		if !s.isThere(wanted + one) {
-			more(&a.Services, one)
-		}
-	}
-	a.Account = a.Account || !s.hasAccount(ctx)
 	text, err := json.Marshal(a)
 	if err != nil {
 		return err
 	}
 	return s.put(note, append(text, '\n'), 0o600)
+}
+
+// missing adds to a list what is not here.
+func missing(all []string, isHere func(string) bool, ones ...string) []string {
+	for _, one := range ones {
+		if !isHere(one) && !slices.Contains(all, one) {
+			all = append(all, one)
+		}
+	}
+	return all
+}
+
+// forget takes out of the note what has not come after all. Without a package the way to our repository goes too.
+func (s *system) forget(ctx context.Context) error {
+	ctx = context.WithoutCancel(ctx)
+	return s.jot(func(a *added) {
+		a.Packages = slices.DeleteFunc(a.Packages, func(name string) bool { return !s.packages().isLeft(ctx, s, name) })
+		if len(a.Packages) == 0 {
+			a.Halfway = false
+			for _, one := range []string{aptEntry, dnfEntry, dnfKey} {
+				if slices.Contains(a.Files, one) {
+					_ = os.Remove(s.at(one)) // it stays in the note when it does not go
+				}
+			}
+		}
+		isGone := func(one string) bool { return !s.isThere(one) }
+		a.Files, a.Folders = slices.DeleteFunc(a.Files, isGone), slices.DeleteFunc(a.Folders, isGone)
+		a.Services = slices.DeleteFunc(a.Services, func(one string) bool { return !s.isThere(wanted + one) })
+		a.Account = a.Account && s.hasAccount(ctx)
+	})
 }
 
 func (s *system) hasAccount(ctx context.Context) bool {
@@ -356,12 +376,21 @@ func (s *system) hasAccount(ctx context.Context) bool {
 }
 
 // install leads the system to our repository, and lets its package manager do the rest. It looks at the signatures.
-func (s *system) install(ctx context.Context, from source, isOurs bool, tell func(Step)) error {
+func (s *system) install(ctx context.Context, tell func(Step)) error {
 	var disk unix.Statfs_t
 	if err := unix.Statfs(s.at("/usr"), &disk); err == nil && disk.Bavail*uint64(disk.Bsize) < needs { //nolint:gosec // never negative
 		return NoRoom
 	}
+	p := s.packages()
+	from, isOurs := p.source(s)
 	if isOurs {
+		if err := s.jot(func(a *added) {
+			for _, f := range from.lay {
+				a.Files = missing(a.Files, s.isThere, f.to)
+			}
+		}); err != nil {
+			return err
+		}
 		for _, f := range from.lay {
 			if s.isThere(f.to) {
 				continue
@@ -371,27 +400,47 @@ func (s *system) install(ctx context.Context, from source, isOurs bool, tell fun
 			}
 		}
 	}
-	p := s.packages()
 	if err := p.list(ctx, s, from, bar{tell, Listing, 0, 5}); err != nil {
 		return err
 	}
+	unix.Sync() // apt does not, and would take an empty list for the newest one after a fall of the power
 	if err := p.fetch(ctx, s, from, bar{tell, Fetching, 5, 65}); err != nil {
 		return err
 	}
 	// From here on nobody breaks it off: half a package is worse than one too many.
-	if err := p.install(context.WithoutCancel(ctx), s, bar{tell, Installing, 70, 25}); err != nil {
+	ctx = context.WithoutCancel(ctx)
+	if err := s.jot(func(a *added) {
+		a.Packages = missing(a.Packages, func(name string) bool { return p.has(ctx, s, name) }, names...)
+		a.Halfway = true
+	}); err != nil {
+		return err
+	}
+	unix.Sync()
+	if err := p.install(ctx, s, bar{tell, Installing, 70, 25}); err != nil {
 		return err
 	}
 	if !s.isInstalled() {
 		log.Print("the packages are there, and bring no service")
 		return Broken
 	}
-	return nil
+	unix.Sync() // rpm does not
+	return s.jot(func(a *added) { a.Halfway = false })
 }
 
 // start makes the two services run, which the package has brought switched off.
 func (s *system) start(ctx context.Context, person int) (err error) {
-	if !s.hasAccount(ctx) {
+	hasAccount := s.hasAccount(context.WithoutCancel(ctx))
+	if err := s.jot(func(a *added) {
+		if person != 0 {
+			a.Files = missing(a.Files, s.isThere, installedBy)
+		}
+		a.Folders = missing(a.Folders, s.isThere, keeps...)
+		a.Services = missing(a.Services, func(one string) bool { return s.isThere(wanted + one) }, place, service)
+		a.Account = a.Account || !hasAccount
+	}); err != nil {
+		return err
+	}
+	if !hasAccount {
 		if _, err := s.run(ctx, nil, "useradd", "--system", "--user-group", "--no-create-home", "--home-dir", keeps[0], "--shell", "/usr/sbin/nologin", account); err != nil {
 			return err
 		}
@@ -445,15 +494,16 @@ func (s *system) stop(ctx context.Context, started []string) error {
 	return err
 }
 
-// Remove switches everything off and takes away what Add has put here. What was here before stays.
-func Remove(ctx context.Context, tell func(Step)) error {
+// Remove switches everything off and takes away what Add has put here. What was here before stays, and everything does when
+// that person has an ioGrid of his own by now.
+func Remove(ctx context.Context, person int, tell func(Step)) error {
 	if os.Geteuid() != 0 {
 		return NotAllowed
 	}
-	return this().remove(ctx, forward(tell))
+	return this().remove(ctx, person, forward(tell))
 }
 
-func (s *system) remove(ctx context.Context, tell func(Step)) error {
+func (s *system) remove(ctx context.Context, person int, tell func(Step)) error {
 	open, err := s.alone()
 	if err != nil {
 		return err
@@ -465,6 +515,9 @@ func (s *system) remove(ctx context.Context, tell func(Step)) error {
 	}
 	if !s.isThere(note) {
 		return nil
+	}
+	if s.hasOther(person) {
+		return OtherIogrid
 	}
 	tell(Step{Removing, 10, ""})
 	if now, err := s.daemon.Modules(ctx); err == nil {
@@ -482,16 +535,8 @@ func (s *system) remove(ctx context.Context, tell func(Step)) error {
 	}
 	tell(Step{Removing, 40, ""})
 	ctx = context.WithoutCancel(ctx)
-	var gone []string
-	for _, name := range a.Packages {
-		if slices.Contains(names, name) && s.packages() != nil && s.packages().has(ctx, s, name) {
-			gone = append(gone, name)
-		}
-	}
-	if len(gone) > 0 {
-		if err := s.packages().remove(ctx, s, gone, bar{tell, Removing, 40, 40}); err != nil {
-			return err
-		}
+	if err := s.take(ctx, a.Packages, bar{tell, Removing, 40, 40}); err != nil {
+		return err
 	}
 	tell(Step{Removing, 80, ""})
 	if a.Account && s.hasAccount(ctx) {
@@ -513,6 +558,21 @@ func (s *system) remove(ctx context.Context, tell func(Step)) error {
 		return fmt.Errorf("not everything could be taken away: %w", err)
 	}
 	return os.Remove(s.at(note)) // last, so that a second run finds what this one has left
+}
+
+// take takes away those of our packages that the note names, and what is left of them.
+func (s *system) take(ctx context.Context, noted []string, b bar) error {
+	p := s.packages()
+	if p == nil {
+		return nil
+	}
+	gone := slices.DeleteFunc(slices.Clone(noted), func(name string) bool {
+		return !slices.Contains(names, name) || !p.isLeft(ctx, s, name)
+	})
+	if len(gone) == 0 {
+		return nil
+	}
+	return p.remove(ctx, s, gone, b)
 }
 
 // Caller is the person who has asked for the administrator: polkit and sudo say it.

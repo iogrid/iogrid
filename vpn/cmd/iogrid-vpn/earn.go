@@ -94,7 +94,7 @@ func earning(ctx context.Context, args []string, in io.Reader, out io.Writer) er
 
 func change(ctx context.Context, d earn.Daemon, said []string, tell func(earn.Step)) error {
 	if said[0] == "remove" {
-		return earn.Remove(ctx, tell)
+		return earn.Remove(ctx, earn.Caller(), tell)
 	}
 	part, isOn := said[0], said[1] == "on"
 	if isOn {

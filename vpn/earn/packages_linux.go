@@ -23,6 +23,8 @@ type packages interface {
 	// source is the entry that leads to our repository: one that is there, or ours.
 	source(s *system) (from source, isOurs bool)
 	has(ctx context.Context, s *system, name string) bool
+	// isLeft: it is here, or a half of it.
+	isLeft(ctx context.Context, s *system, name string) bool
 	// list asks for our list alone.
 	list(ctx context.Context, s *system, from source, b bar) error
 	// fetch brings the packages with what they need, and installs nothing.
@@ -53,8 +55,6 @@ func (s *system) packages() packages {
 	}
 	return nil
 }
-
-func (s *system) source() (source, bool) { return s.packages().source(s) }
 
 // find looks for an entry with the address of ours. The first word of a line that counts is not "#".
 func (s *system) find(address string, where ...string) (file, before string) {
@@ -130,9 +130,21 @@ func (apt) source(s *system) (source, bool) {
 	return source{file: s.at(aptEntry), lay: []file{{aptEntry, text}}}, true
 }
 
-func (apt) has(ctx context.Context, s *system, name string) bool {
+func (a apt) has(ctx context.Context, s *system, name string) bool {
+	return a.state(ctx, s, name) == "installed"
+}
+
+func (a apt) isLeft(ctx context.Context, s *system, name string) bool {
+	state := a.state(ctx, s, name)
+	return state != "" && state != "not-installed"
+}
+
+func (apt) state(ctx context.Context, s *system, name string) string {
 	said, err := s.run(ctx, nil, "dpkg-query", "-W", "-f", "${db:Status-Status}", name)
-	return err == nil && strings.TrimSpace(said) == "installed"
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(said)
 }
 
 func (a apt) list(ctx context.Context, s *system, from source, b bar) error {
@@ -157,9 +169,10 @@ func (a apt) install(ctx context.Context, s *system, b bar) error {
 	return a.get(ctx, s, b, append([]string{"install", "--no-download", "--no-remove", "--no-install-recommends"}, names...)...)
 }
 
-// remove asks dpkg itself: apt would take along what needs them.
+// remove asks dpkg itself: apt would take along what needs them. With that word it takes a half one too, which would keep apt
+// from everything else.
 func (a apt) remove(ctx context.Context, s *system, gone []string, b bar) error {
-	return a.do(ctx, s, b, append([]string{"dpkg", "--purge"}, gone...)...)
+	return a.do(ctx, s, b, append([]string{"dpkg", "--force-remove-reinstreq", "--purge"}, gone...)...)
 }
 
 func (a apt) get(ctx context.Context, s *system, b bar, more ...string) error {
@@ -247,6 +260,8 @@ func (dnf) has(ctx context.Context, s *system, name string) bool {
 	return err == nil
 }
 
+func (d dnf) isLeft(ctx context.Context, s *system, name string) bool { return d.has(ctx, s, name) }
+
 func only(from source) []string { return []string{"--disablerepo=*", "--enablerepo=" + from.id} }
 
 func (d dnf) list(ctx context.Context, s *system, from source, b bar) error {
@@ -291,9 +306,9 @@ func (d dnf) install(ctx context.Context, s *system, b bar) error {
 	return d.do(ctx, s, b, append([]string{"install", "--setopt=install_weak_deps=0"}, names...)...)
 }
 
-// remove asks rpm itself: dnf would take along what needs them.
+// remove asks rpm itself: dnf would take along what needs them. An update that was broken off leaves two of one name.
 func (dnf) remove(ctx context.Context, s *system, gone []string, _ bar) error {
-	line := append([]string{"rpm", "-e"}, gone...)
+	line := append([]string{"rpm", "-e", "--allmatches"}, gone...)
 	if said, err := s.run(ctx, nil, line...); err != nil {
 		return failed(line, said)
 	}

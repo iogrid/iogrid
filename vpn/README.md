@@ -161,7 +161,7 @@ The package brings `iogrid-vpn-app` ([`app/`](./app), [`cmd/iogrid-vpn-app`](./c
 | What it keeps | the last places, in `~/.local/state/iogrid-vpn/places` |
 | After an update | the program that runs takes the new one within a minute, once the panel is closed |
 
-**Who may open the panel:** the person who runs it, and nobody else. The page comes from 127.0.0.1, where every account of the computer and every website in the browser can knock. So the port is another one each time and closes three minutes after the last look, and before a byte goes out Linux is asked whose account the connection belongs to (`/proc/net/tcp`). The address has a key that opens once, and then there is a cookie that no script can read and no website of the internet can send along. `Host`, `Origin` and `Sec-Fetch-Site` are checked at every request.
+**Who may open the panel:** the person who runs it, and nobody else. The page comes from 127.0.0.1, where every account of the computer and every website in the browser can knock. So the port is another one each time and closes three minutes after the last look, and before a byte goes out Linux is asked whose account the connection belongs to (`/proc/net/tcp`). The address has a key that opens once, and then there is a cookie that no script can read and no website of the internet can send along. `Host`, `Origin` and `Sec-Fetch-Site` are checked at every request. The address that connects a computer to an account goes the same way: the browser gets one of this door, which leads on once, because every account of the computer can read the command line of a browser.
 
 The same the other way round: once the program has ended, its port is free for every account, and a page that is still open must not believe who answers there. So the page gets a secret when it opens, new each time. With each request it sends a random question, and the answer proves (HMAC-SHA256 of the question) that it comes from who has that secret. A page without such an answer says that it has ended, and asks nobody any more; what it showed last is gone after five seconds at most, and the code of a month goes out only right after a proof, and sealed with the secret (AES-GCM). A browser sends an order again by itself when the connection breaks, and then somebody else may have the port. What stays: whoever loads the page anew after its program has ended sees what is at the port then. So the page says to open the program again.
 
@@ -178,7 +178,7 @@ The same application can do more, and gets it only when its person wants it ([AD
 | Who may switch it then | who has set it up, without a password, and root. Everybody else sees whether it runs, and not whose account it is |
 | What the switch shows | what `iogridd` says at this moment. It stands on only when the part runs, and an answer older than five seconds counts for nothing |
 | The VPN | runs on all the time, and what earns goes straight out beside it |
-| Taking away | offered when everything is off. Only what was added here goes, and who had `iogrid` before keeps it |
+| Taking away | offered when everything is off. Only what was added here goes, and who had `iogrid` before, or has set it up himself since, keeps it. It also clears up when the power went while the packages came |
 | Where it is not possible | no apt and no dnf, no systemd, or ioGrid was set up in another way: the page says which, in one sentence. On a Mac and on Windows the link leads to iogrid.org until the parts can be added there |
 
 ### How a window shows it, without a port
