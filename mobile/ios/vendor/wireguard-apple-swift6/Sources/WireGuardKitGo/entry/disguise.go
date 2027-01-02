@@ -142,30 +142,38 @@ func (w *wardrobe) worn() *disguise {
 	return w.wears
 }
 
-func (w *wardrobe) Send(b []byte, to conn.Endpoint) error {
+func (w *wardrobe) Send(messages [][]byte, to conn.Endpoint) error {
 	d := w.worn()
-	if d == nil || len(b) < shortest {
-		return w.Bind.Send(b, to)
+	if d == nil {
+		return w.Bind.Send(messages, to)
 	}
-	p := packets.Get().(*[]byte)
-	defer packets.Put(p)
-	*p = d.close(*p, b)
-	return w.Bind.Send(*p, to)
+	dressed := make([][]byte, len(messages))
+	for i, m := range messages {
+		if dressed[i] = m; len(m) < shortest {
+			continue
+		}
+		p := packets.Get().(*[]byte)
+		defer packets.Put(p)
+		*p = d.close(*p, m)
+		dressed[i] = *p
+	}
+	return w.Bind.Send(dressed, to)
 }
 
 func (w *wardrobe) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	all, port, err := w.Bind.Open(port)
 	for i, receive := range all {
 		receive := receive
-		all[i] = func(b []byte) (int, conn.Endpoint, error) {
-			n, from, err := receive(b)
-			if err != nil || isPlain(b[:n]) {
-				return n, from, err
+		all[i] = func(packets [][]byte, sizes []int, from []conn.Endpoint) (int, error) {
+			n, err := receive(packets, sizes, from)
+			if d := w.worn(); d != nil && err == nil {
+				for i, size := range sizes[:n] {
+					if p := packets[i][:size]; !isPlain(p) {
+						sizes[i] = d.open(p) // WireGuard throws an empty packet away
+					}
+				}
 			}
-			if d := w.worn(); d != nil {
-				n = d.open(b[:n]) // WireGuard throws an empty packet away
-			}
-			return n, from, nil
+			return n, err
 		}
 	}
 	return all, port, err

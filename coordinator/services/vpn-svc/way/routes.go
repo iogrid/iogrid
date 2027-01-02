@@ -12,8 +12,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -54,6 +54,8 @@ type words struct {
 	Home   string `json:"home,omitempty"`
 	Why    string `json:"why,omitempty"`
 	Direct *bool  `json:"direct,omitempty"`
+	// Hide: this device tells the home no address of its own, so it has no other way than ours.
+	Hide bool `json:"hide,omitempty"`
 
 	// Guests: whom a home may have let in; Shares: we bring guests to a home like this one; Guest: this one is a guest;
 	// Takes: how many a home lets in now; OnlyGuests: it is not there for its owner's own devices; Waits: why it lets
@@ -178,7 +180,7 @@ func (h *Hub) who(r *http.Request) (*line, error) {
 		if is.Owner == "" {
 			return nil, providerauth.ErrInvalid // nobody's computer has no devices
 		}
-		return &line{home: true, id: id, credential: token, account: is.Owner, address: caller(r), barred: h.bars(is.Owner, is),
+		return &line{home: true, id: id, credential: token, account: is.Owner, address: h.caller(r), barred: h.bars(is.Owner, is),
 			country: strings.ToLower(is.Country), ready: make(chan struct{}, 1)}, nil
 	}
 	id, _, _ := strings.Cut(rest, "_")
@@ -208,6 +210,7 @@ func (l *line) hello(ctx context.Context) error {
 		return errors.New("way: no words that we know")
 	}
 	want := "device"
+	l.hides = said.Hide
 	if l.home {
 		want = "home"
 		if l.key, err = key(said.Key); err != nil {
@@ -318,7 +321,7 @@ func (h *Hub) newCode(w http.ResponseWriter, r *http.Request) {
 func (h *Hub) join(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	// A code has 31^10 possibilities and lives for ten minutes; this keeps anybody from trying many.
-	if !h.tries.allow(caller(r)) {
+	if !h.tries.allow(h.caller(r)) {
 		svcauth.Error(w, http.StatusTooManyRequests, "too_many", "too many tries; wait a minute")
 		return
 	}
@@ -362,19 +365,21 @@ func (h *Hub) join(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// caller is the address that a call comes from, as the edge has written it down.
-func caller(r *http.Request) string {
-	if ip := net.ParseIP(r.Header.Get("X-Real-Ip")); ip != nil {
-		if v4 := ip.To4(); v4 != nil {
-			return v4.String()
-		}
-		return ip.Mask(net.CIDRMask(56, 128)).String() // one home has so many
+// caller is the line of the internet that a call comes from: its address, or in IPv6 the /56 that one home may have for
+// itself. It is "" when the entry in front does not pass the address on, and then nobody knows who stands at which line.
+func (h *Hub) caller(r *http.Request) string {
+	address := sharedserver.ClientIP(r.Header, r.RemoteAddr)
+	who := sharedserver.Caller(address)
+	if who == "" {
+		h.unknown.Seen(h.cfg.Log, address)
 	}
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	return host
+	if p, err := netip.ParsePrefix(who); err == nil {
+		return netip.PrefixFrom(p.Addr(), 56).Masked().String()
+	}
+	return who
 }
 
-// limiters let each caller try ten times, and then once in six seconds.
+// limiters let each caller try ten times, and then once in six seconds; all without an address ten times as often.
 type limiters struct {
 	mu  sync.Mutex
 	all map[string]*rate.Limiter
@@ -388,6 +393,9 @@ func (t *limiters) allow(who string) bool {
 	}
 	if t.all[who] == nil {
 		t.all[who] = rate.NewLimiter(rate.Every(6*time.Second), 10)
+		if who == "" {
+			t.all[who] = rate.NewLimiter(rate.Every(600*time.Millisecond), 100)
+		}
 	}
 	return t.all[who].Allow()
 }

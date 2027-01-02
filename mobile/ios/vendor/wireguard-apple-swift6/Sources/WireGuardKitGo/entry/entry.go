@@ -225,7 +225,9 @@ func (n *network) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	door, closed := n.door, make(chan struct{})
 	n.closed = closed
 	// Port 0: the socket after this one takes a free port, and does not ask for this one, which is not the phone's.
-	return []conn.ReceiveFunc{func(b []byte) (int, conn.Endpoint, error) { return door.receive(b, closed) }}, 0, nil
+	return []conn.ReceiveFunc{func(packets [][]byte, sizes []int, from []conn.Endpoint) (int, error) {
+		return door.receive(packets, sizes, from, closed)
+	}}, 0, nil
 }
 
 func (n *network) Close() error {
@@ -238,27 +240,39 @@ func (n *network) Close() error {
 	return n.direct.Close()
 }
 
-func (n *network) Send(b []byte, to conn.Endpoint) error {
+func (n *network) Send(packets [][]byte, to conn.Endpoint) error {
 	n.mu.RLock()
 	door := n.door
 	n.mu.RUnlock()
-	if door != nil {
-		return door.send(b, to)
+	if door == nil {
+		if _, is := to.(behind); is {
+			return conn.ErrWrongEndpointType
+		}
+		return n.direct.Send(packets, to)
 	}
-	return n.direct.Send(b, to)
+	var first error
+	for _, b := range packets {
+		if err := door.send(b, to); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
 }
 
 func (n *network) SetMark(mark uint32) error { return n.direct.SetMark(mark) }
 
-// behind is an end that was named or heard while there was a door. The phone's own sockets refuse it, also for what is
+// BatchSize is the same with a door and without, because a device asks once.
+func (n *network) BatchSize() int { return n.direct.BatchSize() }
+
+// behind is an end that was named or heard while there was a door. It is never spoken to past one, also not by what is
 // still under way in the device when the door goes: an answer to a handshake, for example.
-type behind struct{ conn.StdNetEndpoint }
+type behind struct{ *conn.StdNetEndpoint }
 
 func (n *network) ParseEndpoint(s string) (conn.Endpoint, error) {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	end, err := n.direct.ParseEndpoint(s)
-	if std, is := end.(conn.StdNetEndpoint); is && err == nil && n.door != nil {
+	if std, is := end.(*conn.StdNetEndpoint); is && err == nil && n.door != nil {
 		return behind{std}, nil
 	}
 	return end, err
@@ -387,43 +401,63 @@ func sum(b []byte, start uint32) uint16 {
 	return uint16(s)
 }
 
-func (d *door) receive(b []byte, closed chan struct{}) (int, conn.Endpoint, error) {
+// waits waits for one packet and takes with it those that are there already, at most so many.
+func (d *door) waits(way chan packet, closed chan struct{}, most int, takes func(i int, p packet)) (n int) {
 	select {
-	case p := <-d.in:
-		defer d.done(p.data)
-		return copy(b, p.data), behind{conn.StdNetEndpoint(p.from)}, nil
+	case p := <-way:
+		for {
+			takes(n, p)
+			d.done(p.data)
+			if n++; n == most {
+				return n
+			}
+			select {
+			case p = <-way:
+			default:
+				return n
+			}
+		}
 	case <-closed:
 	case <-d.closed:
 	}
-	return 0, nil, net.ErrClosed
+	return 0
+}
+
+func (d *door) receive(packets [][]byte, sizes []int, from []conn.Endpoint, closed chan struct{}) (int, error) {
+	n := d.waits(d.in, closed, len(packets), func(i int, p packet) {
+		sizes[i], from[i] = copy(packets[i], p.data), behind{&conn.StdNetEndpoint{AddrPort: p.from}}
+	})
+	if n == 0 {
+		return 0, net.ErrClosed
+	}
+	return n, nil
 }
 
 // Read gives the device of the entry what the phone's device has sent.
-func (d *door) Read(b []byte, offset int) (int, error) {
-	select {
-	case p := <-d.out:
-		defer d.done(p.data)
-		return copy(b[offset:], p.data), nil
-	case <-d.closed:
+func (d *door) Read(packets [][]byte, sizes []int, offset int) (int, error) {
+	n := d.waits(d.out, nil, len(packets), func(i int, p packet) { sizes[i] = copy(packets[i][offset:], p.data) })
+	if n == 0 {
 		return 0, os.ErrClosed
 	}
+	return n, nil
 }
 
 // Write takes what has come out of the entry. Only UDP to this door goes on: nothing else was asked for.
-func (d *door) Write(b []byte, offset int) (int, error) {
-	p, size := b[offset:], len(b)-offset
-	payload, from, ok := d.opened(p)
-	if !ok {
-		return size, nil
+func (d *door) Write(packets [][]byte, offset int) (int, error) {
+	for i, p := range packets {
+		payload, from, ok := d.opened(p[offset:])
+		if !ok {
+			continue
+		}
+		data := d.buffer(len(payload))
+		copy(data, payload)
+		select {
+		case d.in <- packet{data: data, from: from}:
+		case <-d.closed:
+			return i, os.ErrClosed
+		}
 	}
-	data := d.buffer(len(payload))
-	copy(data, payload)
-	select {
-	case d.in <- packet{data: data, from: from}:
-		return size, nil
-	case <-d.closed:
-		return 0, os.ErrClosed
-	}
+	return len(packets), nil
 }
 
 func (d *door) opened(p []byte) (payload []byte, from netip.AddrPort, ok bool) {
@@ -457,7 +491,7 @@ func (d *door) Close() error {
 }
 
 func (d *door) File() *os.File           { return nil }
-func (d *door) Flush() error             { return nil }
+func (d *door) BatchSize() int           { return 1 } // the sockets may take more at once, then it gives more
 func (d *door) MTU() (int, error)        { return mtu, nil }
 func (d *door) Name() (string, error)    { return "entry", nil }
 func (d *door) Events() <-chan tun.Event { return d.events }

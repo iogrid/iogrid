@@ -4,7 +4,7 @@ go 1.26.12
 
 require (
 	golang.org/x/sys v0.50.0
-	golang.zx2c4.com/wireguard v0.0.0-20230209153558-1e2c3e5a3c14
+	golang.zx2c4.com/wireguard v0.0.0-20260522210424-ecfc5a8d5446
 	golang.zx2c4.com/wireguard/apple v0.0.0
 )
 

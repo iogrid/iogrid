@@ -334,7 +334,7 @@ open_at "an internal path on a host of staging" build-gateway 'PathPrefix(`/inte
 open_at "another service on a host of staging" telemetry-svc 'Path(`/v1/builds`)' build.staging.iogrid.org/v1/builds
 open_at "a staging that is not ours" build-gateway 'Path(`/v1/builds`)' build.staging.example.org/v1/builds
 
-mark='{requestHeaderModifier: {set: [{name: X-Iogrid-From-Outside, value: "1"}], remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip]}}'
+mark='{requestHeaderModifier: {set: [{name: X-Iogrid-From-Outside, value: "1"}], remove: [X-Iogrid-User-Id, X-Iogrid-User-Roles, X-Iogrid-User-Email, X-Iogrid-Session-Id, X-Iogrid-Workload, Forwarded, True-Client-Ip, Cf-Connecting-Ip, X-Real-Ip]}}'
 expect pass "an HTTPRoute with the filter" ", 0 wrong" "$(http_route "$mark")"
 expect fail "an HTTPRoute without it" "without the headers of from-outside" "$(http_route '')"
 paths='/logs|/source|/artifacts(-on-failure)?/[^/]+|/signed/[^/]+|/testflight|/install-links(/[0-9a-f]{32})?|/demo-links(/[^/]+)?'
