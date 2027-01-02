@@ -133,9 +133,9 @@ func (h holding) SelectProviderForSession(ctx context.Context, region, kind stri
 	return h.first(ctx, func() (uuid.UUID, error) { return h.Store.SelectProviderForSession(ctx, region, kind) })
 }
 
-func (h holding) SelectProviderAcrossRegions(ctx context.Context, kind, clientIP string) (id uuid.UUID, region string, err error) {
+func (h holding) SelectProviderAcrossRegions(ctx context.Context, kind, clientIP string, exclude ...uuid.UUID) (id uuid.UUID, region string, err error) {
 	id, err = h.first(ctx, func() (one uuid.UUID, err error) {
-		one, region, err = h.Store.SelectProviderAcrossRegions(ctx, kind, clientIP)
+		one, region, err = h.Store.SelectProviderAcrossRegions(ctx, kind, clientIP, exclude...)
 		return one, err
 	})
 	return id, region, err

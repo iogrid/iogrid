@@ -659,7 +659,7 @@ type hintStore struct {
 	hints map[string]int
 }
 
-func (s *hintStore) SelectProviderAcrossRegions(_ context.Context, _, clientIP string) (uuid.UUID, string, error) {
+func (s *hintStore) SelectProviderAcrossRegions(_ context.Context, _, clientIP string, _ ...uuid.UUID) (uuid.UUID, string, error) {
 	s.hints[clientIP]++
 	return uuid.Nil, "", store.ErrNoProvider
 }

@@ -9,7 +9,8 @@ import (
 // Why a phone that asked could not be connected.
 const (
 	RefusedNoComputer = "no_peer"
-	RefusedNoKind     = "no_kind" // none of the kind that was asked for
+	RefusedNoKind     = "no_kind"            // none of the kind that was asked for
+	RefusedFull       = "all_addresses_used" // every computer there is full
 	RefusedShareUsed  = "share_used"
 	RefusedEmpty      = ExitReasonBalanceEmpty  // of a signed-in device, as the next one
 	RefusedFrozen     = ExitReasonAccountFrozen // we have stopped the account

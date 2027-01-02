@@ -446,12 +446,12 @@ func (m *Memory) SelectTopProvidersInRegion(ctx context.Context, region string, 
 // Memory store ignores clientIPHint (geo lookup is a postgres-side
 // concern); least-loaded across regions is sufficient for tests +
 // dev mode.
-func (m *Memory) SelectProviderAcrossRegions(ctx context.Context, kind, clientIPHint string) (uuid.UUID, string, error) {
+func (m *Memory) SelectProviderAcrossRegions(ctx context.Context, kind, clientIPHint string, exclude ...uuid.UUID) (uuid.UUID, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var selected *ProviderInfo
 	for _, p := range m.providers {
-		if !selectable(p, time.Now()) || !isOfKind(p, kind) {
+		if !selectable(p, time.Now()) || !isOfKind(p, kind) || slices.Contains(exclude, p.ID) {
 			continue
 		}
 		if selected == nil || p.SessionCount < selected.SessionCount {
@@ -915,7 +915,7 @@ func (m *Memory) CreateMobileSession(ctx context.Context, session *Session) (End
 		endSession(victim, ExitReasonInnerIPReclaimed, now)
 		ended.Reclaimed = 1
 	default:
-		return ended, fmt.Errorf("inner-IP space exhausted for provider %s", provider)
+		return ended, fmt.Errorf("provider %s: %w", provider, ErrFull)
 	}
 	for _, s := range earlier {
 		endSession(s, ExitReasonReplaced, now)
