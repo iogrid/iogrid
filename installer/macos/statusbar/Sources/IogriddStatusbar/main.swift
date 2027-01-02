@@ -79,6 +79,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
             guard isOpen else { return }
             Task {
                 await parts.look()
+                show()
                 await account.settle()
                 await account.look()
             }
@@ -128,8 +129,10 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
             vpn.isThere = false
         }
         window.quit = { NSApp.terminate(nil) }
+        note.press = { [unowned self] in follow($0) }
         vpn.changed = { [unowned self] in
             account.follow()
+            window.openIfWasOn()
             show()
         }
         arrange()
@@ -336,7 +339,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
     /// Put the state into the menu, and next to the icon as long as something is left to do.
     private func show() {
         guard isWhole else {
-            note.show("")
+            note.show([])
             return showSign("")
         }
         let (words, canOpen) = { () -> (String, Bool) in
@@ -379,9 +382,8 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         if hasVPN {
             // There the window connects this Mac.
             if case .missing = connection { beside = "" }
-            if changed { note.show("Something changed on this Mac") { [unowned self] in ways.open(parts.shown.isEmpty ? nil : .mac) } }
-            else if update?.can == true { note.show("Update to \(update?.version ?? "")") { [unowned self] in takeUpdate(nil) } }
-            else { note.show("") }
+            note.show(Note.lines(isIn: self.account.isSignedIn, isOld: vpn.isOld, parts: parts, others: IogriddIPC.forOthers(machine), isChanged: changed,
+                                 update: update?.can == true ? update?.version : nil))
         }
         showSign(beside)
     }
@@ -424,6 +426,35 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
     private func hasSeen() {
         if let machine = machine { seen = machine }
         show()
+    }
+
+    /// Somebody has clicked a line of the panel.
+    private func follow(_ way: Note.Way) {
+        switch way {
+        case .window: ways.open(nil)
+        case .mac: ways.open(.mac)
+        case .pages: openPages()
+        case .update: takeUpdate(nil)
+        case .vpn:
+            NSWorkspace.shared.open(URL(string: "https://iogrid.org/vpn")!)
+            panel.close()
+        }
+    }
+
+    /// Where what is on goes off without the page "This Mac".
+    private func openPages() {
+        let on = IogriddIPC.services.filter { IogriddIPC.forOthers(machine).contains($0.0) }
+        let here = on.filter { IogriddIPC.onThisMac.contains($0.0) }, there = on.filter { !IogriddIPC.onThisMac.contains($0.0) }
+        guard !here.isEmpty, !there.isEmpty else {
+            panel.close()
+            return here.isEmpty ? openPage(nil) : openWhat(nil)
+        }
+        let menu = NSMenu()
+        for (services, action) in [(there, #selector(openPage(_:))), (here, #selector(openWhat(_:)))] {
+            let names = services.map { $0.1 }.joined(separator: ", ")
+            menu.addItem(withTitle: "For others: \(names)…", action: action, keyEquivalent: "").target = self
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
     }
 
     @objc private func openPage(_ sender: Any?) {

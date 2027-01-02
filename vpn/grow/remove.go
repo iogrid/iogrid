@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/iogrid/iogrid/vpn/computer"
 	"github.com/iogrid/iogrid/vpn/earn"
 )
 
@@ -49,8 +50,8 @@ var canStay = []earn.Kept{
 const ours = "config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run " +
 	"ios-builds iogridd.log vm.sock program.sock update-wanted ios-image tart tart-incoming ai ai-marks " +
 	"share-internet-yes share-internet-limits.json share-internet-asks-again share-my-internet " +
-	"share-my-internet-limits.json share-my-internet-month.json kept.json sign-in-help.json Library " +
-	".CFUserTextEncoding"
+	"share-my-internet-limits.json share-my-internet-month.json kept.json sign-in-help.json own-devices " +
+	"own-devices.json own-devices.new Library .CFUserTextEncoding"
 
 func isOurs(name string) bool {
 	name, _, _ = strings.Cut(name, ".tmp.")
@@ -192,6 +193,17 @@ func (m *Mac) removeWhole(ctx context.Context, keep []string) (words string, err
 	case !m.isThere(its) || foreign != "":
 		// No service was ever set up with it, or it is gone. Nothing in there is started.
 		return "", m.removePrograms()
+	}
+	if old := m.version(ctx, its); len(keep) > 0 && old != "" && computer.IsNewer(m.Own, old) {
+		// One from before 0.1.25 cannot keep anything. That of this version can, and knows what the older one has laid where.
+		err := m.install(ctx)
+		if e := os.Remove(m.at(works)); e != nil && !errors.Is(e, fs.ErrNotExist) {
+			m.log.Print("the page of the parts still shows it: ", e)
+		}
+		if err != nil {
+			return "", err
+		}
+		its = program
 	}
 	command := []string{m.at(its), "remove-service"}
 	if len(keep) > 0 {
@@ -346,6 +358,10 @@ func (m *Mac) noted(folder string) ([]earn.Kept, error) {
 		Kept []earn.Kept `json:"kept"`
 	}
 	err = json.Unmarshal(text, &is)
+	itself := func(place string) bool { return filepath.Clean(place) == "." }
+	if slices.ContainsFunc(is.Kept, func(k earn.Kept) bool { return slices.ContainsFunc(k.Places, itself) }) {
+		return nil, errors.New("a note that names the whole folder")
+	}
 	return is.Kept, err
 }
 

@@ -1198,6 +1198,7 @@ mod tests {
         assert!(!DaemonConfig::read(dir.path()).unwrap().give_space_back);
     }
 
+    #[cfg(unix)] // as join is
     #[tokio::test]
     async fn the_application_moves_a_mac_of_another_account() {
         let dir = tempfile::tempdir().unwrap();

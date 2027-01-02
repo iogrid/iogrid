@@ -123,9 +123,13 @@ final class Account: ObservableObject {
     /// The first GRID is on the way.
     @Published private(set) var isGiftWaiting: Bool
     @Published private(set) var trouble: VPNTrouble?
+    /// The VPN was on before this Mac had to be signed in, and nobody has signed in since.
+    @Published private(set) var wasOn = false
 
     let name: String
     private let vpn: VPN
+    /// The VPN on this Mac is from before there were accounts.
+    var isVPNOld: Bool { vpn.isOld }
     private let server: Server
     private let keeper: Keeper
     private var session: Session?
@@ -178,6 +182,13 @@ final class Account: ObservableObject {
     nonisolated static var computer: String {
         let name = (SCDynamicStoreCopyComputerName(nil, nil) as String? ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? "Mac" : String(name.prefix(60))
+    }
+
+    /// As our server shortens an address for the screen of a computer: "anna@example.com" is "an…@example.com".
+    nonisolated static func short(_ email: String) -> String {
+        guard let at = email.lastIndex(of: "@") else { return "" }
+        let name = email[..<at]
+        return "\(name.prefix(name.count < 4 ? 1 : 2))…\(email[at...])".lowercased()
     }
 
     var isSignedIn: Bool { if case .signedIn = step { return true } else { return false } }
@@ -243,8 +254,10 @@ final class Account: ObservableObject {
         guard let status = vpn.status else { return }
         if !status.available.isEmpty, status.available != heard {
             heard = status.available
-            if isSignedIn { available = heard }
+            if isSignedIn, status.device == own { available = heard }
         }
+        let was = !isSignedIn && status.wasOn
+        if was != wasOn { wasOn = was }
         guard isSignedIn, status.signedIn != nil, !isSettling, Word(status) != settled || (trouble != nil && Date() > nextTry) else { return }
         Task { await settle() }
     }
@@ -272,10 +285,30 @@ final class Account: ObservableObject {
                 if let token { _ = try? await server.ask("POST", "/v1/auth/sign-out", ["refresh_token": token]) }
                 return
             } else {
+                // Somebody else's, or one that has ended.
+                if isIn { try await takeOut() }
                 try await makeKey(insteadOf: session.device)
             }
             trouble = isFrozen ? Self.frozen : nil
-        } catch { if self.session != nil { trouble = Self.trouble(error) } }
+        } catch {
+            guard self.session != nil else { return }
+            // Nobody can say now whose key that is.
+            if !isOwn { try? await takeOut() }
+            settled = vpn.status.map(Word.init)
+            trouble = Self.trouble(error)
+        }
+    }
+
+    /// The key in the service is the one of the person who is signed in. True as well where nobody is, or there is no key.
+    private var isOwn: Bool {
+        guard session != nil else { return true }
+        guard let status = vpn.status else { return !own.isEmpty }
+        return status.signedIn != true || status.device == own
+    }
+
+    /// The VPN goes off, and the key is out of the service.
+    private func takeOut() async throws {
+        if let trouble = VPNTrouble(await vpn.signOut()) { throw trouble }
     }
 
     private func makeKey(insteadOf old: String?) async throws {
@@ -294,10 +327,11 @@ final class Account: ObservableObject {
         try await list()
     }
 
-    /// The switch. Whoever has no key yet, because our server did not answer, gets it now.
+    /// The switch. Whoever has no key yet, because our server did not answer, gets it now. Nobody goes on with the key of
+    /// somebody else.
     func go(to place: Place? = nil) async {
-        if vpn.status?.signedIn == false { await settle() }
-        if vpn.status?.signedIn != false { vpn.go(to: place) }
+        if vpn.status?.signedIn == false || !isOwn { await settle() }
+        if vpn.status?.signedIn != false, isOwn { vpn.go(to: place) }
     }
 
     private static let frozen = VPNTrouble("account_frozen")

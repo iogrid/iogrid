@@ -36,6 +36,9 @@ final class Removal: ObservableObject {
         (self.isWorking, self.wrong) = (isWorking, wrong)
     }
 
+    /// Of the contract: the key of this Mac in the account. Whoever gets this Mac would work for that account.
+    static let place = "settings"
+
     private var all: [Item] { items ?? [] }
     var stays: [Item] { isKeeping ? all.filter { kept.contains($0.id) } : [] }
     var goes: [Item] { all.filter { !stays.contains($0) } }
@@ -47,13 +50,13 @@ final class Removal: ObservableObject {
         (isLooking, wrong) = (true, "")
         defer { isLooking = false }
         guard case .said(let fields) = await helper.run(["parts", "sizes"]), let all = fields["kept_can"] as? [[String: Any]] else {
-            wrong = "That did not work. Try again."
+            wrong = account.isVPNOld ? Self.updateFirst : "That did not work. Try again."
             return
         }
         func bytes(_ of: Any?) -> Int64 { max(0, (of as? NSNumber)?.int64Value ?? 0) }
         let found = all.compactMap { one -> Item? in
             guard let id = one["id"] as? String, Helper.isPlain(id), !id.contains(","), let name = one["name"] as? String else { return nil }
-            return Item(id: id, name: name, bytes: bytes(one["bytes"]))
+            return Item(id: id, name: id == Self.place ? "This Mac’s place in your account" : name, bytes: bytes(one["bytes"]))
         }
         guard found.count == all.count else {
             wrong = "That did not work. Try again."
@@ -65,6 +68,10 @@ final class Removal: ObservableObject {
         (isKeeping, kept) = (!found.isEmpty, Set(found.map(\.id)))
         if found.isEmpty { step = .confirm }
     }
+
+    /// Only the VPN of this version knows what can stay. One from before 0.1.25 stands beside this app until it is updated.
+    private static let updateFirst = "Update the VPN first."
+    var needsUpdate: Bool { wrong == Self.updateFirst }
 
     /// There is something to choose.
     var hasChoice: Bool { !all.isEmpty }
@@ -153,6 +160,7 @@ struct Wizard: View {
                 .padding(.leading, 20)
                 .disabled(!removal.isKeeping)
                 .opacity(removal.isKeeping ? 1 : 0.45)
+                if items.contains(where: { $0.id == Removal.place }) { Text("Giving this Mac away? Keep nothing.").font(.system(size: 12)).foregroundStyle(look.soft) }
             } else if removal.wrong.isEmpty {
                 ProgressView().controlSize(.small)
             } else {
@@ -204,7 +212,9 @@ struct Wizard: View {
             case .choose:
                 Spacer()
                 Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-                if removal.items == nil, !removal.wrong.isEmpty {
+                if removal.needsUpdate {
+                    Button("Update the VPN") { NSWorkspace.shared.open(URL(string: "https://iogrid.org/vpn")!) }.keyboardShortcut(.defaultAction)
+                } else if removal.items == nil, !removal.wrong.isEmpty {
                     Button("Try again") { Task { await removal.look() } }.keyboardShortcut(.defaultAction)
                 } else {
                     Button("Continue") { removal.goOn() }.keyboardShortcut(.defaultAction).disabled(removal.items == nil)

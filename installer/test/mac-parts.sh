@@ -79,6 +79,15 @@ left() {
 }
 # What took a day to come: the same bytes, in the same file, so that nothing was copied or came again.
 downloads=("$state/ai/models/trial/weights" "$state/tart/vms/iogridd-image-trial/disk.img")
+downloads_come() {
+    sudo -u _iogrid mkdir -p "$state/ai/models/trial" "$state/tart/vms/iogridd-image-trial"
+    for file in "${downloads[@]}"; do sudo -u _iogrid dd if=/dev/urandom of="$file" bs=1m count=40 2>/dev/null; done
+    for file in config.json nvram.bin; do sudo -u _iogrid touch "$state/tart/vms/iogridd-image-trial/$file"; done
+    # As one that was made here: without that, or with an Xcode that the catalogue does not have, no build could start with it.
+    echo '{"xcode":"26.6","build":"17G1","gb":1}' | sudo -u _iogrid tee "$state/tart/vms/iogridd-image-trial/iogrid.json" >/dev/null
+    sudo stat -f '%i %z %N' "${downloads[@]}" >"$made/downloads"
+    sudo shasum -a 256 "${downloads[@]}" >"$made/sums"
+}
 same_downloads() {
     sudo stat -f '%i %z %N' "${downloads[@]}" | sudo diff "$made/downloads" - && sudo shasum -a 256 -c "$made/sums" >/dev/null
 }
@@ -185,6 +194,50 @@ trap 'kill "$server" 2>/dev/null || true' EXIT
 left >"$made/before"
 cat "$made/before"
 
+# The walk of somebody who has the version before: the new app comes over it, everything goes but the downloads, and the next one
+# finds them. The whole ioGrid of then cannot keep anything by itself.
+part "the version before, and the new app over it"
+curl -fsSL --retry 3 -o "$made/published-vpn.pkg" "https://releases.iogrid.org/v$published/iogrid-vpn.pkg"
+put "$made/published.pkg"
+put "$made/published-vpn.pkg"
+check "the whole ioGrid runs" soon known org.iogrid.daemon
+check "and the VPN" soon vpn_runs off
+# One that is off would give its space back at the next start.
+sudo sed -i '' 's/^programs = false$/programs = true/' "$state/config.toml"
+check "its AI models are on" sudo grep -q '^programs = true$' "$state/config.toml"
+sudo launchctl kickstart -k system/org.iogrid.daemon
+sleep 10
+downloads_come
+put "$small"
+check "the new app is there" is "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" "$version"
+check "beside the ioGrid of before" is "$(/usr/local/iogrid/iogridd version | awk '{ print $2 }')" "$published"
+"$P" parts || true
+check "the app can offer to keep the downloads" holds '{"iphone", "models"} <= set(p)' sizes
+if answer=$(sudo "$P" parts remove --keep iphone,models,settings); then code=0; else code=$?; fi
+echo "$answer"
+check "it has gone" is "$code" 0
+[ "$code" = 0 ] || sudo cat "$folder/earn/log"
+check "what took a day is there, and was not moved" same_downloads
+for job in io.iogrid.vpn org.iogrid.daemon org.iogrid.update org.iogrid.vm-host org.iogrid.tools; do check "$job is gone" not known "$job"; done
+check "the app is gone" [ ! -e "$app" ]
+sign_ends
+left | grep -v -x -F -e "$state" -e "$public" -e "$folder" >"$made/after" || true
+check "nothing else is left" diff "$made/before" "$made/after"
+put "$small"
+check "the next one finds them" soon holds 'p["models"]["there"] and p["models"]["download_bytes"] == 0 and p["iphone"]["there"]'
+check "it comes again" sudo "$P" parts add
+check "ioGrid answers" soon holds 'a["whole"]["there"] and not a["whole"]["awaited"]'
+sleep 10
+check "what took a day did not come again" same_downloads
+check "nothing is on, whatever was on before" holds 'not any(x["on"] for x in a["parts"])'
+if answer=$(sudo "$P" parts remove --forget); then code=0; else code=$?; fi
+echo "$answer"
+check "all of it goes" is "$code" 0
+sign_ends
+check "the downloads too" not sudo test -e "$state"
+left >"$made/after"
+check "nothing is left" diff "$made/before" "$made/after"
+
 part "the VPN alone"
 put "$small"
 check "the VPN runs" soon vpn_runs off
@@ -243,13 +296,7 @@ else skip "a part on and off: this Mac can have none"; fi
 
 part "something took a day to come"
 # After the last start of iogridd: what is off gives its space back then.
-sudo -u _iogrid mkdir -p "$state/ai/models/trial" "$state/tart/vms/iogridd-image-trial"
-for file in "${downloads[@]}"; do sudo -u _iogrid dd if=/dev/urandom of="$file" bs=1m count=40 2>/dev/null; done
-for file in config.json nvram.bin; do sudo -u _iogrid touch "$state/tart/vms/iogridd-image-trial/$file"; done
-# As one that was made here: without that, or with an Xcode that the catalogue does not have, no build could start with it.
-echo '{"xcode":"26.6","build":"17G1","gb":1}' | sudo -u _iogrid tee "$state/tart/vms/iogridd-image-trial/iogrid.json" >/dev/null
-sudo stat -f '%i %z %N' "${downloads[@]}" >"$made/downloads"
-sudo shasum -a 256 "${downloads[@]}" >"$made/sums"
+downloads_come
 keep=iphone,models
 if sudo test -s "$state/cert.pem"; then keep=$keep,settings; else skip "the settings stay: this Mac is in no account"; fi
 identity() { sudo shasum -a 256 "$state/key.pem" 2>/dev/null | cut -d ' ' -f 1 || true; }
