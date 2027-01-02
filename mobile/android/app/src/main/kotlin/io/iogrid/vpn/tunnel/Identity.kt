@@ -69,7 +69,9 @@ internal class Vault(context: Context) {
     /** All of it or nothing. null: that one goes. */
     fun change(what: Map<String, String?>) {
         val sealed = what.mapValues { (name, text) -> text?.let { seal(name, it) } }
-        if (!place.edit().apply { sealed.forEach { (name, text) -> putString(name, text) } }.commit()) throw Trouble(Problem.BROKEN)
+        val all = place.edit()
+        sealed.forEach { (name, text) -> all.putString(name, text) }
+        if (!all.commit()) throw Trouble(Problem.BROKEN)
     }
 
     private fun seal(name: String, text: String): String = keystore {

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import io.iogrid.vpn.tunnel.Choices
 import io.iogrid.vpn.tunnel.Server
+import io.iogrid.vpn.tunnel.Step
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -48,7 +49,7 @@ class LinksTest {
         rule.onNodeWithText("Privacy").assertExists()
     }
 
-    private fun signInPage() = rule.setContent { Theme { Column(Modifier.verticalScroll(rememberScrollState())) { SignInPart(account, account.step.value) } } }
+    private fun signInPage() = rule.setContent { Theme { Column(Modifier.verticalScroll(rememberScrollState())) { SignInPart(account, Step.Address) } } }
 
     private fun address(text: String): String? {
         tap(text)

@@ -10,6 +10,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import io.iogrid.vpn.core.Answer
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Problem
@@ -94,6 +97,22 @@ class DoorTest {
         assertEquals(2, server.asked.size)
     }
 
+    @Test @Config(qualifiers = "w360dp-h640dp") fun aKeyboardHidesNeitherTheButtonNorWhatWentWrong() {
+        open(server.phone())
+        val keyboard = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 270)).build()
+        rule.runOnUiThread { ViewCompat.dispatchApplyWindowInsets(rule.activity.findViewById(android.R.id.content), keyboard) }
+        rule.onNode(hasSetTextAction()).performTextInput(Server.ADDRESS)
+        repeat(5) { pass() }
+        assertTrue(isWhole("Continue"))
+        rule.onNodeWithText("Continue").performClick()
+        see("Enter the code")
+        server.says["POST v1/auth/code/use"] = { Answer(403, "") }
+        digits().performTextInput("000000")
+        see("That is not the code. Look at the newest mail.")
+        repeat(5) { pass() }
+        assertTrue(isWhole("That is not the code. Look at the newest mail."))
+    }
+
     @Test fun whoIsSignedOutElsewhereReadsItAndHasTheSignInThere() {
         val phone = server.signedIn()
         server.endKey("k2")
@@ -153,6 +172,8 @@ class DoorTest {
         }
         assertTrue("\"$text\" is not on the page", false)
     }
+
+    private fun isWhole(text: String) = rule.onNodeWithText(text).fetchSemanticsNode().run { boundsInRoot.height >= size.height - 1 }
 
     private fun count(text: String) = rule.onAllNodes(hasText(text), useUnmergedTree = true).fetchSemanticsNodes().size
 }

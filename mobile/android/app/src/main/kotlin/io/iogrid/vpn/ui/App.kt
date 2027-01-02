@@ -16,10 +16,12 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -51,6 +53,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
@@ -163,21 +166,23 @@ fun App(go: (Place) -> Unit) = Theme {
             isIdle = !isIn && chosen.place == null, pick = go, modifier = Modifier.fillMaxSize(),
         )
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
-            val most = maxHeight * 0.68f
+            // A small phone has little room above its keyboard: the field, its button and what went wrong come first.
+            val isTight = !isIn && maxHeight < 520.dp && WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            val most = if (isTight) maxHeight else maxHeight * 0.68f
             val space: @Composable (Modifier) -> Unit = { modifier ->
-                Spacer(modifier.onGloballyPositioned { it.boundsInRoot().let { b -> free = Free(b.left, b.top, b.right, maxOf(b.bottom, b.top + 1)) } })
+                Spacer(modifier.onGloballyPositioned { it.boundsInRoot().let { b -> if (!b.isEmpty) free = Free(b.left, b.top, b.right, b.bottom) } })
             }
             val above: @Composable ColumnScope.() -> Unit = {
                 Above(balance, chosen.shield != Shield.OFF) { page = Page.PROTECTION }
-                Headline(report, standing)
+                if (!isTight) Headline(report, standing)
             }
             val below: @Composable ColumnScope.() -> Unit = {
-                Chips(quick(choices, places, chosen.favourites, chosen.recent), chosen.favourites, report, go)
+                if (!isTight) Chips(quick(choices, places, chosen.favourites, chosen.recent), chosen.favourites, report, go)
                 Plate(Modifier.heightIn(max = most), report) {
                     NewerLine()
                     // That the phone is offline stands above already, and who is not signed in reads why beside the field.
                     if (isIn && standing != Standing.OFFLINE) problem(report, balance)?.let { Trouble(it, places.suggested(choices.here, besides = Place(report.place)), go) }
-                    PlaceRow(place, kinds[place], entry, choices.here?.let { h -> place.point?.distance(h) }) { page = Page.PLACES }
+                    if (!isTight) PlaceRow(place, kinds[place], entry, choices.here?.let { h -> place.point?.distance(h) }) { page = Page.PLACES }
                     if (report.phase == Phase.ON && standing != Standing.OFFLINE) Live(seen, isThere = standing == Standing.PROTECTED, history) { page = Page.PROOF }
                     if (isIn || standing != Standing.OFF) {
                         MainButton(stringResource(standing.button), isQuiet = standing != Standing.OFF) { if (standing == Standing.OFF) go(place) else Vpn.leave(context) }
