@@ -31,9 +31,10 @@ on:
       - "scripts/sign-in-link.sh"
       - "scripts/with-s3.sh"
       - "infra/k8s/traefik/ingressroutes.yaml"
+      - "mobile/iphone/App/Account.swift"
       - "mobile/iphone/App/Identity.swift"
-      - "mobile/iphone/App/Pass.swift"
       - "mobile/iphone/App/Wallet.swift"
+      - "mobile/iphone/Shared/Coordinator.swift"
       - "mobile/iphone/tests/answers/**"
       - ".github/workflows/first-customer.yml"
   pull_request:
@@ -59,9 +60,10 @@ on:
       - "scripts/sign-in-link.sh"
       - "scripts/with-s3.sh"
       - "infra/k8s/traefik/ingressroutes.yaml"
+      - "mobile/iphone/App/Account.swift"
       - "mobile/iphone/App/Identity.swift"
-      - "mobile/iphone/App/Pass.swift"
       - "mobile/iphone/App/Wallet.swift"
+      - "mobile/iphone/Shared/Coordinator.swift"
       - "mobile/iphone/tests/answers/**"
       - ".github/workflows/first-customer.yml"
 

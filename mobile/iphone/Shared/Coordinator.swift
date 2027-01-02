@@ -14,10 +14,11 @@ enum Coordinator {
         let place: String
         /// The answer to the question for a second key. Empty when the other end has none.
         let secondKey: String?
+        let balance: Left?
 
         enum CodingKeys: String, CodingKey {
             case id = "session_id", peerKey = "peer_public_key", peerEndpoint = "peer_endpoint"
-            case address = "customer_inner_cidr", place = "region", secondKey = "mlkem768_answer"
+            case address = "customer_inner_cidr", place = "region", secondKey = "mlkem768_answer", balance
         }
     }
 
@@ -28,8 +29,24 @@ enum Coordinator {
         let credential: String
         /// The country, in two small letters.
         let country: String
+        let balance: Left?
 
-        enum CodingKeys: String, CodingKey { case id = "session_id", credential, country = "region" }
+        enum CodingKeys: String, CodingKey { case id = "session_id", credential, country = "region", balance }
+    }
+
+    /// A way that runs, as our server sees it.
+    struct State: Decodable, Equatable, Sendable {
+        /// Our server may not have it at hand: then the last one counts.
+        let balance: Left?
+        let ended: String?
+
+        var problem: Problem? {
+            switch ended {
+            case "balance_empty": .usedUp
+            case "account_frozen": .frozen
+            default: nil
+            }
+        }
     }
 
     /// Without a store on the disk: nothing of what somebody asks stays on the phone.
@@ -62,7 +79,7 @@ enum Coordinator {
 
     /// Asks for the way. It ends the earlier one of this phone. With an address it needs no name server.
     static func session(for order: Order, asking question: String, at address: String? = nil) async throws -> Session {
-        var body = ["api_key": order.account, "customer_id": order.customer, "region": order.place, "client_public_key": order.publicKey]
+        var body = ["api_key": order.pass, "customer_id": order.customer, "region": order.place, "client_public_key": order.publicKey]
         if !question.isEmpty { body["mlkem768_key"] = question }
         let (data, status) = try await answer(to: body, from: "v1/vpn/sessions/mobile", at: address)
         return try read(data, status: status)
@@ -70,9 +87,23 @@ enum Coordinator {
 
     /// Asks for the way to a home in the country of the order, for this key of WireGuard.
     static func home(for order: Order, key: String, at address: String? = nil) async throws -> Home {
-        let body = ["api_key": order.account, "customer_id": order.customer, "region": Place(id: order.place).country, "client_public_key": key]
+        let body = ["api_key": order.pass, "customer_id": order.customer, "region": Place(id: order.place).country, "client_public_key": key]
         let (data, status) = try await answer(to: body, from: "v1/vpn/sessions/home", at: address)
         return try readHome(data, status: status)
+    }
+
+    /// What is left while the VPN is on, and whether our server has ended it.
+    static func state(of session: String, key: String) async throws -> State { try await get("v1/vpn/sessions/\(session)", key: key) }
+
+    /// With the key of a device: what is left, and whether the key still counts. With an old number: until when it is paid.
+    static func plan(of customer: String, key: String) async throws -> Plan { try await get("v1/vpn/customers/\(customer)/plan", key: key) }
+
+    private static func get<Answer: Decodable>(_ path: String, key: String) async throws -> Answer {
+        var request = URLRequest(url: base.appending(path: path))
+        request.setValue(key, forHTTPHeaderField: "X-API-Key")
+        let (data, answer) = try await web.data(for: request)
+        try refuse(data, status: (answer as? HTTPURLResponse)?.statusCode ?? 0)
+        return try JSONDecoder().decode(Answer.self, from: data)
     }
 
     private static func answer(to body: [String: String], from path: String, at address: String?) async throws -> (Data, Int) {
@@ -100,17 +131,17 @@ enum Coordinator {
         return home
     }
 
-    private static func refuse(_ data: Data, status: Int) throws {
-        switch status {
-        case 200...299: return
-        case 403:
-            switch (try? JSONDecoder().decode(No.self, from: data))?.code {
-            case "vpn_stopped": throw Problem.stopped
-            case "network_stopped": throw Problem.networkStopped
-            default: throw Problem.serviceDown
-            }
-        case 429: throw Problem.shareUsed
-        case 503: throw (try? JSONDecoder().decode(No.self, from: data))?.isNobodyThere == true ? Problem.nobodyThere : .serviceDown
+    static func refuse(_ data: Data, status: Int) throws {
+        if (200...299).contains(status) { return }
+        let no = try? JSONDecoder().decode(No.self, from: data)
+        switch (status, no?.code) {
+        case (401, _): throw Problem.signedOut
+        case (402, _): throw Problem.usedUp
+        case (403, "account_frozen"): throw Problem.frozen
+        case (403, "vpn_stopped"): throw Problem.stopped
+        // Only an old number without a paid month hears these.
+        case (403, "network_stopped"), (429, "quota_exceeded"): throw Problem.signInFirst
+        case (503, _) where no?.isNobodyThere == true: throw Problem.nobodyThere
         default: throw Problem.serviceDown
         }
     }

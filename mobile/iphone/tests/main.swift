@@ -23,7 +23,7 @@ check("every hub is a known place", Place.hubs.allSatisfy { Place.known[$0] != n
 
 // ── Orders ──
 
-let order = Order(place: "ch-zurich", shield: .ads, account: "1", customer: "2", privateKey: "3", publicKey: "4")
+let order = Order(place: "ch-zurich", shield: .ads, customer: "2", privateKey: "3", publicKey: "4")
 var older = order
 older.place = "fr-paris"
 check("an order survives the way to the tunnel", Order(text: order.text) == order)
@@ -33,9 +33,29 @@ check("what the first version of the app saved is no order", Order.choose(option
 var hidden = order
 hidden.isDisguised = true
 check("the disguise is a new order, and the tunnel hears of it", hidden != order && Order(text: hidden.text) == hidden)
-check("an order of version 2.1 is one without a word about it", Order(text: #"{"place":"ch-zurich","shield":"ads","account":"1","customer":"2","privateKey":"3","publicKey":"4"}"#) == order)
-let told = try JSONDecoder().decode(Message.self, from: JSONEncoder().encode(Message.go(order)))
-if case .go(let heard) = told { check("the tunnel hears the order", heard == order) } else { check("the tunnel hears the order", false) }
+var numbered = order
+numbered.account = "1"
+check("an order of version 2.1 is one without a word about it", Order(text: #"{"place":"ch-zurich","shield":"ads","account":"1","customer":"2","privateKey":"3","publicKey":"4"}"#) == numbered)
+var keyed = order
+keyed.deviceKey = "iog_secret"
+check("the key is not in the text, which lies in the settings of iOS", !keyed.text.contains("iog_secret") && Order(text: keyed.text) == order)
+check("it goes with the start", Order.choose(options: keyed.options, saved: [Order.key: older.text]) == keyed)
+check("a start without the app finds the one that the tunnel has kept", order.with(kept: keyed.kept) == keyed)
+var another = order
+another.customer = "9"
+check("but not for somebody else, and not beside an old number", another.with(kept: keyed.kept) == another && numbered.with(kept: keyed.kept) == numbered)
+check("without one there is nothing to keep", order.kept == nil && order.with(kept: nil) == order && order.with(kept: "2") == order)
+let told = try JSONDecoder().decode(Message.self, from: JSONEncoder().encode(Message.go(order, deviceKey: "iog_secret")))
+if case .go(let heard, let key) = told { check("the tunnel hears the order and the key", heard == order && key == "iog_secret") } else { check("the tunnel hears the order and the key", false) }
+
+check("whoever has not signed in does not connect", !order.isAllowed && keyed.isAllowed)
+check("an old number of which the order says no end goes on", numbered.isAllowed && numbered.pass == "1")
+numbered.until = Date.now + 60
+check("and so does a paid month", numbered.isAllowed && Order(text: numbered.text)?.until != nil)
+numbered.until = Date.now - 60
+check("until it is over", !numbered.isAllowed)
+numbered.deviceKey = "iog_secret"
+check("whoever has a key never goes back to the number", numbered.isAllowed && numbered.pass == "iog_secret")
 
 // ── Our server ──
 
@@ -53,10 +73,13 @@ check("503 because nobody is there", problem(#"{"code":"no_provider","message":"
 check("503 because nobody is there, as the server said it before", problem(#"{"error":"no_peer_available","retry_after_sec":5}"#, 503) == .nobodyThere)
 check("503 for a fault: the server has a problem", problem(#"{"code":"unavailable","message":"x"}"#, 503) == .serviceDown)
 check("503 of what stands before the server: it has a problem", problem("no available server", 503) == .serviceDown)
-check("429: the free share is used up", problem("{}", 429) == .shareUsed)
+check("401: somebody has signed this phone out", problem(#"{"code":"unauthenticated","message":"x"}"#, 401) == .signedOut)
+check("402: nothing is left", problem(#"{"code":"balance_empty","message":"x","balance":{"available":"0","price_per_gb":"1000000000"}}"#, 402) == .usedUp)
+check("403 because we have stopped the account", problem(#"{"code":"account_frozen","message":"x"}"#, 403) == .frozen)
+check("an old number without a month signs in", problem(#"{"code":"quota_exceeded","message":"x"}"#, 429) == .signInFirst && problem(#"{"code":"network_stopped","message":"x"}"#, 403) == .signInFirst)
+check("429 of what stands before the server: it has a problem", problem("{}", 429) == .serviceDown)
 check("403 because we have stopped it", problem(#"{"code":"vpn_stopped","error":"We have stopped this VPN: spam"}"#, 403) == .stopped)
-check("403 because no new free share is open from the network", problem(#"{"code":"network_stopped","message":"x"}"#, 403) == .networkStopped)
-check("a paid month ends it, as it ends a share that is used up", Problem.networkStopped.endsWithAMonth && Problem.shareUsed.endsWithAMonth && !Problem.stopped.endsWithAMonth)
+check("the tunnel goes off where it cannot help, and waits where another computer may come", [.usedUp, .signedOut, .frozen, .signInFirst].allSatisfy { (one: Problem) in one.isFinal } && [.nobodyThere, .noAnswer, .offline, .serviceDown, .silent].allSatisfy { (one: Problem) in !one.isFinal })
 check("any other 403: the server has a problem", problem(#"{"code":"forbidden"}"#, 403) == .serviceDown)
 check("500: the server has a problem", problem("", 500) == .serviceDown)
 check("201 without a way: nobody is there", problem(yes.replacingOccurrences(of: "203.0.113.7:51820", with: ""), 201) == .nobodyThere)
@@ -104,62 +127,22 @@ check("the amounts to buy are the ones that are sold", shop.amounts == [25, 50, 
 check("the price of 25 GRID is 2.50", shop.price(of: 25).contains("2") && shop.price(of: 25).contains("50"))
 check("an order that is not paid is open", shop.topups[0].isOpen && shop.topups[0].pay_at != nil)
 
-check("no month is sold where the shop says nothing of it", shop.vpn_month == nil)
+// ── Who may connect ──
 
-// ── A month of the VPN ──
+let phone = Device(id: "1", key: "iog_secret", customer_id: "2"), soon = Date.now + 60
+check("a month that was paid before the sign-in goes on", Who.now(nil, paid: soon) == .number(until: soon))
+check("until it is over", Who.now(nil, paid: Date.now - 1) == .nobody && Who.now(nil, paid: nil) == .nobody)
+check("an iPhone with a key never goes back to its number", Who.now(phone, paid: soon) == .device(phone) && Who.now(phone, paid: nil) == .device(phone))
+check("the device has the name that iOS says, and never none", Device.name(" iPhone \n") == "iPhone" && Device.name("") == "iPhone" && Device.name(String(repeating: "x", count: 99)).count == 60)
 
-// The same secret and the same fingerprint are in the test of our server (vpn-svc, internal/server/month_test.go).
-let month = Month(kept: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff")
-check("the fingerprint is the one that our server makes", month?.paid == "d40fdedcc4de33170bc70a7bcd5a92e891d6f1942990035554722bfbf4f3abd3")
-check("half a secret is none", Month(kept: "0011") == nil && Month(kept: nil) == nil)
-// The same numbers are in docs/contracts/vpn-month-v1.md.
-let carried = MonthCode("0123456789ABCDEFGHJK")
-check("a code is the secret of its first month", carried?.month(1)?.secret == "86e286c9f691e82c03ff0058b133cf503db7865f552633f83fbf2caa1bcdae0e")
-check("the next month follows from the one before", carried?.month(2)?.secret == "010e0b84123ef4da3d54aa07b2bd72ad9db343570bf23294ac2c1d90806d02a2")
-check("and each is paid with a fingerprint", carried?.month(1)?.paid == "7c887656f2785f4cdca309d28cdbeba1259d3b8e72672884c2de6f456af8068f")
-check("no month is before the first one, and none after ten years", carried?.month(0) == nil && carried?.month(120) != nil && carried?.month(121) == nil)
-check("a code is read in groups of four", carried?.shown == "0123-4567-89AB-CDEF-GHJK" && carried?.scanned == "iogrid-month:0123456789ABCDEFGHJK")
-check("a person types it as he likes, and a camera reads it", [" 0123 4567 89ab cdef ghjk\n", "oi23-4567-89AB-CDEF-GHJK", "OL23456789ABCDEFGHJK", "iogrid-month:0123456789ABCDEFGHJK"].allSatisfy { MonthCode($0) == carried })
-check("anything else is no code", [nil, "", "0123-4567-89AB-CDEF-GHJ", "0123-4567-89AB-CDEF-GHJKM", "0123-4567-89AB-CDEF-GHJU", "https://iogrid.org"].allSatisfy { MonthCode($0) == nil })
-let many = (0..<50).map { _ in MonthCode() }
-check("every new code is another one, and good", Set(many.map(\.text)).count == 50 && many.allSatisfy { MonthCode($0.shown) == $0 && MonthCode($0.scanned) == $0 })
-var codes = MonthCodes(nil)
-codes.renew()
-let mine = codes.coming!
-codes.renew()
-check("a first month has a new code, and a lost answer keeps it", codes.coming == mine && codes.now == nil && codes.own.isEmpty)
-codes.enter(many[0])
-check("the code of a friend does not push out a month that is paid and not open yet", codes.now == many[0] && codes.coming == mine && MonthCodes(codes.text) == codes)
-codes.settle()
-check("once it is open, the own code is the one that is shown", codes.now == mine && codes.coming == nil && codes.own == [mine])
-codes.leave()
-check("whoever paid keeps his code, also when his iPhone is taken off", codes.now == nil && codes.own == [mine] && MonthCodes(codes.text) == codes)
-codes.enter(many[1])
-codes.leave()
-check("who has not paid keeps nothing", codes.own == [mine])
-codes.enter(many[1])
-codes.pay()
-codes.pay()
-check("whoever pays the month of a friend keeps that code too, once", codes.own == [mine, many[1]])
-codes.renew()
-check("a new code changes nothing before it is paid", codes.now == many[1] && codes.coming != nil && codes.coming != many[1] && MonthCodes(codes.text) == codes)
-codes.settle()
-check("then it is the one of now, and the one before is still there", codes.now != many[1] && codes.own == [mine, many[1], codes.now!])
-codes.drop(many[1])
-check("nothing is left in it", codes.own == [mine, codes.now!] && MonthCodes(codes.text) == codes)
-func isOver(_ said: String) throws -> Bool { try JSONDecoder().decode(Plan.self, from: Data(#"{"used_bytes":0,"free_bytes":5,\#(said)}"#.utf8)).isOver }
-let nobody = #""devices":[]"#, somebody = #""devices":[{"device":"3f2a","kind":"iphone","this":true}]"#
-check("a code is kept as long as a month of it runs or begins later", try isOver(#""complete":true,"# + nobody) && !isOver(#""complete":true,"# + somebody))
-check("and as long as our server does not know whether one more is paid", try !isOver(#""complete":false,"# + nobody) && !isOver(nobody))
-let free = try JSONDecoder().decode(Plan.self, from: Data(#"{"used_bytes":1610612736,"free_bytes":2147483648}"#.utf8))
-check("a quarter is left", free.until == nil && free.lastDay == nil && free.share == 0.25)
-check("more than all is not less than nothing", Plan(paid_until: nil, used_bytes: 9, free_bytes: 5).left == 0)
-let paid = try JSONDecoder().decode(Plan.self, from: Data(#"{"paid_until":"2999-02-01T00:00:00Z","used_bytes":0,"free_bytes":2147483648}"#.utf8))
-check("the last day is the one before the end", paid.lastDay?.contains("31") == true)
-check("a VPN that nobody has stopped is not stopped", free.stopped == nil)
-let ended = try JSONDecoder().decode(Plan.self, from: Data(#"{"used_bytes":0,"free_bytes":5,"stopped":{"reason":"Spam.","stopped_at":"2026-12-31T00:00:00Z"}}"#.utf8))
-check("a stopped VPN has its reason", ended.stopped?.reason == "Spam.")
-check("a month that has ended is none", Plan(paid_until: "2020-02-01T00:00:00Z", used_bytes: 0, free_bytes: 5).until == nil)
+func left(_ nano: Int64) -> Left { Left(available: Amount(nano: nano), price_per_gb: Amount(nano: 1_000_000_000)) }
+check("less than a hundredth of a GB is nothing, as for our server", left(9_999_999).isUsedUp && left(0).isUsedUp && !left(10_000_000).isUsedUp)
+
+check("an address is one", ["a@b", "Ann.Lee+x@example.org"].allSatisfy(Asked.isAddress))
+check("anything else is none", ["", "ann", "@example.org", "ann@", "ann lee@example.org", "a@b@c"].allSatisfy { !Asked.isAddress($0) })
+check("the digits count for ten minutes, also when the app was closed", Asked(address: "a@b", secret: "", at: Date.now - 590).isGood && !Asked(address: "a@b", secret: "", at: Date.now - 601).isGood)
+let asked = Asked(address: "a@b", secret: "s")
+check("the phone keeps whom it has asked", try JSONDecoder().decode(Asked.self, from: JSONEncoder().encode(asked)) == asked)
 
 // ── What our server answers ──
 
@@ -188,20 +171,24 @@ check("it is about 100 GRID", bought.amount == Amount(nano: 100_000_000_000))
 let sale: Shop = try answer("shop")
 check("GRID is sold, and nobody is charged there", sale.sells && !sale.broken && sale.test)
 check("each amount of the app can be bought", sale.amounts == [25, 50, 100, 250])
-check("a month is sold", sale.vpn_month == Amount(nano: 60_000_000_000))
 check("the price of an order is the one that the shop shows", bought.price == 100 * sale.unit_price)
 check("what is paid has arrived", sale.topups.map(\.state) == ["added"] && sale.topups.map(\.id) == [bought.id] && !sale.topups[0].isOpen)
-let left: Balance = try answer("balance")
-check("a month was paid from the balance", left.available == Amount(nano: 40_000_000_000) && left.lines[0].amount == Amount(nano: -60_000_000_000))
-check("a balance is not stopped", !left.frozen)
-check("each line says when and what", left.lines.allSatisfy { $0.date != nil } && String(localized: left.lines[0].title) == "A month of the VPN" && String(localized: left.lines[1].title) == "Bought with Ping (test)")
+let books: Balance = try answer("balance")
+check("2.5 GB were paid from the balance", books.available == Amount(nano: 39_500_000_000) && books.lines[0].amount == Amount(nano: -2_500_000_000))
+check("a balance is not stopped", !books.frozen)
+check("each line says when and what", books.lines.allSatisfy { $0.date != nil } && books.lines.map { String(localized: $0.title) } == ["The VPN", "A gift from ioGrid", "A month of the VPN", "Bought with Ping (test)"])
 
-let unpaid: Plan = try answer("plan-free")
-check("whoever has used nothing has what the app shows before the first connection", unpaid == .unused && unpaid.share == 1)
-let unlimited: Plan = try answer("plan-paid")
-check("a month has an end", unlimited.paid_until.flatMap(Date.init(server:)) != nil)
-check("its code says how many are paid, and who is on it", unlimited.months == 1 && unlimited.complete == true && unlimited.devices?.map(\.name) == ["iPhone"] && unlimited.devices?.first?.this == true && unlimited.devices?.first?.mark.count == 4)
-check("without a code nobody says it", unpaid.months == nil && unpaid.devices == nil)
+let given: Device = try answer("device")
+check("the key of a device comes with whose it is", given.key == "a.token" && given.customer_id.count == 36 && given.owner == nil)
+let purse: Purse = try answer("purse")
+check("the first GRID are there, and a GB costs one", purse.gift == "given" && purse.frozen != true && purse.left == Left(available: Amount(nano: 42_000_000_000), price_per_gb: Amount(nano: 1_000_000_000)))
+let plan: Plan = try answer("plan")
+check("the tunnel reads the same with its key", plan.balance == purse.left && plan.until == nil)
+let paid: Plan = try answer("plan-paid")
+check("a month of an old number has an end, and no balance", paid.until != nil && paid.balance == nil)
+let over: Coordinator.State = try answer("state")
+check("a connection that has ended says why, and that nothing is left", over.problem == .usedUp && over.balance?.isUsedUp == true)
+check("without a word it has not", try JSONDecoder().decode(Coordinator.State.self, from: Data(#"{"session_id":"s","ended":"something_new"}"#.utf8)).problem == nil)
 
 struct Said: Decodable { let status: Int, answer: Refusal.Word }
 let noes: [String: Said] = try answer("refusals")
@@ -214,23 +201,21 @@ let words: [(String, Refusal.Step, String)] = [
     ("not_invited", .code, "Only invited people can sign in for now, and this address is not invited yet."),
     ("signed_out", .inside, "Please sign in again."),
     ("not_hers", .inside, "Only an owner of this balance can do that."),
-    ("not_enough", .inside, "You do not have enough GRID."),
     ("not_that_many", .inside, "You cannot buy this right now. You have paid nothing."),
     ("too_many_topups", .inside, "Too many purchases are not finished. Please try again in an hour."),
     ("frozen", .inside, "Your GRID cannot be used right now. Write to us, and we tell you why."),
     ("no_ping", .inside, "ioGrid does not answer right now. Nothing is lost."),
-    ("no_month", .month, "No paid month has this code. Please look at it again."),
-    ("month_full", .month, "Five devices use this month already. Take one of them off, then this one can use it."),
-    ("taken_off", .month, "This iPhone was taken off the month. To bring it back, enter the code again."),
-    ("month_worn_out", .month, "Ten different devices have used this month, and it takes no more. The next month does."),
 ]
 for (name, step, says) in words {
     check("\(name): \(says)", noes[name].map { Refusal(status: $0.status, code: $0.answer.code).words(at: step) } == says)
 }
-// What the wallet does with the others is in Wallet.buyMonth.
-check("a new price and a month that is not sold have a code", noes["new_price"]?.answer.code == "price_changed" && noes["not_sold"]?.answer.code == "not_offered")
-check("who is on a full month can be taken off", noes["month_full"]?.answer.devices?.count == 5 && noes["month_full"]?.answer.devices?.contains { $0.this } == false)
-check("no other no is kept", noes.count == words.count + 2)
+let outside: [String: Said] = try answer("refusals-vpn")
+let problems: [(String, Problem)] = [("no_computer", .nobodyThere), ("used_up", .usedUp), ("account_stopped", .frozen), ("key_ended", .signedOut)]
+for (name, means) in problems {
+    let said = outside[name], code = said?.answer.code ?? ""
+    check("\(name): \(means.title)", problem("{\"code\":\"\(code)\"}", said?.status ?? 0) == means)
+}
+check("no other no is kept", noes.count == words.count && outside.count == problems.count)
 
 // ── Does somebody answer? ──
 
@@ -274,10 +259,10 @@ func homeProblem(_ body: String, _ status: Int) -> Problem? {
     if case .failure(let error) = home(body, status) { error as? Problem } else { nil }
 }
 let invited = #"{"session_id":"s","credential":"c","region":"de","expires_at":"2027-01-03T00:00:00Z","quota_state":"ok","your_address":"203.0.113.9"}"#
-check("the way to a home is a word for our server", try home(invited, 201).get() == Coordinator.Home(id: "s", credential: "c", country: "de"))
+check("the way to a home is a word for our server", try home(invited, 201).get() == Coordinator.Home(id: "s", credential: "c", country: "de", balance: nil))
 check("no home in this country: nobody is there", homeProblem(#"{"code":"no_provider"}"#, 503) == .nobodyThere)
 check("no homes at the VPN any more: nobody is there", homeProblem("404 page not found", 404) == .nobodyThere && homeProblem("", 405) == .nobodyThere)
-check("the free share and a stop count at a home too", homeProblem("{}", 429) == .shareUsed && homeProblem(#"{"code":"vpn_stopped"}"#, 403) == .stopped)
+check("an empty balance and a stop count at a home too", homeProblem(#"{"code":"balance_empty"}"#, 402) == .usedUp && homeProblem(#"{"code":"vpn_stopped"}"#, 403) == .stopped)
 check("a fault stays one", homeProblem("", 500) == .serviceDown && homeProblem("{}", 201) == .nobodyThere)
 check("a home that has not greeted yet", Counters(received: 1, sent: 2, handshake: 0) == Counters("rx_bytes=1\ntx_bytes=2\n"))
 check("a home that has", Counters(received: 1, sent: 2, handshake: 1_800_000_000).handshake == start)
@@ -299,12 +284,14 @@ check("then those that nobody has seen lately", Place.entries(among: near, to: P
 check("also before the first list has come", Place.entries(among: [], to: Place(id: "us-ohio"), from: muscat).count == 6)
 check("never in the country where one goes out", !Place.entries(among: near, to: Place(id: "it-milan"), from: muscat).contains { $0.country == "IT" })
 check("without a clock that says where: near the place itself", Place.entries(among: near, to: Place(id: "kr-seoul"), from: nil).first?.id == "jp-tokyo")
-var both = Order(place: "jp-tokyo", shield: .ads, account: "1", customer: "c", privateKey: "a", publicKey: "b")
+var both = Order(place: "jp-tokyo", shield: .ads, customer: "c", privateKey: "a", publicKey: "b")
+both.deviceKey = "iog_secret"
 check("an order of before has no entry", Order(text: both.text)?.entry == nil && !both.text.contains("entry"))
 both.entry = .init(places: ["it-milan"], privateKey: "x", publicKey: "y")
-check("an order with two computers comes through", Order(text: both.text) == both)
+check("an order with two computers comes through", Order.choose(options: both.options, saved: nil) == both)
 let first = both.into("it-milan", by: both.entry!)
 check("the first computer gets a key of its own and no word of the second", first.place == "it-milan" && first.publicKey == "y" && first.privateKey == "x" && first.entry == nil)
+check("with the same key of the device", first.pass == "iog_secret")
 
 // ── The second key ──
 
@@ -324,7 +311,6 @@ if #available(iOS 26, macOS 26, *) {
 
 // ── Who one is ──
 
-check("eight bytes make 16 digits", Identity.number(from: [0, 0, 0, 0, 0, 0, 0, 7]) == "0000000000000007")
 // The same pair as in billing-svc, TestRegisterConsumerAccount_DeterministicWorkspace.
 check("the customer follows from the number, as at our server", Identity.customer(of: "1234567890123456") == "0da7d6fc-a82e-588b-98a0-fcc73b46fcfb")
 

@@ -89,6 +89,8 @@ final class VPN {
         phase = .connecting
         Journey.begin(to: place)
         do {
+            try await Account.shared.ready()
+            guard mine == wishes else { return }
             // First of all: iOS may start what is saved without the app, and that has to be what is set now. By itself
             // only after the first arrival: otherwise iOS would try again and again.
             try await keep(order(for: place), on: false)
@@ -103,7 +105,7 @@ final class VPN {
             }
             let order = try order(for: place)
             (asked, hasStarted) = (order, true)
-            try manager.connection.startVPNTunnel(options: [Order.key: order.text as NSString])
+            try manager.connection.startVPNTunnel(options: order.options)
             giveUp(mine)
         } catch {
             guard mine == wishes else { return }
@@ -143,8 +145,25 @@ final class VPN {
         Journey.stop()
     }
 
+    /// Nobody is signed in any more: it goes off, and iOS starts it by itself neither now nor later.
+    func close() async {
+        if manager == nil { await load() }
+        guard manager != nil else { return }
+        if ![nil, .disconnected, .invalid].contains(manager?.connection.status), phase == .off { changed(to: manager?.connection.status) }
+        await leave()
+        await disarm()
+        guard let manager, let saved = manager.protocolConfiguration as? NETunnelProviderProtocol, var order = Order(text: saved.providerConfiguration?[Order.key]),
+              !order.customer.isEmpty, Account.shared.who == .nobody else { return }
+        // The entry itself stays: iOS asks for the passcode at every new one.
+        (order.account, order.customer, order.privateKey, order.publicKey, order.entry) = ("", "", "", "", nil)
+        saved.providerConfiguration = [Order.key: order.text]
+        manager.protocolConfiguration = saved
+        try? await manager.saveToPreferences()
+        asked = nil
+    }
+
     /// Otherwise iOS switches it on again at once.
-    private func disarm() async {
+    func disarm() async {
         guard let manager, manager.isOnDemandEnabled else { return }
         manager.isOnDemandEnabled = false
         try? await manager.saveToPreferences()
@@ -186,13 +205,16 @@ final class VPN {
         var report: Report?
         if let order = try? order(for: place) {
             asked = order
-            report = try? await tell(.go(order))
+            report = try? await tell(.go(order, deviceKey: order.deviceKey))
         }
         guard mine == wishes, isOn else { return }
         hasAsked = false
         if let report, report.problem == nil {
             heard(report)
             arrived()
+        } else if let why = report?.problem, why.isFinal {
+            await leave()
+            return fail(why)
         } else {
             // It is still where it was, or looks for a way back there.
             let why = report?.problem ?? .broken
@@ -240,6 +262,17 @@ final class VPN {
         ended()
         problem = why
         if let place { Journey.fail(at: place, why) }
+        guard why.isFinal else { return }
+        let account = Account.shared
+        if why == .usedUp { account.usedUp() }
+        Task {
+            // iOS would try again and again.
+            await disarm()
+            if why == .signedOut { return await account.wasEnded() }
+            await account.refresh()
+            // Whoever is signed in has a key now.
+            if problem == .signInFirst, account.isIn { problem = nil }
+        }
     }
 
     /// Finds out what is going on: the VPN may have been switched on in the settings of the iPhone, or by Siri.
@@ -277,7 +310,14 @@ final class VPN {
 
     private func order(for place: Place) throws -> Order {
         let me = try Identity.mine()
-        var order = Order(place: place.id, shield: Choices.shared.shield, account: me.number, customer: me.customer, privateKey: me.privateKey, publicKey: me.publicKey)
+        var order = Order(place: place.id, shield: Choices.shared.shield, customer: "", privateKey: me.alone.privateKey, publicKey: me.alone.publicKey)
+        switch Account.shared.who {
+        case .nobody: throw Problem.signInFirst
+        case .device(let device): (order.customer, order.deviceKey) = (device.customer_id, device.key)
+        case .number(let until):
+            guard let number = try Identity.number() else { throw Problem.signInFirst }
+            (order.customer, order.account, order.until) = (Identity.customer(of: number), number, until)
+        }
         if Choices.shared.isDouble(to: place) {
             (order.privateKey, order.publicKey) = (me.exit.privateKey, me.exit.publicKey)
             order.entry = Order.Entry(places: World.shared.entries(to: place).map(\.id), privateKey: me.entry.privateKey, publicKey: me.entry.publicKey)
@@ -320,7 +360,7 @@ final class VPN {
         case .connected:
             hasBegun = true
             guard phase != .on, phase != .leaving, !hasAsked else { return }
-            phase = .on
+            (phase, wantsOn) = (.on, true)
             since = manager?.connection.connectedDate ?? .now
             let mine = wishes
             Task {
@@ -342,12 +382,17 @@ final class VPN {
         default:
             // Before iOS has begun it also says this, about an entry that is new.
             if phase == .connecting, !hasBegun { return }
-            let failed = wantsOn && status == .disconnected && (phase == .connecting || hasAsked)
+            let isOver = wantsOn && status == .disconnected && phase != .off
+            let failed = isOver && (phase == .connecting || hasAsked)
             ended()
-            guard failed else { return Journey.stop() }
+            if !failed { Journey.stop() }
+            guard isOver else { return }
             let mine = wishes
             manager?.connection.fetchLastDisconnectError { error in
                 let why = error.map(Problem.init) ?? .broken
+                // After an arrival it is a failure only when our server has ended it: somebody may have switched it off in
+                // the settings of the iPhone.
+                guard failed || why.isFinal else { return }
                 Task { @MainActor in if mine == self.wishes { self.fail(why) } }
             }
         }
@@ -398,6 +443,7 @@ final class VPN {
         last = (report, now)
         (received, sent, since) = (report.received, report.sent, report.since)
         (hasSecondKey, isDisguised) = (report.hasSecondKey, report.isDisguised)
+        if let left = report.left { Account.shared.heard(left) }
         guard isOn, !hasAsked else { return }
         let wasMoving = phase == .moving
         phase = report.moving ? .moving : .on
