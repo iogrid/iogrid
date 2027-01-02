@@ -180,7 +180,10 @@ describe("keys", () => {
   it("offers nothing that is not open: no address through a home, and no line for its program", async () => {
     render(<Builds />);
     expect(await screen.findByText("No key yet")).toBeVisible();
-    expect(screen.getByRole("radio", { name: "The AI of ioGrid" })).toBeChecked();
+    const [first, ...others] = screen.getAllByRole("radio");
+    expect(first, "what can be used today").toHaveAccessibleName(/^Order builds/);
+    expect(first).toBeChecked();
+    expect(others.map((o) => o.closest("label")!.textContent)).toEqual(["The AI of ioGridNot open to everybody yet."]);
     expect(document.body).not.toHaveTextContent(/through a home|iogrid login/i);
     expect(screen.queryAllByRole("link").map((a) => a.getAttribute("href"))).not.toContain("/builds/addresses");
   });
@@ -188,9 +191,11 @@ describe("keys", () => {
   it("makes one, and shows it this one time", async () => {
     render(<Builds />);
     expect(await screen.findByText("No key yet")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Make a key" }), "the first step").not.toHaveClass("line");
     await press("Make a key");
     expect(sent("POST /api-keys")).toHaveLength(0);
     expect(screen.getByText("Give it a name first.")).toBeVisible();
+    fireEvent.click(screen.getByRole("radio", { name: /^The AI of ioGrid/ }));
     fireEvent.change(screen.getByLabelText("What is the new key for?"), { target: { value: " my computer " } });
     await press("Make a key");
     expect(sent("POST /api-keys")[0]!.body).toEqual({ workspace_id: WORKSPACE, label: "my computer" });
@@ -202,11 +207,13 @@ describe("keys", () => {
     expect(await screen.findByRole("list", { name: "Keys" })).toHaveTextContent(/my computeriog_…-key, made on .*2026/);
     await press("I have it", once);
     expect(screen.queryByText("iog_ab-the-whole-key")).toBeNull();
+    expect(screen.getByRole("button", { name: "Make a key" }), "not any more").toHaveClass("line");
   });
 
   it("makes one for builds, with the most that it may spend in a day", async () => {
     render(<Builds />);
     fireEvent.change(await screen.findByLabelText("What is the new key for?"), { target: { value: "shop" } });
+    fireEvent.click(screen.getByRole("radio", { name: /^The AI of ioGrid/ }));
     expect(screen.queryByLabelText("The most GRID in 24 hours")).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: /^Order builds/ }));
     const most = screen.getByLabelText("The most GRID in 24 hours");

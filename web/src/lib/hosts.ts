@@ -47,6 +47,11 @@ export function macVpnDownloadUrl(): string {
   return pressedOn("IOGRID_MAC_VPN_DOWNLOAD_URL");
 }
 
+/** And of the one for Windows (installer/windows/vpn). */
+export function windowsVpnDownloadUrl(): string {
+  return pressedOn("IOGRID_WINDOWS_VPN_DOWNLOAD_URL");
+}
+
 /** The folder with the images for Docker and Podman (installer/container), with a slash at the end. Empty: no page speaks of them. */
 export function containerFolderUrl(): string {
   return folder("IOGRID_CONTAINER_FOLDER_URL");
@@ -66,8 +71,20 @@ function folder(setting: string): string {
  * first to have. Until that one is out the pages keep the sentences of src/content/before-switches.ts.
  */
 export function programHasSwitches(): boolean {
-  const value = process.env.IOGRID_PROGRAM_HAS_SWITCHES ?? "";
-  if (!["", "false", "true"].includes(value)) notUsed("IOGRID_PROGRAM_HAS_SWITCHES", "true or false");
+  return isSet("IOGRID_PROGRAM_HAS_SWITCHES");
+}
+
+/**
+ * Whether the package iogrid-vpn of our repositories brings the sign beside the clock and the panel with the
+ * switch (vpn/README.md). Until then the pages say that on Linux the VPN is a command.
+ */
+export function linuxVpnHasSign(): boolean {
+  return isSet("IOGRID_LINUX_VPN_HAS_SIGN");
+}
+
+function isSet(name: string): boolean {
+  const value = process.env[name] ?? "";
+  if (!["", "false", "true"].includes(value)) notUsed(name, "true or false");
   return value === "true";
 }
 
