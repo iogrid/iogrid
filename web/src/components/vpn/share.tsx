@@ -35,7 +35,14 @@ export function ShareSwitch({ mac, shares, may, on, onSwitch }: { mac: ThisMac; 
   // What is on can be switched off, whatever holds by now.
   if (on || (shares?.on && mac.share && its?.offered)) {
     return (
-      <Row title={NAME} more="People at our VPN go into the internet through your home. Only if you want that.">
+      <Row
+        title={NAME}
+        more={
+          mac.shareAgain && !on
+            ? "Off. It was on before the last update. Now you read first what it means, so it asks you once more."
+            : "People at our VPN go into the internet through your home. Only if you want that."
+        }
+      >
         <Switch on={on} label={NAME} onSwitch={onSwitch} />
       </Row>
     );

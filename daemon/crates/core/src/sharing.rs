@@ -37,6 +37,8 @@ const LIMITS: &str = "share-internet-limits.json";
 /// The same two until 0.1.24. There a link could write them, with nobody reading what they mean or pressing anything, so
 /// they say nothing about what the owner wants.
 const BEFORE: [&str; 2] = ["share-my-internet", "share-my-internet-limits.json"];
+/// There was such a yes, and its owner has not chosen anew. He reads that until he does.
+const ASKS_AGAIN: &str = "share-internet-asks-again";
 const MONTH: &str = "share-my-internet-month.json";
 
 const EVERY: Duration = Duration::from_secs(1);
@@ -162,6 +164,7 @@ impl Wish {
         if self.share == Some(true) {
             yes(state_dir, senses)?;
         }
+        answered(state_dir);
         Ok(())
     }
 }
@@ -207,6 +210,15 @@ pub fn chosen(state_dir: &Path) -> bool {
     home(state_dir).is_some()
 }
 
+/// Whether it was on until 0.1.24, and its owner has chosen nothing since then.
+pub(crate) fn asks_again(state_dir: &Path) -> bool {
+    !chosen(state_dir) && state_dir.join(ASKS_AGAIN).exists()
+}
+
+fn answered(state_dir: &Path) {
+    let _ = std::fs::remove_file(state_dir.join(ASKS_AGAIN));
+}
+
 /// The router of the network in which the owner has said yes. What cannot be read is no yes.
 fn home(state_dir: &Path) -> Option<String> {
     let said = std::fs::read_to_string(state_dir.join(YES)).ok()?;
@@ -242,6 +254,7 @@ pub(crate) fn yes(state_dir: &Path, senses: &dyn Senses) -> Result<(), String> {
 
 /// The owner says no, here or anywhere, or this computer gets another owner.
 pub(crate) fn no(state_dir: &Path) -> std::io::Result<()> {
+    answered(state_dir);
     match std::fs::remove_file(state_dir.join(YES)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -365,6 +378,12 @@ impl Sharing {
         lists: Arc<InMemoryFilter>,
         paused: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
+        if state_dir.join(BEFORE[0]).exists() {
+            // Before the old one goes, so that it is not lost when this program ends in between.
+            if let Err(error) = write_private(&state_dir.join(ASKS_AGAIN), b"") {
+                tracing::warn!(%error, "the owner does not read that sharing asks once more");
+            }
+        }
         for file in BEFORE {
             if std::fs::remove_file(state_dir.join(file)).is_ok() {
                 tracing::info!(file, "what was chosen here before 0.1.25 counts no more");
@@ -549,7 +568,7 @@ impl Sharing {
         self.look();
     }
 
-    /// What the owner reads. Empty without the yes.
+    /// What the owner reads. Empty without the yes, but for the one that counts no more.
     fn words(&self) -> String {
         let known = self.known.lock();
         let limits = Limits::read(&self.state_dir);
@@ -557,6 +576,11 @@ impl Sharing {
         let used = (known.month.bytes as f64 / GB as f64 * 10.0).ceil() / 10.0;
         let month = format!("{used} of {} GB used this month", limits.month_gb);
         match known.state {
+            State::Off if asks_again(&self.state_dir) => {
+                "off. It was on before the last update. Now you read first what it means, so it asks you once more: \
+                 iogridd configure --share-my-internet yes, or no"
+                    .into()
+            }
             State::Off => String::new(),
             State::Waits(why) => format!("waits, {} ({month})", why.words()),
             State::On(_) => match known.brings {

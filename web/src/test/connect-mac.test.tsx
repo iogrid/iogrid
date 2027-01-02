@@ -469,6 +469,17 @@ describe("/connect", () => {
       expect(wentTo().part).not.toHaveProperty("mbits");
     });
 
+    it("and says once more that he has to choose when he had it on before the last update", async () => {
+      shares = its();
+      await open(facts(KNOWS));
+      expect(line()).not.toHaveTextContent("once more");
+      await open(facts({ ...KNOWS, again: "share" }));
+      expect(line()).toHaveTextContent("It was on before the last update. Now you read first what it means, so it asks you once more.");
+      fireEvent.click(screen.getByRole("switch", { name: NAME }));
+      expect(line()).not.toHaveTextContent("once more");
+      expect(screen.getByText("Before you share your internet")).toBeInTheDocument();
+    });
+
     it("and nothing is said of it when he changes something else", async () => {
       shares = its({ state: "on", takes: 5 });
       await open(facts({ ...KNOWS, share: "on", mbits: "35" }));

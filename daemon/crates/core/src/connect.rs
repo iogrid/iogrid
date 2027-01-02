@@ -525,6 +525,9 @@ fn address(config: &DaemonConfig, looks: &Looks, secret: &str) -> anyhow::Result
         part.append_pair("share", on_off(sharing::chosen(&config.state_dir)))
             .append_pair("mbits", &limits.mbits.to_string())
             .append_pair("gb", &limits.month_gb.to_string());
+        if sharing::asks_again(&config.state_dir) {
+            part.append_pair("again", "share");
+        }
         let own = own_devices::chosen(&config.state_dir);
         part.append_pair("own", on_off(own));
         // The same with this one. Whoever has said nothing has a Mac that stays awake when it takes builds.
@@ -836,6 +839,7 @@ mod tests {
             page.contains(&format!("&share={word}&mbits=50&gb=300&")),
             "{page}"
         );
+        assert!(!page.contains("again="), "{page}");
         // Whoever says nothing about it changes nothing.
         let (answer, same) = says(None, None, None).await;
         assert!(answer.ok && same.contains(&format!("&share={word}&mbits=50&gb=300&")));
@@ -844,6 +848,13 @@ mod tests {
         let (answer, page) = says(Some(false), None, Some(5)).await;
         assert!(answer.ok && page.contains("&share=off&mbits=50&gb=5&"));
         assert!(!sharing::chosen(dir.path()) && !renewal.is_due());
+        // A yes of 0.1.24, until he chooses.
+        std::fs::write(dir.path().join("share-internet-asks-again"), "").unwrap();
+        let page = connector.address().await.unwrap();
+        assert!(
+            page.contains("&share=off&mbits=50&gb=5&again=share&"),
+            "{page}"
+        );
     }
 
     /// Whoever writes the address, or has the owner's sign-in there, gets no further than this question.

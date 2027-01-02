@@ -215,8 +215,36 @@ fn what_0_1_24_has_written_is_no_yes() {
     assert!(!chosen(w.dir.path()) && !w.lets());
     w.sharing = starts(w.dir.path(), &w.place, &w.paused);
     assert!(!w.lets());
-    let left: Vec<_> = std::fs::read_dir(w.dir.path()).unwrap().collect();
-    assert!(left.is_empty(), "{left:?}");
+    let left: Vec<_> = std::fs::read_dir(w.dir.path())
+        .unwrap()
+        .map(|file| file.unwrap().file_name())
+        .collect();
+    assert_eq!(left, [ASKS_AGAIN]);
+
+    // He reads that, also after the next start, until he chooses.
+    let asks =
+        |w: &World| w.sharing.words().contains("asks you once more") && asks_again(w.dir.path());
+    assert!(asks(&w), "{}", w.sharing.words());
+    w.sharing = starts(w.dir.path(), &w.place, &w.paused);
+    assert!(!w.lets() && asks(&w));
+    let says = |share, mbits| Wish {
+        share,
+        mbits,
+        ..Wish::default()
+    };
+    for answer in [
+        says(Some(true), None),
+        says(Some(false), None),
+        says(None, Some(5)),
+    ] {
+        std::fs::write(w.dir.path().join("share-my-internet"), format!("{HOME}\n")).unwrap();
+        w.sharing = starts(w.dir.path(), &w.place, &w.paused);
+        assert!(!w.lets() && asks(&w));
+        answer.does(w.dir.path(), &*w.place).unwrap();
+        assert_eq!(w.lets(), answer.share == Some(true));
+        assert!(!w.sharing.words().contains("once more") && !asks_again(w.dir.path()));
+        no(w.dir.path()).unwrap();
+    }
 
     let some = Limits {
         guests: 2,
