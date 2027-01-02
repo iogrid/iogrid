@@ -220,11 +220,7 @@ impl Connector {
             own_devices::choose(&self.state_dir, yes)
                 .map_err(|e| format!("{THIS} could not store what you have chosen: {e}"))?;
         }
-        let wish = wish_of(order);
-        let state_dir = self.state_dir.clone();
-        tokio::task::spawn_blocking(move || wish.does(&state_dir, &sharing::System))
-            .await
-            .unwrap_or_else(|e| Err(format!("{THIS} could not look at its network: {e}")))
+        self.share(wish_of(order)).await
     }
 
     /// ioGrid's AI models on this Mac, for the page on it ([`crate::services`]), and customers' programs on
@@ -270,6 +266,50 @@ impl Connector {
             self.start_again();
         }
         Ok(())
+    }
+
+    /// Builds and phones, for the window of the application on this Mac ([`crate::services`]); `None`: as it is.
+    #[cfg(unix)]
+    pub(crate) async fn switch_builds(
+        &self,
+        iphone: Option<bool>,
+        android: Option<bool>,
+    ) -> Result<(), String> {
+        let _one = self.one.lock().await;
+        let mut config = DaemonConfig::read(&self.state_dir)
+            .map_err(|e| format!("{THIS} cannot read its settings: {e:#}"))?;
+        if iphone == Some(false) && config.ios_runner == RunnerChoice::Native {
+            return Err(
+                "This Mac builds iPhone apps straight on macOS. It was set up so with IOGRID_IOS_RUNNER=native, and \
+                 the same command with IOGRID_IOS_RUNNER=off ends it."
+                    .into(),
+            );
+        }
+        if !choose(&mut config, iphone, android)? {
+            return Ok(());
+        }
+        config
+            .save()
+            .map_err(|e| format!("{THIS} could not store what you have chosen: {e:#}"))?;
+        tracing::info!(
+            ?iphone,
+            ?android,
+            "the owner has chosen about builds at this Mac"
+        );
+        self.awake.says(config.stays_awake());
+        if status::is_paired(&config) {
+            self.start_again();
+        }
+        Ok(())
+    }
+
+    /// The owner's wish about people of the VPN. It counts at once. Whoever hands in a yes has shown him what it
+    /// means ([`sharing::means`]).
+    pub(crate) async fn share(&self, wish: Wish) -> Result<(), String> {
+        let state_dir = self.state_dir.clone();
+        tokio::task::spawn_blocking(move || wish.does(&state_dir, &sharing::System))
+            .await
+            .unwrap_or_else(|e| Err(format!("{THIS} could not look at its network: {e}")))
     }
 
     /// Whether this Mac stays awake on its charger. It counts at once: nothing has to start again for that.

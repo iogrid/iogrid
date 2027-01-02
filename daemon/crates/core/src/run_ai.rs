@@ -113,6 +113,11 @@ fn for_images(config: &crate::DaemonConfig) -> iogrid_routing::EgressGuard {
 
 /// So the line about them begins.
 pub(crate) const OF_OTHERS: &str = "programs of other people: ";
+/// The one about our own models, and the ones about what is missing for them. [`crate::services`] reads them again.
+pub(crate) const ON_THE_CHIP: &str = "AI models on the graphics chip: ";
+pub(crate) const NOT_READY: &str = "AI models: ";
+pub(crate) const NONE_YET: &str = "none is ready yet";
+pub(crate) const UNWANTED: &str = "you have switched them off";
 
 // ---- what the owner reads ----
 
@@ -168,18 +173,19 @@ impl Parts {
             text += &format!("\n{OF_OTHERS}{}", self.others);
         }
         if self.unwanted {
-            return text + "\nAI models on the graphics chip: you have switched them off";
+            return text + &format!("\n{ON_THE_CHIP}{UNWANTED}");
         }
-        text += &match self.ready {
-            0 => "\nAI models on the graphics chip: none is ready yet".to_string(),
-            1 => "\nAI models on the graphics chip: 1 is ready".to_string(),
-            n => format!("\nAI models on the graphics chip: {n} are ready"),
+        let ready = match self.ready {
+            0 => NONE_YET.to_string(),
+            1 => "1 is ready".to_string(),
+            n => format!("{n} are ready"),
         };
+        text += &format!("\n{ON_THE_CHIP}{ready}");
         if !self.now.is_empty() {
             text += &format!("; {}", self.now);
         }
         for missing in &self.missing {
-            text += &format!("\nAI models: {missing}");
+            text += &format!("\n{NOT_READY}{missing}");
         }
         text
     }
@@ -726,7 +732,7 @@ pub(crate) fn spawn(
         let marks = match marks_of(&config.state_dir, &look::boot().await) {
             Ok(marks) => marks,
             Err(e) => {
-                tell(format!("AI models: they do not start, because iogridd cannot read whether this Mac went down with one of them: {e}"));
+                tell(format!("{NOT_READY}they do not start, because iogridd cannot read whether this Mac went down with one of them: {e}"));
                 return;
             }
         };

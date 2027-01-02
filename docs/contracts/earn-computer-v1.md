@@ -47,11 +47,12 @@ The socket is the one of [`control.rs`](../../daemon/crates/core/src/control.rs)
 |---|---|---|
 | `{"cmd":"modules"}` | everybody at the computer | `{"ok":true,"modules":{…}}` |
 | `{"cmd":"switch","module":"programs","on":false}` | root, and who set it up | as `modules`, after the change |
+| `{"cmd":"switch","module":"iphone","on":true,"agreed":true}` | the same | the same. `agreed`: the person has read every sentence of `means`, and has said yes to that |
 | `{"cmd":"connect"}` | the same | before it one line `say` with the address for the browser. It counts once, for 30 minutes, in a browser of this computer and of the account that has asked. One that root has asked for counts from each account |
 
 The address is `https://iogrid.org/connect#v=1&s=…&system=linux&name=…&memory=…&cpus=…&programs=on|off`, and `&machine=…` when the computer has been in an account before. The page there brings the permission of the account back to `POST http://127.0.0.1:7777/connect`, as on a Mac ([ADR 0011](../adr/0011-a-mac-joins-without-the-terminal.md)). **The address has a secret in it and never stands on a command line:** every account of the computer can read those.
 
-Who may not hears `{"ok":false,"error":"…","why":"not_allowed"}`. An `iogridd` from before answers `this iogridd does not know that`: then it is too old, and the panel offers the newer one.
+Who may not hears `{"ok":false,"error":"…","why":"not_allowed"}`. A yes to a part that has `means`, without `agreed`, hears `"why":"read_first"`, and nothing changes: so a program that does not know of those sentences cannot say yes for a person who has not seen them. An `iogridd` from before answers `this iogridd does not know that`: then it is too old, and the panel offers the newer one.
 
 ```json
 {"ok":true,"modules":{
@@ -67,10 +68,14 @@ Who may not hears `{"ok":false,"error":"…","why":"not_allowed"}`. An `iogridd`
 | `state` | `off`; `starting`: it has been switched on and is not ready yet; `needs_account`: one step is left, in the browser; `waits`: it is on and takes nothing now, `words` says why; `on`: it runs, looked at just now; `broken`: it is on and does not run, `words` says why |
 | `words` | one short sentence for people, or empty |
 | `cards` | only at `programs`, and only when it runs. `cannot` says why no program can have that card |
+| `means` | what the person has to read before he switches the part on, a sentence each: what runs here, what it takes, what he gets. Not there: nothing. On a Mac every part has it, on Linux none so far |
+| `cannot` | why the part cannot be switched on here, or what comes first. Not there: it can |
 
 **Off counts at once**: what runs for customers in that part is ended within seconds. **On** lets `iogridd` start again when the computer is in an account, and so does the account itself. For a few seconds nobody answers then; that is `starting` and no fault. A computer without an account goes to `needs_account` at once.
 
-The settings are those of `iogridd configure`, in the same file. Whoever changes them there sees it here, and the other way round.
+The settings are those of `iogridd configure`, in the same file. Whoever changes them there sees it here, and the other way round. On a Mac they are also those of its local page (`iogridd services`) and of the page that connects it: each of them switches by the same function.
+
+On a Mac `programs` needs `models` on, and goes off with it. `internet` needs an account first, because a yes to it counts for one account. `iphone` and `android` are `waits` while the VPN of this Mac is on: a virtual machine has no internet then.
 
 ## 2. Adding and taking away: `iogrid-vpn earn`
 

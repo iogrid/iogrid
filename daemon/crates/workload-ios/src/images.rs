@@ -1075,8 +1075,15 @@ impl Images {
     }
 
     pub(crate) fn has_android(&self) -> bool {
-        let here = self.here();
-        here.iter().any(|i| i.record.platform == Platform::Android)
+        self.has(Platform::Android)
+    }
+
+    pub(crate) fn has_iphone(&self) -> bool {
+        self.has(Platform::Ios)
+    }
+
+    fn has(&self, platform: Platform) -> bool {
+        self.here().iter().any(|i| i.record.platform == platform)
     }
 
     /// The same, and why there is no image for them and none is coming.

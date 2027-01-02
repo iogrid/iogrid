@@ -26,9 +26,11 @@ use crate::awake::LastDay;
 use crate::connect::Connector;
 use crate::reader::Reader;
 use crate::renewal::Renewal;
-use crate::{run_ai, status, DaemonConfig};
+use crate::{run_ai, status, DaemonConfig, SchedulerHandle};
 
+mod parts;
 mod question;
+pub(crate) use parts::Kind;
 pub(crate) use question::Window;
 
 /// So long after the last click the page counts.
@@ -70,6 +72,11 @@ pub struct Services {
     state_dir: PathBuf,
     connector: Arc<Connector>,
     renewal: Arc<Renewal>,
+    /// Knows the pause.
+    scheduler: SchedulerHandle,
+    begun: parts::Begun,
+    /// The last look at this Mac for its parts.
+    looked: Mutex<Option<(Instant, Looks)>>,
     /// How it is with the models, as `iogridd status` says it.
     view: Arc<Mutex<DaemonStateView>>,
     pub(crate) help: Arc<Help>,
@@ -217,11 +224,12 @@ fn why_no_help(looks: &Looks, installed: bool) -> Option<String> {
 }
 
 impl Services {
-    /// `view` is what `iogridd status` reads.
+    /// `config` is the one with which this program has started, and `view` is what `iogridd status` reads.
     pub fn new(
         config: &DaemonConfig,
         connector: Arc<Connector>,
         renewal: Arc<Renewal>,
+        scheduler: SchedulerHandle,
         view: Arc<Mutex<DaemonStateView>>,
         help: Arc<Help>,
         reader: Arc<Reader>,
@@ -230,6 +238,9 @@ impl Services {
             state_dir: config.state_dir.clone(),
             connector,
             renewal,
+            scheduler,
+            begun: parts::Begun::with(config),
+            looked: Mutex::default(),
             view,
             help,
             reader,

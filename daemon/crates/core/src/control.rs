@@ -1,7 +1,7 @@
 //! What the people of a computer ask the service: `iogridd status`, `signing-key`, `pause`,
 //! `resume`, `stop`, `connect`, `services`, `update` and `ios-image`, and the menu bar app. The job of root
 //! that puts new versions in asks `status` too (`iogrid_platform_mac::update_host`), and the installer `free`.
-//! On Linux the application of the VPN asks `modules` and `switch` (docs/contracts/earn-computer-v1.md).
+//! The application of the VPN asks `modules` and `switch` (docs/contracts/earn-computer-v1.md).
 //!
 //! On macOS, and on Linux where that application has set it up, iogridd is a service with an
 //! account of its own, and its state folder, with
@@ -34,9 +34,9 @@ use iogrid_sign_in_help::Seen;
 use crate::connect::Connector;
 use crate::does::Does;
 use crate::ios_image::{self, ImageCmd};
-use crate::modules::{Modules, Parts, PROGRAMS};
+use crate::modules::{Modules, Parts};
 use crate::program::{Itself, Program};
-use crate::services::{Secret, Services, Window, PUT_READER};
+use crate::services::{Kind, Secret, Services, Window, PUT_READER};
 use crate::{status, DaemonConfig, SchedulerHandle};
 
 /// A question is never longer than this.
@@ -51,6 +51,8 @@ const MOST: usize = 8;
 const UNKNOWN: &str = "this iogridd does not know that";
 /// For a program that asks: this person may not.
 const NOT_ALLOWED: &str = "not_allowed";
+/// The same: it has not shown what the yes means, see [`Ask::Switch`].
+const READ_FIRST: &str = "read_first";
 
 /// A question.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -104,6 +106,9 @@ pub enum Ask {
         module: String,
         /// Off counts at once.
         on: bool,
+        /// The person has read what it means ([`crate::modules::Part::means`]) and has said yes to that.
+        #[serde(default)]
+        agreed: bool,
     },
 }
 
@@ -116,7 +121,7 @@ pub(crate) struct Line {
     pub(crate) ok: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<String>,
-    /// Beside `error`, for a program: [`NOT_ALLOWED`].
+    /// Beside `error`, for a program: [`NOT_ALLOWED`] or [`READ_FIRST`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     why: Option<String>,
     /// How `iogridd` ends that has asked, if not with 0.
@@ -208,9 +213,9 @@ pub struct Control {
     pub shutdown: Arc<Notify>,
     /// Waits for the browser.
     pub connector: Arc<Connector>,
-    /// The page on this Mac. Only a Mac has it.
+    /// The page on this Mac and its parts. Only a Mac has it.
     pub services: Option<Arc<Services>>,
-    /// What the application of the VPN asks. Only Linux has it.
+    /// The parts of this computer on Linux.
     pub parts: Option<Parts>,
     /// Knows whether there is a new version.
     pub program: Arc<Program>,
@@ -303,13 +308,7 @@ impl Control {
                     "only an administrator of this computer, or the person who has set ioGrid up, \
                      may do that"
                 };
-                let no = Line {
-                    ok: Some(false),
-                    error: Some(words.into()),
-                    why: Some(NOT_ALLOWED.into()),
-                    ..Line::default()
-                };
-                return write(&mut to, &no).await;
+                return refuse_as(&mut to, words, Some(NOT_ALLOWED)).await;
             }
             // The app looks for this all day.
             if !matches!(ask, Ask::Question { yes: None }) {
@@ -408,9 +407,17 @@ impl Control {
                 Ok(now) => modules = Some(now),
                 Err(why) => return refuse(&mut to, &why).await,
             },
-            Ask::Switch { module, on } => {
-                let done = match module.as_str() {
-                    PROGRAMS if self.parts.is_some() => self.connector.switch_programs(on).await,
+            Ask::Switch { module, on, agreed } => {
+                let done = match (services, Kind::of(&module)) {
+                    (Some(_), Some(_)) if on && !agreed => {
+                        let words = "What this means for this Mac has to be read before it is switched on. Take the \
+                                     newest application of ioGrid, and open “Earn with this computer” there.";
+                        return refuse_as(&mut to, words, Some(READ_FIRST)).await;
+                    }
+                    (Some(services), Some(kind)) => services.switch(kind, on).await,
+                    (None, Some(Kind::Programs)) if self.parts.is_some() => {
+                        self.connector.switch_programs(on).await
+                    }
                     _ => Err(UNKNOWN.into()),
                 };
                 if let Err(why) = done {
@@ -464,8 +471,12 @@ impl Control {
     }
 
     async fn modules(&self, who: u32) -> Result<Modules, String> {
-        let parts = self.parts.as_ref().ok_or(UNKNOWN)?;
-        parts.look(self.people.may_change(who).await).await
+        let mine = self.people.may_change(who).await;
+        match (&self.parts, &self.services) {
+            (Some(parts), _) => parts.look(mine).await,
+            (None, Some(services)) => services.modules(mine).await,
+            (None, None) => Err(UNKNOWN.into()),
+        }
     }
 }
 
@@ -486,10 +497,16 @@ pub(crate) async fn say(to: &mut OwnedWriteHalf, words: &str) -> io::Result<()> 
     write(to, &line).await
 }
 
-async fn refuse(to: &mut OwnedWriteHalf, why: &str) -> io::Result<()> {
+async fn refuse(to: &mut OwnedWriteHalf, words: &str) -> io::Result<()> {
+    refuse_as(to, words, None).await
+}
+
+/// `why`: one word for the program that asks.
+async fn refuse_as(to: &mut OwnedWriteHalf, words: &str, why: Option<&str>) -> io::Result<()> {
     let line = Line {
         ok: Some(false),
-        error: Some(why.into()),
+        error: Some(words.into()),
+        why: why.map(Into::into),
         ..Line::default()
     };
     write(to, &line).await
@@ -544,6 +561,7 @@ pub async fn ask(socket: &Path, what: &Ask, mut hear: impl FnMut(&str)) -> Answe
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::modules::PROGRAMS;
     use crate::reader::Reader;
     use iogrid_scheduler::{PauseReason, State};
     use iogrid_sign_in_help::Help;
@@ -603,16 +621,18 @@ pub(crate) mod tests {
             let connector = Arc::new(Connector::new(&config, renewal.clone()));
             let reader = Arc::new(Reader::default());
             let help = Help::open(dir.path(), reader.clone(), || false);
+            let scheduler = SchedulerHandle::new(config.scheduler());
             let services = Arc::new(Services::new(
                 &config,
                 connector.clone(),
                 renewal.clone(),
+                scheduler.clone(),
                 Arc::default(),
                 Arc::new(help),
                 reader,
             ));
             let service = Self {
-                scheduler: SchedulerHandle::new(config.scheduler()),
+                scheduler,
                 shutdown,
                 dir,
                 services,
@@ -733,6 +753,7 @@ pub(crate) mod tests {
             Ask::Switch {
                 module: PROGRAMS.into(),
                 on: true,
+                agreed: true,
             },
         ] {
             let Answer::No(why) = service.ask(ask.clone()).await.0 else {
@@ -836,17 +857,13 @@ pub(crate) mod tests {
         }
         let (answer, said) = linux.ask(Ask::Status).await;
         assert_eq!(answer, Answer::Done(3), "{said:?}");
-        let mac = Service::new(true);
-        for ask in [
-            Ask::Modules,
-            Ask::Switch {
-                module: PROGRAMS.into(),
-                on: true,
-            },
-        ] {
-            let (answer, _) = mac.ask(ask.clone()).await;
-            assert_eq!(answer, Answer::No(UNKNOWN.into()), "{ask:?}");
-        }
+        let models = Ask::Switch {
+            module: "models".into(),
+            on: true,
+            agreed: true,
+        };
+        let (answer, _) = linux.ask(models).await;
+        assert_eq!(answer, Answer::No(UNKNOWN.into()));
     }
 
     #[tokio::test]

@@ -68,6 +68,23 @@ it("the page asks for the yes in the words of the question in the Terminal", () 
   }
 });
 
+// The window of the application on a Mac shows what iogridd says, and a yes there is the same yes.
+it("the program asks for the yes in the same words", () => {
+  const text = read("daemon/crates/core/src/services/parts.rs").replace(/\\\n\s+/g, "");
+  for (const words of [
+    ...OWNER_YES,
+    ...OWNER_YES_PHONES,
+    STAYS_AWAKE,
+    NO_VALUE_TODAY,
+    iphoneTakes(true),
+    iphoneTakes(false),
+    ANDROID_TAKES,
+    `You get ${OWNER_SHARE.replace("%", " %")} of what a customer pays for it, in GRID.`,
+  ]) {
+    expect(text).toContain(`"${words}"`);
+  }
+});
+
 it("the switch has one name on the page and on the Mac", () => {
   expect(read("daemon/crates/ui-bridge/src/services/services.html")).toContain(`role="switch" /> ${STAY_AWAKE}</label>`);
 });

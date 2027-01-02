@@ -795,6 +795,7 @@ impl Supervisor {
             &self.config,
             self.connector.clone(),
             self.renewal.clone(),
+            self.scheduler.clone(),
             self.bridge.view.clone(),
             Arc::new(help),
             reader,

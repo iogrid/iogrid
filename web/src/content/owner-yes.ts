@@ -2,7 +2,8 @@ import { LINE_IS_YOURS, MAC_NEEDS } from "@/content/products";
 
 /**
  * What an owner says yes to when he lets work of others run on his Mac. The question in the
- * Terminal has the same words: src/test/mac-needs.test.ts holds them against each other.
+ * Terminal and the window of the application there (daemon/crates/core/src/services/parts.rs)
+ * have the same words: src/test/mac-needs.test.ts holds them against each other.
  */
 export const OWNER_YES = [
   "Programs of people whom you do not know run on this Mac. Each one runs in a closed virtual machine that is deleted afterwards. It uses your internet line, but it reaches neither this Mac nor the other devices in your home.",
