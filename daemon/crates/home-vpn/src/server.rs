@@ -80,6 +80,9 @@ pub struct Meet {
     /// The pass of a customer's door, whole: it is checked here once more.
     #[serde(default)]
     pub pass: String,
+    /// The address from which our server hears somebody who is not the owner.
+    #[serde(default)]
+    pub at: String,
 }
 
 pub enum Event {

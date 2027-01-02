@@ -52,7 +52,7 @@ pub trait Outside: Send + Sync {
     }
 }
 
-/// The one guard of this computer, with the owner's yes to their own devices. The way through our server asks it the same.
+/// The one guard of this computer, with the owner's yes to their own devices.
 impl Outside for EgressGuard {
     fn connect(&self, to: SocketAddrV4) -> Dial<'_> {
         Box::pin(async move {

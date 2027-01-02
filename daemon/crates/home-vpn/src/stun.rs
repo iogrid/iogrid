@@ -59,9 +59,36 @@ fn address(value: &[u8], hidden: &[u8]) -> Option<SocketAddr> {
     Some((ip, port).into())
 }
 
+/// What the addresses tell under which our socket is seen by several of `asked` servers; None: nothing yet.
+pub fn reach(seen: &[SocketAddr], asked: usize, over: bool) -> Option<&'static str> {
+    match seen {
+        _ if asked == 0 => None,
+        [first, rest @ ..] if rest.iter().any(|at| at != first) => Some("hard"),
+        _ if seen.len() < asked && !over => None,
+        [] => Some("none"),
+        _ => Some("usual"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_port_for_each_other_end_is_hard() {
+        let [a, b] = ["203.0.113.9:4000", "203.0.113.9:4001"].map(|a| a.parse().unwrap());
+        for (seen, over, says) in [
+            (&[][..], false, None),
+            (&[a], false, None),
+            (&[a, a], false, Some("usual")),
+            (&[a, b], false, Some("hard")),
+            (&[a], true, Some("usual")),
+            (&[], true, Some("none")),
+        ] {
+            assert_eq!(reach(seen, 2, over), says, "{seen:?} {over}");
+        }
+        assert_eq!(reach(&[], 0, true), None); // nobody was asked
+    }
 
     fn hex(s: &str) -> Vec<u8> {
         let s: String = s.split_whitespace().collect();

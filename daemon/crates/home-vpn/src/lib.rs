@@ -347,7 +347,7 @@ pub struct GuestStatus {
 pub struct DeviceStatus {
     pub id: String,
     pub name: String,
-    /// Straight to the device, or through our server; None while it is not there.
+    /// Whether a direct way to the device is open; None while it is not there.
     pub direct: Option<bool>,
     pub rtt_us: Option<u64>,
     /// All bytes in both directions since the program started.

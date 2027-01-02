@@ -21,7 +21,7 @@ use crate::customers::{Customer, OnlyTheDesk};
 use crate::gives_way::GivesWay;
 use crate::guests::{Bucket, Everybody, Limits, MEMORY};
 use crate::outside::{flow, Names, Outside, Ports, Shared, NAMES_AT_ONCE};
-use crate::paths::{is_elsewhere, is_outside, Do, Paths, Place, Way, LONG};
+use crate::paths::{is_elsewhere, is_outside, Do, Paths, Place, LONG};
 use crate::seal::{is_sealed, question, End, Keys, Once, Question, Words, MOST_ADDRESSES};
 use crate::server::{self, Access, Event, FromServer, Line, Meet, MESSAGE};
 use crate::socket::{Received, Sender, Socket};
@@ -123,8 +123,11 @@ struct Device {
     ports: Ports,
     /// The introduction whose keys are used.
     conn: Option<u32>,
-    /// The last one. The way through our server is always by it, since the server knows no older one for sure.
+    /// The last one. What goes to our server is always by it, since the server knows no older one for sure.
     newest: u32,
+    /// Its packets have come by our server, which lets nobody's through but those of its own visit. Everybody else hears
+    /// this home only directly.
+    by_server: bool,
     /// Since when the device is in its network.
     since: Option<u32>,
     /// The way that its connections and our server know of.
@@ -158,8 +161,18 @@ struct Stun {
     asked: HashMap<stun::Id, usize>,
     tries: u8,
     next_at: Time,
+    /// The round that runs: when it began, and when nobody answers any more.
+    began: Time,
+    over_at: Option<Time>,
     /// For each server, the address that it sees and when it said so.
     seen: HashMap<usize, (SocketAddr, Time)>,
+}
+
+/// How others can come to this home: docs/contracts/direct-v1.md, section 3.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Reach {
+    reach: &'static str,
+    v6: bool,
 }
 
 struct Engine {
@@ -187,6 +200,8 @@ struct Engine {
     help_ends: Option<Time>,
     devices: HashMap<String, Device>,
     stun: Stun,
+    /// None until it is measured.
+    reach: Rc<Cell<Option<Reach>>>,
     inner: Vec<IpAddr>,
     mapped: Option<SocketAddr>,
     observed: VecDeque<SocketAddr>,
@@ -215,16 +230,17 @@ pub async fn run(
     let mut sender = Sender::default();
     match config.sockets(state.port) {
         Ok(sockets) => sender.sockets = sockets,
-        // The way through our server is still there.
-        Err(error) => tracing::warn!(%error, "no socket for the direct way of the VPN"),
+        Err(error) => tracing::warn!(%error, "no socket for the VPN: nobody can come in"),
     }
     let (events, mut said) = mpsc::unbounded_channel();
     let line = Rc::default();
     let wake: Rc<Notify> = Rc::default();
     let secret = StaticSecret::from(config.key);
     let public = PublicKey::from(&secret);
+    let reach: Rc<Cell<Option<Reach>>> = Rc::default();
     let hello = {
         let (open, told, version) = (open.clone(), told.clone(), config.version.clone());
+        let reach = reach.clone();
         move || {
             let mut hello = json!({
                 "t": "home", "v": 1,
@@ -240,6 +256,9 @@ pub async fn run(
                 hello["only_guests"] = takes.only_guests.into();
                 hello["waits"] = takes.waits.into();
                 hello["customers"] = takes.customers.into();
+            }
+            if let Some(Reach { reach, v6 }) = reach.get() {
+                (hello["reach"], hello["v6"]) = (reach.into(), v6.into());
             }
             hello
         }
@@ -280,6 +299,7 @@ pub async fn run(
         help_ends: None,
         devices: HashMap::new(),
         stun: Stun::default(),
+        reach,
         inner: Vec::new(),
         mapped: None,
         observed: VecDeque::new(),
@@ -514,6 +534,7 @@ impl Engine {
             name,
             guest,
             pass,
+            at,
         } = meet;
         let bytes =
             |s: &str| -> Option<[u8; 32]> { BASE64_STANDARD.decode(s).ok()?.try_into().ok() };
@@ -587,7 +608,7 @@ impl Engine {
             confirmed: false,
             ends_at: None,
             heard_at: now,
-            paths: Paths::new(now, stranger),
+            paths: Paths::new(now, stranger, at.parse().ok()),
             look_at: now,
             help_at: now + HELP_AFTER,
             asked: 0,
@@ -635,6 +656,7 @@ impl Engine {
             ports: Ports::default(),
             conn: None,
             newest: id,
+            by_server: false,
             since: None,
             told: (0, None),
             from: None,
@@ -726,12 +748,7 @@ impl Engine {
             let socket = &self.sender.sockets.get(usize::from(ip.is_ipv6()));
             all.extend(socket.map(|s| SocketAddr::new(*ip, s.port())));
         }
-        if let Some(six) = self.sender.sockets.get(1).filter(|_| for_stranger) {
-            // No router puts another address there, so it is the one that packets leave from. Any in the internet will do.
-            let internet = SocketAddr::from((Ipv6Addr::new(0x2000, 0, 0, 0, 0, 0, 0, 1), 443));
-            let ip = self.config.leaves_from(internet);
-            all.extend(ip.map(|ip| SocketAddr::new(ip, six.port())));
-        }
+        all.extend(self.six().filter(|_| for_stranger));
         all.extend(self.mapped);
         let seen = || {
             let fresh = |s: &&(SocketAddr, Time)| now.saturating_sub(s.1) < STUN_HOLDS;
@@ -744,6 +761,33 @@ impl Engine {
         all.truncate(MOST_ADDRESSES);
         let ports: HashSet<_> = seen().filter(SocketAddr::is_ipv4).collect();
         (ports.len() > 1, all)
+    }
+
+    /// Where packets for the internet leave by IPv6.
+    fn six(&self) -> Option<SocketAddr> {
+        let six = self.sender.sockets.get(1)?;
+        // No router puts another address there, so it is the one that is seen. Any in the internet will do.
+        let internet = SocketAddr::from((Ipv6Addr::new(0x2000, 0, 0, 0, 0, 0, 0, 1), 443));
+        let ip = self.config.leaves_from(internet)?;
+        Some(SocketAddr::new(ip, six.port()))
+    }
+
+    /// Tells our server how others can come to this home, as soon as that is known and when it has changed. `over`:
+    /// nobody else of this round answers any more.
+    fn measured(&mut self, over: bool) {
+        let stun = &self.stun;
+        let asked = stun.servers.iter().enumerate();
+        let asked: Vec<_> = asked.filter(|(_, s)| s.is_ipv4()).map(|a| a.0).collect();
+        let seen = asked.iter().filter_map(|i| stun.seen.get(i));
+        let seen: Vec<_> = seen.filter(|s| s.1 >= stun.began).map(|s| s.0).collect();
+        let Some(reach) = stun::reach(&seen, asked.len(), over) else {
+            return;
+        };
+        let v6 = self.six().is_some_and(|at| is_outside(&at));
+        let is = Some(Reach { reach, v6 });
+        if self.reach.replace(is) != is {
+            self.say(&json!({"t": "reach", "reach": reach, "v6": v6}));
+        }
     }
 
     /// Tells each device when something about our addresses has changed.
@@ -774,7 +818,7 @@ impl Engine {
             since: self.since,
             number,
             hard,
-            many: self.help_ends.is_some() && !stranger,
+            many: self.help_ends.is_some() && !conn.paths.outside().is_empty(),
             addresses,
         };
         let sealed = conn.keys.seal(&words, 0);
@@ -800,6 +844,7 @@ impl Engine {
         }
         if self.stun.tries == 0 {
             self.stun.asked.clear();
+            (self.stun.began, self.stun.over_at) = (now, None);
         }
         let answered: Vec<_> = self
             .stun
@@ -829,6 +874,7 @@ impl Engine {
                 2 => 800 * MS,
                 _ => {
                     self.stun.tries = 0;
+                    self.stun.over_at = Some(now + S);
                     // At most a few seconds of difference, so that not all homes ask together.
                     STUN_EVERY - u64::from(rand::random::<u16>()) * 50
                 }
@@ -938,6 +984,7 @@ impl Engine {
             self.everybody.rate(self.gives_way.rate());
         } else if let Some(server) = self.stun.asked.remove(&id) {
             self.stun.seen.insert(server, (seen, now));
+            self.measured(false);
             self.look_where(now);
         }
     }
@@ -1145,6 +1192,11 @@ impl Engine {
             }
         }
         conn.heard_at = now;
+        if from.is_none() {
+            if let Some(device) = self.devices.get_mut(&conn.device) {
+                device.by_server = true;
+            }
+        }
         if is_data && !conn.confirmed {
             conn.confirmed = true;
             self.confirmed(now, id);
@@ -1180,6 +1232,9 @@ impl Engine {
             self.every_second(now);
         }
         self.ask_stun(now);
+        if self.stun.over_at.take_if(|at| *at <= now).is_some() && self.line.borrow().is_some() {
+            self.measured(true);
+        }
         self.look_at_line(now);
         self.work_helpers(now);
         self.look_at_paths(now);
@@ -1222,7 +1277,7 @@ impl Engine {
             match conn.tunn.update_timers(&mut self.sealed) {
                 TunnResult::WriteToNetwork(packet) => {
                     let packet = packet.to_vec();
-                    self.by_the_way(now, id, &packet);
+                    self.by_the_way(id, &packet);
                 }
                 TunnResult::Err(_) => {
                     // Nothing for minutes. It begins anew when the device comes back.
@@ -1468,7 +1523,8 @@ impl Engine {
         for device in in_turn {
             let Some(id) = device.conn else { continue };
             let guest = device.is_guest();
-            let (way, newest) = (way(&self.conns, device, now), device.newest);
+            let (direct, newest) = (way(&self.conns, device), device.newest);
+            let by_server = direct.is_none() && device.by_server && !line_full;
             // It is put back below.
             let message = self
                 .conns
@@ -1482,8 +1538,8 @@ impl Engine {
                 if !stack.waits() {
                     break;
                 }
-                let server = way.server && !line_full && message.len() < MESSAGE - 2000;
-                if way.direct.is_none() && !server || self.sender.is_full() {
+                let server = by_server && message.len() < MESSAGE - 2000;
+                if direct.is_none() && !server || self.sender.is_full() {
                     break; // `wakes` or the line itself calls again
                 }
                 if guest && self.everybody.waits(now).is_some() {
@@ -1513,22 +1569,12 @@ impl Engine {
                         TunnResult::WriteToNetwork(packet) => packet.len(),
                         _ => 0,
                     };
-                match way.direct {
-                    Some(place) if !server => {
-                        self.sender.put(place, n.max(116) + 32, seal);
-                    }
-                    direct => {
-                        let length = seal(&mut self.sealed);
-                        let packet = &self.sealed[..length];
-                        put(
-                            &mut self.sender,
-                            direct,
-                            server,
-                            &mut message,
-                            newest,
-                            packet,
-                        );
-                    }
+                if let Some(place) = direct {
+                    self.sender.put(place, n.max(116) + 32, seal);
+                } else {
+                    let length = seal(&mut self.sealed);
+                    let packet = &self.sealed[..length];
+                    put(&mut self.sender, None, true, &mut message, newest, packet);
                 }
             }
             if let Some(conn) = self.conns.get_mut(&newest) {
@@ -1551,20 +1597,21 @@ impl Engine {
     }
 
     /// Sends a packet of an introduction as [`Engine::pump`] does.
-    fn by_the_way(&mut self, now: Time, id: u32, packet: &[u8]) {
+    fn by_the_way(&mut self, id: u32, packet: &[u8]) {
         let device = self
             .conns
             .get(&id)
             .and_then(|c| self.devices.get(&c.device));
         let Some(device) = device else { return };
-        let (way, newest) = (way(&self.conns, device, now), device.newest);
+        let (direct, newest) = (way(&self.conns, device), device.newest);
+        let server = direct.is_none() && device.by_server;
         if let Some(conn) = self.conns.get_mut(&newest) {
             let to = &mut conn.message;
-            put(&mut self.sender, way.direct, way.server, to, newest, packet);
+            put(&mut self.sender, direct, server, to, newest, packet);
         }
     }
 
-    /// What has gathered for the way through our server.
+    /// What has gathered for our server.
     fn hand_over(&mut self) {
         let line = self.line.borrow();
         for conn in self.conns.values_mut() {
@@ -1583,6 +1630,7 @@ impl Engine {
             at = at.min(self.stun.next_at);
         }
         at = at.min(self.gives_way.wakes(now).unwrap_or(Time::MAX));
+        at = at.min(self.stun.over_at.unwrap_or(Time::MAX));
         let line_full = self.line.borrow().as_ref().is_none_or(Line::is_full);
         for conn in self.conns.values() {
             at = at.min(conn.look_at).min(conn.help_at);
@@ -1594,8 +1642,8 @@ impl Engine {
             if device.conn.is_none() {
                 continue;
             }
-            let blocked = self.sender.is_full()
-                || (line_full && way(&self.conns, device, now).direct.is_none());
+            let no_way = way(&self.conns, device).is_none() && (line_full || !device.by_server);
+            let blocked = self.sender.is_full() || no_way;
             if !blocked {
                 let stack = device.shared.stack.borrow();
                 at = at.min(stack.wakes().unwrap_or(Time::MAX));
@@ -1682,13 +1730,8 @@ fn used(conns: &HashMap<u32, Conn>, device: &Device) -> Option<(Place, Time)> {
         .find_map(|id| conns.get(&id)?.paths.used())
 }
 
-fn way(conns: &HashMap<u32, Conn>, device: &Device, now: Time) -> Way {
-    let ways = [device.conn, Some(device.newest)].into_iter().flatten();
-    let ways = ways.filter_map(|id| Some(conns.get(&id)?.paths.way(now)));
-    ways.min_by_key(|w| w.direct.is_none()).unwrap_or(Way {
-        direct: None,
-        server: true,
-    })
+fn way(conns: &HashMap<u32, Conn>, device: &Device) -> Option<Place> {
+    used(conns, device).map(|u| u.0)
 }
 
 fn put(
