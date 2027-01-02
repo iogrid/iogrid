@@ -24,7 +24,7 @@ use iogrid_workload_program::{worker::Allowed, Place};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-use crate::run_programs;
+use crate::{kept, run_programs};
 
 /// Before the next try when something else has this Mac, or its owner has paused it.
 const SOON: Duration = Duration::from_secs(60);
@@ -265,8 +265,11 @@ fn nothing(model: &Model, neural: bool) -> Measured {
     }
 }
 
-/// Deletes the programs and the models. The owner has said no, or never yes.
+/// Deletes the programs and the models. The owner has said no, or never yes. Not what he has kept.
 pub(crate) fn away(state_dir: &std::path::Path) {
+    if kept::spares(state_dir, kept::What::Models) {
+        return;
+    }
     let folder = state_dir.join("ai");
     match std::fs::remove_dir_all(&folder) {
         Ok(()) => tracing::info!("the AI models are deleted: programs are switched off"),

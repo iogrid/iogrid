@@ -28,6 +28,11 @@ type Status struct {
 	Version     string  `json:"version"`
 	// Closed: without the VPN nothing gets out here, as in a container.
 	Closed bool `json:"closed"`
+	// These are about the account of the person who sits here, where there has to be one (account.go).
+	SignedIn  bool   `json:"signed_in"`
+	Device    string `json:"device"`
+	Available string `json:"available"` // thousand-millionths of a GRID
+	Price     string `json:"price_per_gb"`
 }
 
 // State is what the VPN is doing.
@@ -50,6 +55,8 @@ type Engine struct {
 	poke chan struct{}
 	// isContainer: container.go says what is different there.
 	isContainer bool
+	// asksForAccount: account.go says what is different there.
+	asksForAccount bool
 
 	mu     sync.Mutex
 	memory *memory
@@ -57,6 +64,10 @@ type Engine struct {
 	status Status
 	asked  time.Time          // when our server was last asked for what is used
 	stop   context.CancelFunc // ends what the loop does for the wish before
+	// These are for an account: the balance, the connection that is on, and why our server has ended that one for good.
+	purse   purse
+	session string
+	over    Problem
 
 	asking sync.Mutex // one question about what this computer has at a time. Before mu, and it may take long
 	joined time.Time  // when our server was last asked with the codes; needs asking
@@ -100,7 +111,11 @@ func New(server, folder, version string, out *log.Logger) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newEngine(s, newUpdates(folder), server, folder, version, out)
+	e, err := newEngine(s, newUpdates(folder), server, folder, version, out)
+	if err == nil && macAsks {
+		e.askForAccount()
+	}
+	return e, err
 }
 
 func newEngine(s system, u *updates, server, folder, version string, out *log.Logger) (*Engine, error) {
@@ -146,8 +161,12 @@ func (e *Engine) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		e.step(ctx)
 		e.mu.Lock()
-		if e.wish.isOn && e.memory.Month != "" {
-			e.lookAfter(ctx, time.Hour) // also where nobody looks: the next month may be paid by now
+		switch { // also where nobody looks
+		case !e.wish.isOn:
+		case e.asksForAccount:
+			e.lookAfter(ctx, time.Minute)
+		case e.memory.Month != "":
+			e.lookAfter(ctx, time.Hour) // the next month may be paid by now
 		}
 		e.mu.Unlock()
 		var gone <-chan struct{}
@@ -185,6 +204,8 @@ func (e *Engine) resume() {
 	switch {
 	case !m.On:
 		return
+	case e.asksForAccount && m.Account == nil:
+		m.On = false // it was on with the number, under a version that asked for nothing else
 	case e.isContainer:
 		e.want(true, m.Place)
 	case m.Boot != e.sys.boot():
@@ -217,30 +238,41 @@ func (e *Engine) on(place string) Status {
 	if place == "" {
 		place = e.memory.Place
 	}
+	if e.asksForAccount && e.signedIn() == nil {
+		e.goOff()
+		e.keep()
+		e.status.State, e.status.Reason = Failed, SignedOut
+		return e.says()
+	}
 	who := e.sits()
 	// Somebody asks once more while the computer is on its own connection: it still is, and the next try begins now.
 	if isBare := e.wish.isOn && e.status.Since == "" && e.status.Reason != ""; !isBare {
 		if e.status.Reason = ""; e.wish.isOn && e.wish.place == place && e.memory.For == who {
-			return e.status // it is there, or on its way
+			return e.says() // it is there, or on its way
 		}
 	}
 	e.want(true, place)
 	e.memory.On, e.memory.Place, e.memory.Boot, e.memory.For, e.memory.Resumed = true, place, e.sys.boot(), who, time.Time{}
 	e.keep()
-	return e.status
+	return e.says()
 }
 
 func (e *Engine) off() Status {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.goOff()
+	e.keep()
+	return e.says()
+}
+
+// goOff needs mu.
+func (e *Engine) goOff() {
 	if e.status.Reason = ""; e.wish.isOn {
 		e.want(false, e.wish.place)
 	} else {
 		e.status.State = Off
 	}
 	e.memory.On = false
-	e.keep()
-	return e.status
 }
 
 // want needs mu.
@@ -249,7 +281,13 @@ func (e *Engine) want(isOn bool, place string) {
 	if isOn {
 		e.status.State, e.status.Place = Connecting, place
 	}
+	e.over = ""
 	e.stop()
+	e.wake()
+}
+
+// wake lets the loop look at once.
+func (e *Engine) wake() {
 	select {
 	case e.poke <- struct{}{}:
 	default:
@@ -291,7 +329,7 @@ func (e *Engine) Status(ctx context.Context) Status {
 		pause = 10 * time.Minute // Docker asks all the time whether it is well
 	}
 	e.lookAfter(ctx, pause)
-	return e.status
+	return e.says()
 }
 
 // lookAfter needs mu.
@@ -334,6 +372,10 @@ func (e *Engine) step(ctx context.Context) {
 	}
 	if e.isForAnother() {
 		e.end(want, OtherPerson)
+		return
+	}
+	if why := e.isOver(); why != "" {
+		e.end(want, why)
 		return
 	}
 	if e.waits(ctx, want) {
@@ -388,6 +430,8 @@ func (e *Engine) step(ctx context.Context) {
 	default:
 		e.log.Print("not there: ", fault(err))
 		switch why := problem(err); {
+		case why.endsAll():
+			e.end(want, why)
 		case isNetwork(why) && isShut():
 			e.letGo(want, SignIn)
 		case e.way != nil:
@@ -430,12 +474,16 @@ func (e *Engine) seek(ctx, asking context.Context, place string) error {
 		}
 		wanted = cmp.Or(wanted, place)
 	}
-	me := e.memory.who // it never changes
+	me, err := e.me()
+	if err != nil {
+		return err
+	}
 	ask, err := newSecondKey()
 	if err != nil {
 		return err
 	}
 	got, err := e.ours.session(asking, me, place, ask.question())
+	e.hears(me, got.balance, err)
 	if problem(err) == ShareUsed && e.isPaidAfterAll(asking) {
 		got, err = e.ours.session(asking, me, place, ask.question())
 	}
@@ -491,6 +539,7 @@ func (e *Engine) arrived(w wish) {
 	if e.status.Since == "" {
 		e.status.Since = time.Now().UTC().Format(time.RFC3339)
 	}
+	e.session, e.over = e.way.id, ""
 	if e.wish.n != w.n {
 		return // the next step begins at once
 	}
@@ -569,7 +618,7 @@ func (e *Engine) follow() error {
 // down puts everything back. It says first that nobody is protected any more.
 func (e *Engine) down() {
 	e.mu.Lock()
-	e.status.Since = ""
+	e.status.Since, e.session = "", ""
 	if e.wish.isOn {
 		e.status.State = Connecting
 	} else if e.status.Reason == "" {

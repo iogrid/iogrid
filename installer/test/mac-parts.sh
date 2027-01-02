@@ -1,0 +1,331 @@
+#!/usr/bin/env bash
+# The one app of a Mac grows, and goes again (docs/adr/0036): first the VPN alone, then the whole ioGrid on a click, a part on
+# and off, all of it away with something kept, a new installation that finds it, and nothing left at the end. It asks the same
+# program as the app, with the same words. Only on a Mac that can be thrown away, and sudo may not ask.
+#
+#   mac-parts.sh [a version whose packages people have]
+#
+# It needs Xcode and Go, and Rust unless IOGRIDD_ARM64 and IOGRIDD_AMD64 are the iogridd of this tree, with their whole paths.
+# Apple signs nothing for a trial. So the programs here fetch from this Mac itself, and Apple's part of the proof is answered
+# by a folder of this test. What macOS itself says of a package is tried in mac-wrong-packages.sh.
+#
+# Without these two it says what it has not tried. No secret is printed or named in a command.
+#   SIGN_IN   a file with the line with which the app signs in to the VPN: the VPN is on while the package comes
+#   TOKEN     a file with {"token":"…"}, a pairing token for an account of a trial: this Mac joins it
+# shellcheck disable=SC2024 # what root says goes into files of whoever runs this
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+published=${1:-0.1.24}
+made=$PWD/build/parts
+P=/Library/PrivilegedHelperTools/io.iogrid.vpn
+folder="/Library/Application Support/iogrid-vpn"
+public="/Library/Application Support/iogrid"
+state=/private/var/iogrid
+app=/Applications/iogridd.app
+here=127.0.0.1:8765
+number=$(id -u)
+bad=0
+skipped=0
+
+part() { printf '\n== %s %s\n' "$(date +%H:%M:%S)" "$1"; }
+check() { # <what should be> <command...>
+    if "${@:2}"; then echo "ok    $1"; else
+        echo "WRONG $1"
+        bad=$((bad + 1))
+    fi
+}
+skip() {
+    echo "NOT TRIED $1"
+    skipped=$((skipped + 1))
+}
+not() { ! "$@"; }
+is() { [ "$1" = "$2" ]; }
+soon() { # <command...>: within 90 seconds
+    local i
+    for ((i = 0; i < 180; i++)); do
+        if "$@"; then return 0; fi
+        sleep 0.5
+    done
+    return 1
+}
+# What Python says about the answer `a` of "parts ...", with its parts by their name in `p`.
+reads() { # <python> <words...>
+    "$P" parts "${@:2}" 2>/dev/null | /usr/bin/python3 -I -c '
+import json, sys
+a = json.load(sys.stdin)
+p = {one["id"]: one for one in a.get("parts", a.get("kept_can", []))}
+print(eval(sys.argv[1]))' "$1" 2>/dev/null || echo "no answer"
+}
+holds() { [ "$(reads "$@")" = True ]; }
+refuses() { # <code> <command...>
+    local code=$1 said
+    shift
+    if said=$("$@" 2>&1 </dev/null); then return 1; fi
+    echo "$said" | grep -q "\"error\":\"$code\""
+}
+vpn_is() { "$P" status --json 2>/dev/null | sed -E 's/.*"state":"([^"]*)".*/\1/'; }
+vpn_runs() { [ "$(vpn_is)" = "$1" ]; }
+sign() { launchctl print "gui/$number/io.iogrid.statusbar" 2>/dev/null | awk '$1 == "pid" { print $3 }'; }
+sign_runs() { [ -n "$(sign)" ]; }
+big_pid() { sudo launchctl print system/org.iogrid.daemon | awk '$1 == "pid" { print $3; exit }'; }
+known() { sudo launchctl print "system/$1" >/dev/null 2>&1; }
+put() { sudo installer -pkg "$1" -target / >/dev/null || { tail -n 60 /var/log/install.log; exit 1; }; }
+# Everything of ioGrid, wherever it is.
+left() {
+    sudo find /Library /usr/local /private/var/log /private/var/run /private/var/iogrid /private/etc /Applications "$HOME/Library" \
+        \( -path "$HOME/Library/Developer" -o -path /Library/Developer -o -path '/Applications/Xcode*' -o -path "$state/*" -o -path "$public/*" \) \
+        -prune -o \( -iname '*iogrid*' -o -iname '*statusbar*' \) -print 2>/dev/null |
+        grep -v -e '/SwiftPM/' -e '/org.swift.swiftpm/' -e '/Logs/DiagnosticReports/' || true
+}
+# What took a day to come: the same bytes, in the same file, so that nothing was copied or came again.
+downloads=("$state/ai/models/trial/weights" "$state/tart/vms/iogridd-image-trial/disk.img")
+same_downloads() {
+    sudo stat -f '%i %z %N' "${downloads[@]}" | sudo diff "$made/downloads" - && sudo shasum -a 256 -c "$made/sums" >/dev/null
+}
+# As the app does it, with the same line for macOS (Helper.script in Parts.swift). Nobody is here to give a password: where macOS
+# asks for one it ends after a minute, and that is no answer about ioGrid.
+as_the_app() { # <words...>
+    local line="'$P'" word
+    for word in "$@"; do line="$line '$word'"; done
+    /usr/bin/perl -e 'alarm 600; exec @ARGV' /usr/bin/osascript -e \
+        "do shell script \"$line\" with prompt \"A trial.\" with administrator privileges" </dev/null
+}
+root_by_macos() { [ "$(/usr/bin/perl -e 'alarm 60; exec @ARGV' /usr/bin/osascript -e 'do shell script "id -u" with administrator privileges' 2>&1 </dev/null)" = 0 ]; }
+# The sign ends itself, as the app does when it has shown that all is gone.
+sign_ends() { launchctl bootout "gui/$number/io.iogrid.statusbar" 2>/dev/null || true; }
+
+part "make it"
+rm -rf "$made"
+mkdir -p "$made/kit" "$made/www/api/v1/earn"
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' daemon/Cargo.toml | head -n 1)
+for kind in arm64:aarch64 amd64:x86_64; do
+    arch=${kind%:*}
+    target=${kind#*:}-apple-darwin
+    name=IOGRIDD_$(echo "$arch" | tr '[:lower:]' '[:upper:]')
+    its=${!name:-}
+    if [ -z "$its" ]; then
+        (cd daemon && rustup target add "$target" && cargo build --release --locked --target "$target" -p iogrid-core)
+        its=daemon/target/$target/release/iogridd
+    fi
+    cp "$its" "$made/iogridd-$arch"
+    codesign -f -s - -i org.iogrid.daemon "$made/iogridd-$arch"
+done
+# What macOS says of a package that is ours, with our number at Apple.
+curl -fsSL --retry 3 -o "$made/published.pkg" "https://releases.iogrid.org/v$published/iogrid.pkg"
+pkgutil --check-signature "$made/published.pkg" >"$made/kit/says"
+team=$(sed -n 's/.*1\. Developer ID Installer: .* (\([A-Z0-9]*\))$/\1/p' "$made/kit/says")
+check "the package that people have is signed" [ -n "$team" ]
+cat >"$made/kit/pkgutil" <<'EOF'
+#!/bin/sh
+case $1 in --check-signature) exec cat "$(dirname "$0")/says" ;; esac
+exec /usr/sbin/pkgutil "$@"
+EOF
+cat >"$made/kit/spctl" <<'EOF'
+#!/bin/sh
+echo "$5: accepted"
+echo "source=Notarized Developer ID"
+EOF
+cat >"$made/kit/codesign" <<'EOF'
+#!/bin/sh
+# The name that is asked for, without Apple and the team behind it.
+name=$(echo "$3" | sed 's/^-R=\(identifier "[^"]*"\).*/\1/')
+exec /usr/bin/codesign --verify --strict "-R=$name" "$4"
+EOF
+chmod 755 "$made"/kit/{pkgutil,spctl,codesign}
+its=github.com/iogrid/iogrid/vpn
+for arch in arm64 amd64; do
+    (cd vpn && GOWORK=off CGO_ENABLED=0 GOARCH=$arch go build -trimpath -o "$made/vpn-$arch" \
+        -ldflags "-X main.version=$version -X $its/computer.team=$team -X $its/computer.kit=$made/kit \
+        -X $its/computer.versions=http://$here -X $its/earn.Service=http://$here" ./cmd/iogrid-vpn)
+    codesign -f -s - -i io.iogrid.vpn "$made/vpn-$arch"
+done
+make -C installer/macos programs VERSION="$version" ARM64="$made/iogridd-arm64" AMD64="$made/iogridd-amd64"
+# The signature of the app is not Apple's either.
+mkdir "$made/mac"
+tar -xzf installer/macos/dist/Mac.tar.gz -C "$made/mac"
+codesign -f -s - "$made/mac/iogridd.app"
+COPYFILE_DISABLE=1 tar --format ustar --no-xattrs -czf installer/macos/dist/Mac.tar.gz -C "$made/mac" iogridd iogridd.app
+none=$(printf '0%.0s' {1..40})
+make -C installer/macos/vpn program package VERSION="$version" COMMIT="$none" ARM64="$made/vpn-arm64" AMD64="$made/vpn-amd64"
+# As we publish it: without the VPN in it.
+make -C installer/macos package VERSION="$version" COMMIT="$none"
+small=$made/small.pkg
+cp installer/macos/vpn/dist/iogrid-vpn.pkg "$small"
+mkdir "$made/www/v$version"
+cp installer/macos/dist/iogrid.pkg "$made/www/v$version/"
+echo '{"open":["internet","models","programs","iphone","android"]}' >"$made/www/api/v1/earn/open"
+/usr/bin/python3 -I -m http.server 8765 --bind 127.0.0.1 --directory "$made/www" >"$made/asked" 2>&1 &
+server=$!
+trap 'kill "$server" 2>/dev/null || true' EXIT
+left >"$made/before"
+cat "$made/before"
+
+part "the VPN alone"
+put "$small"
+check "the VPN runs" soon vpn_runs off
+check "and its sign" soon sign_runs
+if [ -n "${SIGN_IN:-}" ]; then
+    nc -U -w 3 /var/run/iogrid-vpn.sock <"$SIGN_IN" >/dev/null
+    "$P" on >/dev/null || true
+    check "it is on" soon vpn_runs on
+else skip "the VPN is on while the whole ioGrid comes: no SIGN_IN"; fi
+was=$(vpn_is)
+its_sign=$(sign)
+check "nothing else is here" holds 'not a["whole"]["there"] and not any(x["there"] or x["on"] for x in a["parts"])'
+check "nothing can be kept" is "$(reads 'a["kept_can"]' sizes)" "[]"
+check "without the administrator nothing comes" refuses not_allowed "$P" parts add
+check "and nothing goes" refuses not_allowed "$P" parts remove
+
+part "the whole ioGrid comes on a click"
+sudo "$P" parts add >"$made/added" 2>&1 &
+adds=$!
+: >"$made/steps"
+while kill -0 "$adds" 2>/dev/null; do
+    reads 'a["work"]["step"]' >>"$made/steps"
+    sleep 0.3
+done
+if wait "$adds"; then code=0; else code=$?; fi
+check "it has come" is "$code" 0
+[ "$code" = 0 ] || { cat "$made/added"; sudo cat "$folder/earn/log"; tail -n 60 /var/log/install.log; }
+echo "      the app has seen: $(grep . "$made/steps" | uniq | tr '\n' ' ')"
+check "the app saw how far it is" grep -q install "$made/steps"
+check "it answers" soon holds 'a["whole"]["there"] and not a["whole"]["awaited"] and a["whole"]["mine"]'
+check "nothing is on" holds 'not any(x["on"] for x in a["parts"])'
+check "there is one app" is "$(find /Applications -maxdepth 1 -iname '*iogrid*' | wc -l | tr -d ' ')" 1
+check "it was not started again" is "$(sign)" "$its_sign"
+check "the VPN is as it was: $was" is "$(vpn_is)" "$was"
+check "nothing of the package lies around" not sudo test -e "$folder/earn/update"
+its_pid=$(big_pid)
+check "once more changes nothing" sudo "$P" parts add
+check "and ioGrid was not started again" is "$(big_pid)" "$its_pid"
+
+part "into an account, and a part on and off"
+if [ -n "${TOKEN:-}" ]; then
+    "$P" parts join <"$TOKEN" >/dev/null && code=0 || code=$?
+    check "this Mac is in the account" is "$code" 0
+    check "and says so" soon holds 'a["account"] != "" and a["whole"]["connected"]'
+else skip "the way into an account: no TOKEN"; fi
+one=$(reads 'next((x["id"] for x in a["parts"] if not x["cannot"] and x["id"] != "internet"), "")')
+if [ -n "$one" ]; then
+    check "$one is not switched on unread" refuses read_first "$P" parts on "$one"
+    check "$one can be switched on" "$P" parts on "$one" --agreed
+    check "$one is on" soon holds "p['$one']['on']"
+    check "$one can be switched off" "$P" parts off "$one"
+    check "$one is off" soon holds "not p['$one']['on'] and not a['whole']['awaited']"
+    check "off once more is no fault" "$P" parts off "$one"
+else skip "a part on and off: this Mac can have none"; fi
+"$P" parts || true
+
+part "something took a day to come"
+# After the last start of iogridd: what is off gives its space back then.
+sudo -u _iogrid mkdir -p "$state/ai/models/trial" "$state/tart/vms/iogridd-image-trial"
+for file in "${downloads[@]}"; do sudo -u _iogrid dd if=/dev/urandom of="$file" bs=1m count=40 2>/dev/null; done
+for file in config.json nvram.bin; do sudo -u _iogrid touch "$state/tart/vms/iogridd-image-trial/$file"; done
+echo '{"xcode":"26.0","gb":1}' | sudo -u _iogrid tee "$state/tart/vms/iogridd-image-trial/iogrid.json" >/dev/null
+sudo stat -f '%i %z %N' "${downloads[@]}" >"$made/downloads"
+sudo shasum -a 256 "${downloads[@]}" >"$made/sums"
+keep=iphone,models
+if sudo test -s "$state/cert.pem"; then keep=$keep,settings; else skip "the settings stay: this Mac is in no account"; fi
+identity() { sudo shasum -a 256 "$state/key.pem" 2>/dev/null | cut -d ' ' -f 1 || true; }
+its_identity=$(identity)
+"$P" parts sizes || true
+for what in iphone models; do
+    check "the app can offer to keep $what, with its size" holds "40e6 < p['$what']['bytes'] < 60e6" sizes
+done
+"$P" parts remove --keep iphone,everything 2>/dev/null && code=0 || code=$?
+check "a word that nobody knows changes nothing" is "$code $(reads 'a["whole"]["there"]')" "1 True"
+
+part "it is stopped in the middle"
+sudo "$P" parts remove --keep "$keep" >"$made/stopped" 2>&1 &
+removes=$!
+for ((i = 0; i < 3000; i++)); do
+    if [ -e "$public/kept.json" ]; then break; fi
+    sleep 0.02
+done
+sudo pkill -KILL -f 'io.iogrid.vpn parts remove' || true
+sudo pkill -KILL -f 'iogridd remove-service' || true
+wait "$removes" 2>/dev/null || true
+check "what took a day is there" same_downloads
+check "the app is there to ask again" [ -x "$app/Contents/MacOS/iogridd-statusbar" ]
+check "and the VPN" "$P" parts
+
+part "the same once more"
+if answer=$(sudo "$P" parts remove --keep "$keep"); then code=0; else code=$?; fi
+check "it has gone" is "$code" 0
+echo "$answer"
+[ "$code" = 0 ] || sudo cat "$folder/earn/log"
+check "what took a day is there, and was not moved" same_downloads
+check "for the system alone" is "$(stat -f '%Su:%Sg %Lp' "$state")" "root:wheel 700"
+check "everybody can read what it is" grep -q '"id":"models"' "$public/kept.json"
+[ "$keep" = iphone,models ] || check "the key of this Mac is there" is "$(identity)" "$its_identity"
+for job in io.iogrid.vpn org.iogrid.daemon org.iogrid.update org.iogrid.vm-host org.iogrid.tools; do check "$job is gone" not known "$job"; done
+check "the account of ioGrid is gone" not id _iogrid
+check "the app is gone" [ ! -e "$app" ]
+check "but it was not ended" is "$(sign)" "$its_sign"
+sign_ends
+for one in io.iogrid.vpn org.iogrid.daemon; do check "macOS does not know $one" not pkgutil --pkg-info "$one"; done
+left | grep -v -x -F -e "$state" -e "$public" -e "$folder" >"$made/after" || true
+check "nothing else is left" diff "$made/before" "$made/after"
+
+part "the next one finds it"
+put "$small"
+check "the app says so before anything comes" soon holds 'p["models"]["there"] and p["models"]["download_bytes"] == 0 and p["iphone"]["there"]'
+check "and offers again to keep it" holds '{"iphone", "models"} <= set(p)' sizes
+check "it comes again" sudo "$P" parts add
+check "ioGrid answers" soon holds 'a["whole"]["there"] and not a["whole"]["awaited"]'
+sleep 10 # it clears away in its first seconds
+check "what took a day is there, and did not come again" same_downloads
+check "it belongs to the new ioGrid" is "$(sudo stat -f %Su "${downloads[0]}")" _iogrid
+check "and counts" holds 'p["models"]["there"] and p["models"]["download_bytes"] == 0 and p["iphone"]["there"] and p["iphone"]["download_bytes"] == 0'
+check "nothing is on, whatever was on before" holds 'not any(x["on"] for x in a["parts"])'
+if [ "$keep" != iphone,models ]; then
+    check "it is the same Mac in the account" is "$(identity)" "$its_identity"
+    check "and is in it" soon holds 'a["whole"]["connected"]'
+fi
+
+part "without a word nothing that took a day goes"
+by_macos=
+if root_by_macos; then by_macos=1; else skip "the removals as the app does it, by osascript: macOS gives no root here without a person"; fi
+remove() { if [ -n "$by_macos" ]; then as_the_app parts remove "$@"; else sudo "$P" parts remove "$@"; fi; }
+if answer=$(remove 2>&1); then code=0; else code=$?; fi
+echo "$answer"
+check "it has gone${by_macos:+, as the app does it}" is "$code" 0
+sign_ends
+if [ -z "$by_macos" ]; then
+    check "the account of ioGrid is gone" not id _iogrid
+elif id _iogrid >/dev/null 2>&1; then
+    echo "MEASURED by osascript the account _iogrid stays"
+    check "and the answer has the line that deletes it" grep -q 'dscl . -delete /Users/_iogrid' <<<"$answer"
+else
+    echo "MEASURED by osascript the account _iogrid goes too"
+fi
+check "what took a day is there" same_downloads
+check "and its note" grep -q '"id":"models"' "$public/kept.json"
+
+part "the note for everybody is lost"
+put "$small"
+check "the VPN answers" soon holds 'not a["whole"]["there"]'
+sudo rm "$public/kept.json"
+check "nobody says that there is nothing" is "$(reads 'len(p)' sizes)" 4
+if answer=$(remove 2>&1); then code=0; else code=$?; fi
+echo "$answer"
+check "it has gone without a word" is "$code" 0
+sign_ends
+check "what took a day is still there" same_downloads
+check "and there is a note again" grep -q '"id":"models"' "$public/kept.json"
+
+part "all of it goes"
+put "$small"
+check "the VPN answers" soon holds 'not a["whole"]["there"]'
+if answer=$(remove --forget 2>&1); then code=0; else code=$?; fi
+echo "$answer"
+check "it has gone${by_macos:+, as the app does it}" is "$code" 0
+sign_ends
+check "what was downloaded too" not sudo test -e "$state"
+check "and its note" [ ! -e "$public" ]
+left >"$made/after"
+check "nothing is left" diff "$made/before" "$made/after"
+
+echo
+[ "$bad" = 0 ] || { echo "== $bad WRONG"; exit 1; }
+echo "== the app grows and goes as it should, $skipped not tried"

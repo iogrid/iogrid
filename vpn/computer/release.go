@@ -45,6 +45,13 @@ func releaseOf(text string) (r release, isOne bool) {
 func (r release) String() string            { return fmt.Sprintf("%d.%d.%d", r[0], r[1], r[2]) }
 func (r release) isNewer(than release) bool { return slices.Compare(r[:], than[:]) > 0 }
 
+// IsNewer compares two versions by their names. One that is none is never newer.
+func IsNewer(one, than string) bool {
+	a, isOne := releaseOf(one)
+	b, isOther := releaseOf(than)
+	return isOne && isOther && a.isNewer(b)
+}
+
 // released: our signature over the list of a version is our word that computers may take it by themselves. The version stands
 // in the list because a right signature stays right for ever: under the address of a newer version, an older list would be
 // the way back to a fault that is repaired. The package is not in it, because Apple sees that one later: it has to show by

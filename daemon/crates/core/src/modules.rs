@@ -54,6 +54,9 @@ pub struct Part {
     /// Why it cannot be switched on here, or what comes first. Empty: it can.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cannot: String,
+    /// Whether its big download is on this Mac already, also while it is off. Only of a part that has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub here: Option<bool>,
 }
 
 /// How a part is.
@@ -173,6 +176,7 @@ fn programs(seen: &Seen) -> Part {
         cards: cards.to_vec(),
         means: Vec::new(),
         cannot: String::new(),
+        here: None,
     };
     if !seen.yes {
         return part(State::Off, "", &[]);

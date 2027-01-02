@@ -37,6 +37,9 @@ type session struct {
 	at        netip.AddrPort
 	own       netip.Addr // of this computer in the tunnel
 	secondKey string     // the answer; "" where the other end has none
+	// These are only in the answer to the key of an account, the second one also in a refusal.
+	id      string
+	balance *purse
 }
 
 // An answer of our server is short. What is longer is not from it.
@@ -138,6 +141,7 @@ type plan struct {
 	PaidUntil time.Time `json:"paid_until"`
 	Used      uint64    `json:"used_bytes"`
 	Free      uint64    `json:"free_bytes"`
+	Balance   *purse    `json:"balance"` // of an account
 }
 
 func (p plan) until() string {
@@ -149,15 +153,21 @@ func (p plan) until() string {
 
 func (s *server) plan(ctx context.Context, me who) (p plan, err error) {
 	status, body, err := s.ask(ctx, http.MethodGet, "/v1/vpn/customers/"+me.customer()+"/plan", nil, me.Number)
+	if err == nil && me.owner != "" {
+		p.Balance, _, err = ofAccount(status, body)
+	}
 	switch {
 	case err != nil:
 		return p, err
-	case status == http.StatusUnauthorized:
+	case me.owner == "" && status == http.StatusUnauthorized:
 		return plan{Free: 2 << 30}, nil // it has never connected, so our server does not know it yet
 	case status != http.StatusOK:
 		return p, ServiceDown
 	}
-	return p, json.Unmarshal(body, &p)
+	b := p.Balance // with amounts that are amounts
+	err = json.Unmarshal(body, &p)
+	p.Balance = b
+	return p, err
 }
 
 // session asks for a way. It ends the earlier one of this computer.
@@ -173,7 +183,16 @@ func (s *server) session(ctx context.Context, me who, place, question string) (s
 	if err != nil {
 		return session{}, err
 	}
+	var b *purse
+	if me.owner != "" {
+		if b, _, err = ofAccount(status, answer); err != nil {
+			return session{balance: b}, err
+		}
+	}
 	got, err := readSession(status, answer, place)
+	if got.balance = b; me.owner == "" || !accountID.MatchString(got.id) {
+		got.id = ""
+	}
 	if err == nil && !s.isOut(got.at.Addr()) {
 		return session{}, NoAnswer // in this network nobody is asked because of an answer from outside
 	}
@@ -243,6 +262,7 @@ func readSession(status int, body []byte, place string) (session, error) {
 		return session{}, ServiceDown
 	}
 	var yes struct {
+		ID        string `json:"session_id"`
 		Peer      string `json:"peer_public_key"`
 		At        string `json:"peer_endpoint"`
 		Own       string `json:"customer_inner_cidr"`
@@ -264,5 +284,5 @@ func readSession(status int, body []byte, place string) (session, error) {
 	if placeName.MatchString(yes.Place) {
 		place = yes.Place
 	}
-	return session{place: place, peer: peer, at: netip.AddrPortFrom(at.Addr().Unmap(), at.Port()), own: own.Addr(), secondKey: yes.SecondKey}, nil
+	return session{id: yes.ID, place: place, peer: peer, at: netip.AddrPortFrom(at.Addr().Unmap(), at.Port()), own: own.Addr(), secondKey: yes.SecondKey}, nil
 }

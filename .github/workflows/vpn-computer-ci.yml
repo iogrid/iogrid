@@ -46,7 +46,7 @@ jobs:
       - name: Tests
         run: go test -race -timeout 240s ./...
       - name: shellcheck
-        run: shellcheck test/*.sh
+        run: shellcheck test/*.sh ../installer/test/mac-*.sh
 
   container:
     name: the container, in Docker and Podman, against the live VPN (${{ matrix.system }})
@@ -97,4 +97,35 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: The package
+        if: ${{ !cancelled() }}
         run: installer/test/vpn-package.sh
+
+  mac-parts:
+    name: one app of a Mac grows and goes
+    runs-on: macos-latest
+    timeout-minutes: 75
+    env:
+      # A trial needs no small and fast program.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/install-protoc
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: vpn/go.mod
+          cache-dependency-path: vpn/go.sum
+      - run: installer/test/mac-parts.sh
+
+  mac-wrong-packages:
+    name: wrong packages on a Mac
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: vpn/go.mod
+          cache-dependency-path: vpn/go.sum
+      - run: installer/test/mac-wrong-packages.sh

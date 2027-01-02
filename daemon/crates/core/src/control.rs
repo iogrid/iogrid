@@ -34,6 +34,7 @@ use iogrid_sign_in_help::Seen;
 use crate::connect::Connector;
 use crate::does::Does;
 use crate::ios_image::{self, ImageCmd};
+use crate::kept::{Kept, Note, What};
 use crate::modules::{Modules, Parts};
 use crate::program::{Itself, Program};
 use crate::services::{Kind, Secret, Services, Window, PUT_READER};
@@ -53,6 +54,8 @@ const UNKNOWN: &str = "this iogridd does not know that";
 const NOT_ALLOWED: &str = "not_allowed";
 /// The same: it has not shown what the yes means, see [`Ask::Switch`].
 const READ_FIRST: &str = "read_first";
+/// The same: our service did not answer, and nothing was changed.
+pub(crate) const OFFLINE: &str = "offline";
 
 /// A question.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -100,6 +103,8 @@ pub enum Ask {
     },
     /// What does this computer do for others, and how is each part? See [`crate::modules`].
     Modules,
+    /// What could stay on this Mac when iogridd goes, and how big is it? See [`crate::kept`].
+    Sizes,
     /// Switch a part on or off.
     Switch {
         /// Its word.
@@ -109,6 +114,11 @@ pub enum Ask {
         /// The person has read what it means ([`crate::modules::Part::means`]) and has said yes to that.
         #[serde(default)]
         agreed: bool,
+    },
+    /// Put this Mac into the account of which this is a pairing token, see [`Connector::join`].
+    Join {
+        /// It counts once.
+        token: Secret,
     },
 }
 
@@ -121,7 +131,7 @@ pub(crate) struct Line {
     pub(crate) ok: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<String>,
-    /// Beside `error`, for a program: [`NOT_ALLOWED`] or [`READ_FIRST`].
+    /// Beside `error`, for a program: [`NOT_ALLOWED`], [`READ_FIRST`] or [`OFFLINE`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     why: Option<String>,
     /// How `iogridd` ends that has asked, if not with 0.
@@ -133,9 +143,12 @@ pub(crate) struct Line {
     /// With `question`: what the menu bar app shows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     window: Option<Window>,
-    /// With `modules` and `switch`.
+    /// With `modules`, `switch` and `join`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     modules: Option<Modules>,
+    /// With `sizes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kept: Option<Vec<Kept>>,
 }
 
 /// Whose this machine is, what it does for others and which version it has. The menu bar app
@@ -299,7 +312,10 @@ impl Control {
             let reader = &services.reader;
             return reader.serve(question.into_inner(), to, place).await;
         }
-        if !matches!(ask, Ask::Status | Ask::SigningKey | Ask::Modules) {
+        if !matches!(
+            ask,
+            Ask::Status | Ask::SigningKey | Ask::Modules | Ask::Sizes
+        ) {
             if !self.people.may_change(who).await {
                 let words = if cfg!(target_os = "macos") {
                     "only an administrator of this Mac, or the person who installed iogridd, may \
@@ -319,6 +335,7 @@ impl Control {
         let mut machine = None;
         let mut window = None;
         let mut modules = None;
+        let mut kept = None;
         match ask {
             Ask::Status => match DaemonConfig::read(&self.state_dir) {
                 Ok(config) => {
@@ -407,6 +424,15 @@ impl Control {
                 Ok(now) => modules = Some(now),
                 Err(why) => return refuse(&mut to, &why).await,
             },
+            Ask::Sizes if services.is_none() => return refuse(&mut to, UNKNOWN).await,
+            Ask::Sizes => {
+                let state = self.state_dir.clone();
+                let look = move || Note::about(&state, &What::ALL);
+                match tokio::task::spawn_blocking(look).await {
+                    Ok(note) => kept = Some(note.kept),
+                    Err(e) => return refuse(&mut to, &e.to_string()).await,
+                }
+            }
             Ask::Switch { module, on, agreed } => {
                 let done = match (services, Kind::of(&module)) {
                     (Some(_), Some(_)) if on && !agreed => {
@@ -422,6 +448,16 @@ impl Control {
                 };
                 if let Err(why) = done {
                     return refuse(&mut to, &why).await;
+                }
+                match self.modules(who).await {
+                    Ok(now) => modules = Some(now),
+                    Err(why) => return refuse(&mut to, &why).await,
+                }
+            }
+            Ask::Join { .. } if services.is_none() => return refuse(&mut to, UNKNOWN).await,
+            Ask::Join { token } => {
+                if let Err((words, why)) = self.connector.join(token.as_str()).await {
+                    return refuse_as(&mut to, &words, why).await;
                 }
                 match self.modules(who).await {
                     Ok(now) => modules = Some(now),
@@ -465,6 +501,7 @@ impl Control {
             machine,
             window,
             modules,
+            kept,
             ..Line::default()
         };
         write(&mut to, &end).await
@@ -755,6 +792,9 @@ pub(crate) mod tests {
                 on: true,
                 agreed: true,
             },
+            Ask::Join {
+                token: Secret::default(),
+            },
         ] {
             let Answer::No(why) = service.ask(ask.clone()).await.0 else {
                 panic!("{ask:?} was done");
@@ -838,6 +878,29 @@ pub(crate) mod tests {
         assert!(!DaemonConfig::read(other.dir.path()).unwrap().programs);
     }
 
+    /// What the application of a Mac sends after the sign-in.
+    #[tokio::test]
+    async fn the_application_puts_this_mac_into_the_account() {
+        let question = r#"{"cmd":"join","token":"once.only"}"#;
+        let ask: Ask = serde_json::from_str(question).unwrap();
+        // Each question goes into the log.
+        assert!(!format!("{ask:?}").contains("once"), "{ask:?}");
+        let service = Service::new(true);
+        let mut config = DaemonConfig::read(service.dir.path()).unwrap();
+        // Nobody listens there.
+        config.coordinator_url = "http://127.0.0.1:9".into();
+        config.save().unwrap();
+        let answer = service.raw(&format!("{question}\n")).await;
+        assert!(answer.contains("\"why\":\"offline\""), "{answer}");
+        config.coordinator_url = crate::pair::tests::service().await;
+        config.save().unwrap();
+        let answer = service.raw(&format!("{question}\n")).await;
+        assert!(answer.contains("is not valid") && !answer.contains("\"why\""));
+        let good = question.replace("once", "good");
+        let answer = service.raw(&format!("{good}\n")).await;
+        assert!(answer.contains("\"connected\":true"), "{answer}");
+    }
+
     /// Each system has its own questions, and the others get an answer that an older one gives too.
     #[tokio::test]
     async fn what_only_a_mac_has_is_unknown_on_linux() {
@@ -845,6 +908,9 @@ pub(crate) mod tests {
         let secret = Secret::default();
         let list = ImageCmd::List;
         for ask in [
+            Ask::Join {
+                token: Secret::default(),
+            },
             Ask::Services { secret },
             Ask::Question { yes: None },
             Ask::SignInReader {
