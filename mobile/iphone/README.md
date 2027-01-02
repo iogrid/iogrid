@@ -9,6 +9,7 @@ The VPN app: Swift and SwiftUI, iOS 18 and later. It replaces `mobile/ios`.
 | `Widgets/` | Home Screen, Lock Screen, Control Center, Dynamic Island |
 | `Common/` | App and widgets: the globe, the places, the colours |
 | `Shared/` | All three: places, orders to the tunnel, our server |
+| `engine/` | Go: WireGuard to a place of ours and the way to a home, as one library for the tunnel |
 
 - **No account for the VPN.** The iPhone makes up a number of its own; only the wallet asks for an address, and only somebody who
   opens it.
@@ -17,6 +18,9 @@ The VPN app: Swift and SwiftUI, iOS 18 and later. It replaces `mobile/ios`.
 - **WireGuard** is the copy in `mobile/ios/vendor/wireguard-apple-swift6`, with two parts of ours in
   `Sources/WireGuardKitGo/entry`: the way through two countries ([ADR 0026](../../docs/adr/0026-through-two-countries.md))
   and the disguise for networks that stop a VPN ([ADR 0028](../../docs/adr/0028-a-vpn-in-disguise.md)). Their tests need no Mac.
+- **A home is a place like any other**, while our server names countries with one
+  ([ADR 0033](../../docs/adr/0033-a-home-is-a-place-of-the-vpn.md)). The way there is `vpn/way`, the same as in the apps for
+  computers, and the home does not see the address of the phone (`Tunnel/HomeLine.swift`).
 - **The second key** of a connection, against a quantum computer of the future: `Shared/SecondKey.swift`,
   [ADR 0025](../../docs/adr/0025-a-second-key-for-the-vpn.md).
 

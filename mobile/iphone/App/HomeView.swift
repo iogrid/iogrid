@@ -132,9 +132,9 @@ struct HomeView: View {
     private var title: LocalizedStringKey {
         switch vpn.phase {
         case .off: vpn.isKnown ? "Where to?" : " "
-        case .connecting: "Going to \(vpn.place?.name ?? "")"
-        case .on: "You are in \(vpn.place?.name ?? "")"
-        case .moving: vpn.hasAsked ? "Moving to \(vpn.place?.name ?? "")" : "Looking for another way"
+        case .connecting: "Going to \(vpn.place?.spoken ?? "")"
+        case .on: "You are in \(vpn.place?.spoken ?? "")"
+        case .moving: vpn.hasAsked ? "Moving to \(vpn.place?.spoken ?? "")" : "Looking for another way"
         case .leaving: "Coming home"
         }
     }
@@ -225,12 +225,12 @@ struct HomeView: View {
     /// The first of two computers: the one that is there, or the one that would be taken.
     private var through: Place? {
         guard vpn.phase == .off else { return vpn.entry }
-        return choices.isDouble ? place.flatMap { world.entries(to: $0).first } : nil
+        return place.flatMap { choices.isDouble(to: $0) ? world.entries(to: $0).first : nil }
     }
 
     private func detail(_ place: Place) -> String {
         var parts = place.city.isEmpty ? [] : [place.countryName]
-        if let through { parts.append(String(localized: "through \(through.name)")) } else if let way = world.distance(to: place) { parts.append(wayText(way)) }
+        if let through { parts.append(String(localized: "through \(through.name)")) } else if !place.isHome, let way = world.distance(to: place) { parts.append(wayText(way)) }
         return parts.joined(separator: " · ")
     }
 

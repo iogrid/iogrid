@@ -40,6 +40,9 @@ final class Choices {
 
     private func keep(_ value: Any?, _ name: String) { store.set(value, forKey: name) }
 
+    /// Nobody at a home sees the address of this phone: the way there goes through our server. So there is no first computer.
+    func isDouble(to place: Place) -> Bool { isDouble && !place.isHome }
+
     func went(to place: Place) {
         self.place = place.id
         recent = [place.id] + recent.filter { $0 != place.id }.prefix(5)

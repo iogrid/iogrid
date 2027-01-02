@@ -72,7 +72,7 @@ struct TripView: View {
         HStack(spacing: 14) {
             Text(place.flag).font(.system(size: 36))
             VStack(alignment: .leading, spacing: 2) {
-                Text(isStale ? "ioGrid" : state.trouble ?? (state.isThere ? String(localized: "You are in \(place.name)") : String(localized: "Going to \(place.name)")))
+                Text(isStale ? "ioGrid" : state.trouble ?? (state.isThere ? String(localized: "You are in \(place.spoken)") : String(localized: "Going to \(place.spoken)")))
                     .font(.headline).foregroundStyle(Color.ink)
                 Text(isStale ? "Open the app to see where you are" : state.isThere ? "Protected" : state.trouble == nil ? "One moment" : "The VPN is off")
                     .font(.subheadline).foregroundStyle(Color.soft)
