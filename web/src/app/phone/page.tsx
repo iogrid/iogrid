@@ -12,11 +12,11 @@ import { Watch } from "@/outside/watch";
 
 export const metadata: Metadata = {
   title: "A phone in your browser",
-  description: "By invitation: an iPhone or Android in your browser, with your own app or without one. It runs on somebody’s Mac. Test money today.",
+  description: "By invitation: an Android in your browser, an iPhone later, with your own app or without one. It runs on somebody’s Mac. Test money today.",
 };
 
 /** What somebody wants a second phone for. */
-const USES = ["Try your app on an iPhone you do not own.", "Show it to a friend with a link.", "Keep a second phone."];
+const USES = ["Try your app on a phone you do not own.", "Show it to a friend with a link.", "Keep a second phone."];
 
 /** The phones, for whoever does not know them yet: how one opens, what it is good for, what it costs, and what is asked often. */
 export default function PhonePage() {

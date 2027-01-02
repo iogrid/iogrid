@@ -409,7 +409,7 @@ function Mine({ place, workspace, team, works }: { place: string; workspace: str
       </p>
     ) : null;
     const enter = (
-      <Button look="word" busy={busy} onClick={() => setEnters(true)}>
+      <Button look={buys ? "full" : "word"} busy={busy} onClick={() => setEnters(true)}>
         I have a code already
       </Button>
     );
@@ -443,14 +443,17 @@ function Mine({ place, workspace, team, works }: { place: string; workspace: str
             {elsewhere ? <div style={{ marginBottom: 20 }}>{elsewhere}</div> : null}
             {costs}
             <Decide {...sum}>
-              <Button wide busy={busy} onClick={make}>
-                Get my code
-              </Button>
+              {/* Whoever has a code must not buy a second one, because that button is the bright one. */}
+              <div className="either">
+                <Button busy={busy} onClick={make}>
+                  Get my code
+                </Button>
+                {enter}
+              </div>
             </Decide>
             <p className="small" style={{ marginTop: 12 }}>
               First you get the code of your month. Nothing is paid yet.
             </p>
-            <p style={{ marginTop: 14 }}>{enter}</p>
           </div>
         </div>
       </Page>

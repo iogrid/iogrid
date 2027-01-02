@@ -27,6 +27,8 @@ vi.mock("@/lib/api", async (original) => ({
 import { EarnedWallet } from "@/components/balance/earned-wallet";
 import { Said } from "@/design/sheet";
 
+import { settles } from "./settles";
+
 const DAY = 24 * 3600_000;
 const wallet = (more: Partial<PayoutWallet> = {}): OwnerWallet => ({
   network: "devnet",
@@ -67,8 +69,9 @@ const press = async (name: string | RegExp) => fireEvent.click(await button(name
 /** What takes something away asks first, and no answer counts in its first second. */
 const answer = async (question: RegExp, name: string) => {
   const sheet = await screen.findByRole("dialog", { name: question });
-  await new Promise((done) => setTimeout(done, 1_050));
-  fireEvent.click(within(sheet).getByRole("button", { name }));
+  const says = within(sheet).getByRole("button", { name });
+  await settles(says);
+  fireEvent.click(says);
 };
 const OF_HIS = "What your computers earn goes to it.";
 

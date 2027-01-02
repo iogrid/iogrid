@@ -12,6 +12,8 @@ import type { APIKey, ListAPIKeysResponse } from "@/lib/types";
 import { useFresh } from "@/lib/use-while-seen";
 import { useWorkspaceLink } from "@/lib/use-workspace";
 
+import { Guides } from "./guides";
+
 const PLACE = "/api/v1/customer/api-keys";
 
 const FOR = { ai: "For the AI of ioGrid", programs: "For programs on computers", builds: "For builds" };
@@ -100,6 +102,12 @@ export function Keys({ workspace }: { workspace: string }) {
             <b>Copy it now: we show it only once.</b> Whoever has it is signed in as this balance, so treat it like a password.
           </p>
           <Once text={made.plaintext} label="The key" then="Copied. Now give it to your program." />
+          {made.scope === "builds" ? (
+            <div style={{ marginTop: 14 }}>
+              <p style={{ marginBottom: 6 }}>The guide says where it goes, and how the first build is ordered:</p>
+              <Guides />
+            </div>
+          ) : null}
           <p style={{ marginTop: 10 }}>
             <Button look="word" onClick={() => setMade(undefined)}>
               I have it
