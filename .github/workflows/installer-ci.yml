@@ -91,6 +91,7 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck installer/*.sh installer/linux/*.sh installer/linux/scripts/*.sh installer/linux/vpn/*.sh \
+            installer/linux/programs/*.sh \
             installer/macos/*.sh installer/macos/scripts/postinstall installer/test/*.sh \
             installer/macos/vpn/*.sh installer/macos/vpn/uninstall installer/macos/vpn/scripts/postinstall \
             installer/windows/*.sh installer/windows/vpn/*.sh installer/container/*.sh
@@ -494,7 +495,7 @@ jobs:
     name: .deb and .rpm
     needs: [version, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -521,6 +522,13 @@ jobs:
           go-version-file: vpn/go.mod
           cache-dependency-path: vpn/go.sum
           cache: ${{ github.ref_type != 'tag' }} # as above: a release takes no cache
+      # gVisor and containerd come from their makers, and install.sh knows their checksums.
+      - name: Build the package with what locks programs in
+        run: |
+          for arch in amd64 arm64; do
+            version=$(installer/install.sh place-files "$arch" "place-$arch")
+            installer/linux/build.sh "$version" "$arch" "place-$arch" dist programs
+          done
       # The programs themselves are for the systems that have no package of ours.
       - name: Build the VPN for a whole computer
         env:
@@ -581,6 +589,19 @@ jobs:
           installer/test/linux-repo.sh old new trial.asc debian:12 debian:13 ubuntu:22.04 ubuntu:24.04 \
             rockylinux/rockylinux:9 rockylinux/rockylinux:10 almalinux:9 fedora:latest \
             quay.io/centos/centos:stream10 amazonlinux:2023
+      # On this machine itself, because a container has no systemd; so with the real programs, and for its kind of system only.
+      - name: The application grows and gets small again
+        run: |
+          sudo dpkg --purge iogrid
+          export GNUPGHOME="$RUNNER_TEMP/trial" URL=http://releases.iogrid.org:18080 PUBLIC_KEY="$PWD/trial.asc"
+          for to in "earn-old 0.0.1" "earn-new $VERSION"; do
+            read -r folder version <<<"$to"
+            installer/linux/build.sh "$version" amd64 bin/iogridd-linux-amd64 "$folder"
+            installer/linux/build.sh "$version" amd64 dist/iogrid-vpn-linux-amd64 "$folder" vpn dist/iogrid-vpn-app-linux-amd64
+            cp dist/iogrid-programs-linux-{amd64.deb,x86_64.rpm} "$folder"
+            installer/linux/repo.sh "$folder" "$version" "$PUBLIC_KEY"
+          done
+          sudo installer/test/linux-earn.sh earn-old earn-new "$PUBLIC_KEY"
 
   # The key that signs what apt and dnf install as root on every machine is in an environment
   # that only a tag of a release reaches. This job runs nothing that a package brings.

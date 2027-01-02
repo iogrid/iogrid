@@ -72,7 +72,28 @@ func newAgent(c Computer, memory string) *agent {
 		return answer, err
 	}
 	a.door = newDoor(Panel(page))
+	if c.Earn != nil {
+		c.Earn.Browse = a.lead
+	}
 	return a
+}
+
+// lead shows an address that has a secret in it.
+func (a *agent) lead(address string) error {
+	way, err := a.door.leadTo(address)
+	if err != nil {
+		return err
+	}
+	return browse(way)
+}
+
+// earn opens what the link in the panel opens: the website, where no part can be added.
+func (a *agent) earn() {
+	if a.c.Earn == nil {
+		_ = browse(earnPage)
+		return
+	}
+	_ = a.open("#earn")
 }
 
 func (a *agent) open(page string) error {
@@ -291,7 +312,7 @@ func (a *agent) menu() []entry {
 		entry{id: "places", words: "Choose a place…", do: func() { _ = a.open("#places") }},
 		entry{id: "line 2"},
 		entry{id: "panel", words: "Show ioGrid VPN", do: func() { _ = a.open("") }},
-		entry{id: "earn", words: "Earn with this computer", do: func() { _ = browse(earnPage) }})
+		entry{id: "earn", words: "Earn with this computer", do: a.earn})
 	if a.isOn {
 		return append(all, entry{id: "off and quit", words: "Switch off and quit", do: a.quit})
 	}

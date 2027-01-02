@@ -6,7 +6,8 @@
 // This needs no administrator and changes nothing in the system: a browser or another program is told to use the address
 // 127.0.0.1:1080, as SOCKS5 or as HTTP proxy.
 //
-// It is also the VPN for a whole computer, out through another one of the ioGrid network: computer.go.
+// It is also the VPN for a whole computer, out through another one of the ioGrid network: computer.go. And it adds the parts
+// with which a computer earns: earn.go.
 package main
 
 import (
@@ -55,11 +56,14 @@ func main() {
 
 const usage = `iogrid-vpn join <code>       once, with the code from your page: the way home from the road
   iogrid-vpn up                until it is ended with Ctrl-C
-` + computerUsage
+` + computerUsage + earnUsage
 
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(usage)
+	}
+	if args[0] == "earn" {
+		return earning(ctx, args[1:], os.Stdin, out)
 	}
 	if isOne, err := whole(ctx, args, out); isOne {
 		return err

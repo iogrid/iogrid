@@ -1,10 +1,10 @@
 // The panel of the VPN. It shows what the service says and never what was clicked, in the words of the panel on the Mac
 // (installer/macos/statusbar). What is said is docs/contracts/vpn-computer-v1.md.
 
+import { $, text, showTrouble } from './dom.js'
+import { Earning } from './earning.js'
 import { Globe } from './globe.js'
 import { flag, placeOf, search, suggested } from './places.js'
-
-const $ = (id) => document.getElementById(id)
 
 const troubles = {
   nobody_there: ['Nobody is there right now', 'The computer in this place is switched off. Pick another one.'],
@@ -224,20 +224,6 @@ function words(s, place) {
   return ['Where to?', 'Click a light and browse from there']
 }
 
-/** Only what is new is written, so that nobody hears the same twice. */
-function text(element, words) {
-  if (element.textContent !== words) element.textContent = words
-}
-
-function showTrouble(box, code) {
-  const trouble = troubleOf(code)
-  if (trouble) {
-    text(box.querySelector('b'), trouble[0])
-    text(box.querySelector('span'), trouble[1])
-  }
-  box.hidden = !trouble
-}
-
 /** Everything is counted by 1024, as the free 2 GB are. */
 function size(bytes) {
   if (!bytes) return '0 GB'
@@ -288,7 +274,7 @@ function show() {
   button.classList.toggle('none', !s)
   button.hidden = $('choice').hidden = vpn.hasEnded
   button.classList.toggle('going', isGoing)
-  showTrouble($('trouble'), code)
+  showTrouble($('trouble'), troubleOf(code))
   $('sign-in').hidden = code !== 'sign_in'
   $('closed').hidden = !isClosed
   text($('said'), [title, isOn ? 'Protected' : under.trim(), ...troubleOf(code) ?? [], isClosed && 'Printers and disks here are closed'].filter(Boolean).join('. '))
@@ -312,7 +298,7 @@ function showMonth(s) {
   text($('month-what'), count ? 'Your month' : trouble ? trouble[0] : 'I have a month on another device')
   text($('month-much'), count ? `${count} of 5 devices` : '')
 
-  showTrouble($('month-trouble'), m.full.length ? '' : m.refused || (isKnown ? s.month_reason : vpn.refused))
+  showTrouble($('month-trouble'), m.full.length ? null : troubleOf(m.refused || (isKnown ? s.month_reason : vpn.refused)))
   $('mine').hidden = !count
   $('entry').hidden = !isKnown || !!count
   $('month-full').hidden = !!count || !m.full.length
@@ -358,7 +344,7 @@ function icon(name) {
 // MARK: the list of the places
 
 function list() {
-  if ($('places').hidden) return
+  if ($('where').hidden) return
   const words = $('search').value.trim(), found = words ? search(vpn.places, words) : vpn.places
   const near = !words && suggested(vpn.places, vpn.here), all = []
   if (near) all.push(make('h2', '', 'Suggested'), row(near, near.isHub ? 'Nearest hub' : near.country))
@@ -392,17 +378,24 @@ function pick(place) {
   go(place)
 }
 
-// MARK: the three pages
+// MARK: the pages, each with what opens it
+
+const pages = { home: '', where: 'choice', month: 'to-month', earning: 'to-earning' }
 
 function open(page) {
-  const from = ['home', 'places', 'month'].find((id) => !$(id).hidden)
-  for (const id of ['home', 'places', 'month']) $(id).hidden = id !== page
+  const from = Object.keys(pages).find((id) => !$(id).hidden)
+  for (const id in pages) $(id).hidden = id !== page
   globe.show(page === 'home' && !document.hidden)
   if (page === 'home') {
-    $(from === 'places' ? 'choice' : 'to-month').focus({ preventScroll: true })
+    $(pages[from]).focus({ preventScroll: true })
     return
   }
-  if (page === 'places') {
+  if (page === 'earning') {
+    earning.open()
+    $('earning').querySelector('.back').focus()
+    return
+  }
+  if (page === 'where') {
     $('search').value = ''
     list()
     findPlaces()
@@ -418,6 +411,7 @@ function open(page) {
   ;($('entry').hidden ? $('month').querySelector('.back') : $('code')).focus()
 }
 
+const earning = new Earning(call)
 const globe = new Globe($('globe'), (place) => { if (fresh() && !vpn.isAsking) go(place) })
 
 $('switch').addEventListener('click', () => {
@@ -425,8 +419,13 @@ $('switch').addEventListener('click', () => {
   if (vpn.status.state === 'on' || vpn.status.state === 'connecting') look({ do: 'off' })
   else go()
 })
-$('choice').addEventListener('click', () => open('places'))
+$('choice').addEventListener('click', () => open('where'))
 $('to-month').addEventListener('click', () => open('month'))
+$('to-earning').addEventListener('click', (e) => {
+  if (!earning.isKnown) return // the website says how
+  e.preventDefault()
+  open('earning')
+})
 $('settings').addEventListener('click', () => call('settings', {}))
 for (const back of document.querySelectorAll('.back')) back.addEventListener('click', () => open('home'))
 $('search').addEventListener('input', () => { list(); $('list').scrollTop = 0 })
@@ -448,7 +447,7 @@ addEventListener('contextmenu', (e) => { if (!(e.target instanceof HTMLInputElem
 
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('home').hidden) return open('home')
-  if ($('places').hidden) return
+  if ($('where').hidden) return
   const rows = [...$('list').querySelectorAll('button')], at = rows.indexOf(document.activeElement)
   if (e.key === 'Enter' && document.activeElement === $('search') && $('search').value.trim()) rows[0]?.click()
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
@@ -467,6 +466,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) return clearTimeout(next)
   show() // without what has become old meanwhile
   look()
+  if (!$('earning').hidden) earning.look()
 })
 setInterval(showTimer, 1000)
 
@@ -476,8 +476,11 @@ call('here').then((at) => {
   show()
 })
 look()
-if (location.hash === '#places') open('places')
+// No part of the page has one of these names: the browser would go there by itself and take the keys away.
+if (location.hash === '#places') open('where')
 else findPlaces()
+if (location.hash === '#earn') open('earning')
+else earning.look()
 
 // A browser window without tabs is as large as the page needs (Width and Height in app.go).
 if (!matchMedia('(display-mode: browser)').matches) resizeTo(320 + outerWidth - innerWidth, 620 + outerHeight - innerHeight)

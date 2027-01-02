@@ -213,7 +213,7 @@ func TestWindow(t *testing.T) {
 		return s.heard(`{"do":"on"}`) > 0
 	})
 
-	script("document.getElementById('earn').click()")
+	script("document.getElementById('to-earning').click()")
 	if got := next(t, gone); got != earnPage {
 		t.Error("the link leads to ", got)
 	}

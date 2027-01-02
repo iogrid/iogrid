@@ -29,9 +29,14 @@ overrides:
   deb:
     depends:
       - passwd
+    # For the question to the administrator when the panel adds a part.
+    recommends:
+      - pkexec | policykit-1
   rpm:
     depends:
       - shadow-utils
+    recommends:
+      - polkit
 
 contents:
   - src: ${IOGRID_BIN}
@@ -61,6 +66,25 @@ contents:
       mode: 0644
   - src: ../../vpn/app/panel/icon.png
     dst: /usr/share/icons/hicolor/256x256/apps/iogrid-vpn.png
+    file_info:
+      mode: 0644
+
+  # How this computer gets more parts, if its owner wants that (docs/adr/0036): where they come from, and the question to
+  # the administrator. Nothing of it does anything before.
+  - src: ${IOGRID_WORK}/iogrid.sources
+    dst: /usr/share/iogrid-vpn/iogrid.sources
+    file_info:
+      mode: 0644
+  - src: ${IOGRID_WORK}/iogrid.repo
+    dst: /usr/share/iogrid-vpn/iogrid.repo
+    file_info:
+      mode: 0644
+  - src: ${IOGRID_WORK}/iogrid.asc
+    dst: /usr/share/iogrid-vpn/iogrid.asc
+    file_info:
+      mode: 0644
+  - src: vpn/org.iogrid.vpn.earn.policy
+    dst: /usr/share/polkit-1/actions/org.iogrid.vpn.earn.policy
     file_info:
       mode: 0644
 
