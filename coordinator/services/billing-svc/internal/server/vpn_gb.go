@@ -45,17 +45,18 @@ func (d *CreditDeps) chargeVPN(w http.ResponseWriter, r *http.Request) {
 		Workspace  uuid.UUID `json:"workspace_id"`
 		Key        uuid.UUID `json:"key_id"`
 		Bytes      int64     `json:"bytes"`
+		Counted    int64     `json:"counted"`
 		Free       bool      `json:"free"`
 	}
 	if !read(w, r, &in) {
 		return
 	}
-	if in.Connection == uuid.Nil || in.Workspace == uuid.Nil || in.Key == uuid.Nil || in.Bytes < 0 || in.Bytes > mostOfAConnection {
+	if in.Connection == uuid.Nil || in.Workspace == uuid.Nil || in.Key == uuid.Nil || in.Bytes < 0 || in.Bytes > mostOfAConnection || in.Counted < 0 || in.Counted > mostOfAConnection {
 		badRequest(w, "connection, workspace_id, key_id and bytes are needed")
 		return
 	}
 	b, err := d.Ledger.ChargeVPN(r.Context(), ledger.VPNUse{
-		Connection: in.Connection, Workspace: in.Workspace, Key: in.Key, Bytes: in.Bytes, Free: in.Free,
+		Connection: in.Connection, Workspace: in.Workspace, Key: in.Key, Bytes: in.Bytes, Counted: in.Counted, Free: in.Free,
 	})
 	d.answer(w, r, paidFrom(b), err)
 }

@@ -53,7 +53,10 @@ func (l *Ledger) VPNBalance(ctx context.Context, workspace uuid.UUID) (b VPNBala
 type VPNUse struct {
 	Connection, Workspace, Key uuid.UUID
 	Bytes                      int64
-	Free                       bool // a paid month runs: it is counted, and costs nothing
+	// Counted is what we have said before that we have counted, for a connection that was still for so long that our own
+	// row of it has gone (store.ForgetConnections).
+	Counted int64
+	Free    bool // a paid month runs: it is counted, and costs nothing
 }
 
 // ChargeVPN takes from the balance what a connection has used since the last count, in whole parts of a GB. A count that
@@ -101,7 +104,7 @@ func (l *Ledger) ChargeVPN(ctx context.Context, u VPNUse) (b VPNBalance, err err
 // countVPN writes down how much a connection has used, and returns what of it is new. The account is locked.
 func countVPN(ctx context.Context, tx pgx.Tx, u VPNUse) (int64, error) {
 	var whose uuid.UUID
-	var before int64
+	before := u.Counted
 	err := tx.QueryRow(ctx, `SELECT workspace_id, bytes FROM vpn_use WHERE connection = $1`, u.Connection).Scan(&whose, &before)
 	switch {
 	case err != nil && !errors.Is(err, pgx.ErrNoRows):
@@ -113,7 +116,7 @@ func countVPN(ctx context.Context, tx pgx.Tx, u VPNUse) (int64, error) {
 	_, err = tx.Exec(ctx, `
 		INSERT INTO vpn_use (connection, workspace_id, bytes, day) VALUES ($1, $2, $3, (now() AT TIME ZONE 'UTC')::date)
 		ON CONFLICT (connection) DO UPDATE SET bytes = greatest(vpn_use.bytes, excluded.bytes), day = excluded.day
-		 WHERE vpn_use.bytes < excluded.bytes OR vpn_use.day < excluded.day`, u.Connection, u.Workspace, u.Bytes)
+		 WHERE vpn_use.bytes < excluded.bytes OR vpn_use.day < excluded.day`, u.Connection, u.Workspace, max(u.Bytes, before))
 	return max(u.Bytes-before, 0), err
 }
 

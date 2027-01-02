@@ -178,6 +178,7 @@ func main() {
 		// An account that was never used owns nothing to look at, so the
 		// other routes do not register it.
 		access.Customers = billing
+		access.Balances = server.NewBillingBalances(billingURL, serviceToken)
 		access.Months = server.NewBillingMonths(billingURL, serviceToken)
 		access.Numbers = server.NewBillingNumbers(billingURL, serviceToken)
 		logger.Info("api key validation enabled (consumer register-on-first-use)", slog.String("billing_url", billingURL))
@@ -256,6 +257,15 @@ func main() {
 	}
 
 	access.Homes, access.OwnHome = homes, os.Getenv("VPN_DIRECT") == "on"
+	if access.Balances != nil {
+		var over func(sessions []string)
+		if homes != nil {
+			over = homes.Over
+		}
+		go goal.Every(ctx, time.Minute, logger, "what signed-in devices have used of the VPN is not charged", func(ctx context.Context) error {
+			return server.ChargeDevices(ctx, st, access.Balances, over)
+		})
+	}
 
 	// --- HTTP server setup + run -------------------------------------------------
 	hr.MarkReady()

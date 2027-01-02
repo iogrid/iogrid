@@ -41,6 +41,8 @@ type Key struct {
 	Tier string
 	// Maker is the person who has made it. Empty when nobody knows, and for the number of a phone.
 	Maker string
+	// Device is the id of the key when it is that of a signed-in device: see balance.go. Empty for every other key.
+	Device string
 }
 
 // FreeTierQuotaBytes is the per-month byte cap for free-tier customers
@@ -206,6 +208,10 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusUnauthorized, "invalid api_key")
 			return
 		}
+		if key.Device != "" {
+			respondError(w, http.StatusConflict, "this key is for /v1/vpn/sessions/mobile and /v1/vpn/sessions/home")
+			return
+		}
 		// Trust billing-svc's customer_id over the claimed one — prevents
 		// a valid key from being used to spoof another customer's session.
 		if key.Customer != "" {
@@ -361,12 +367,14 @@ func (h *RequestSession) Handle(w http.ResponseWriter, r *http.Request) {
 
 // GetSession handles GET /v1/vpn/sessions/{sessionID}
 type GetSession struct {
-	st     store.Store
-	logger *slog.Logger
+	st       store.Store
+	logger   *slog.Logger
+	balances Balances
 }
 
-func NewGetSession(st store.Store, logger *slog.Logger) *GetSession {
-	return &GetSession{st: st, logger: logger}
+// NewGetSession: balances is nil where no signed-in device gets in.
+func NewGetSession(st store.Store, balances Balances, logger *slog.Logger) *GetSession {
+	return &GetSession{st: st, logger: logger, balances: balances}
 }
 
 func (h *GetSession) Handle(w http.ResponseWriter, r *http.Request) {
@@ -400,9 +408,8 @@ func (h *GetSession) Handle(w http.ResponseWriter, r *http.Request) {
 	// conservative path for the mobile-app banner (a paid customer
 	// will never accrue enough usage to flip the state, since they
 	// don't pay the gate).
-	_, qs, _ := share(r.Context(), h.st, session.CustomerID, "")
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+	_, qs, _ := shareOf(r.Context(), h.st, session)
+	out := map[string]interface{}{
 		"session_id":             session.ID.String(),
 		"customer_id":            session.CustomerID.String(),
 		"region":                 session.Region,
@@ -427,7 +434,17 @@ func (h *GetSession) Handle(w http.ResponseWriter, r *http.Request) {
 		"customer_inner_cidr": innerCIDR(session.InnerIP),
 		"ice_candidates":      candidates,
 		"quota_state":         qs.String(),
-	})
+	}
+	if session.KeyID.Valid {
+		if is := purseOf(r.Context(), h.balances, session.CustomerID); is != nil {
+			out["balance"] = is
+		}
+		if session.ExitReason == CodeBalanceEmpty || session.ExitReason == CodeAccountFrozen {
+			out["ended"] = session.ExitReason
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 // ConfirmCandidate handles PUT /v1/vpn/sessions/{sessionID}/confirm
@@ -494,7 +511,7 @@ func (h *RefreshSession) Handle(w http.ResponseWriter, r *http.Request) {
 	// heartbeat (this is a hint, not a gate).
 	qs := pb.QuotaState_QUOTA_STATE_UNSPECIFIED
 	if sess, err := h.st.GetSession(r.Context(), sessionID); err == nil {
-		if _, now, shareErr := share(r.Context(), h.st, sess.CustomerID, ""); shareErr == nil {
+		if _, now, shareErr := shareOf(r.Context(), h.st, sess); shareErr == nil {
 			qs = now
 		}
 	}
@@ -1402,6 +1419,7 @@ type RequestMobileSession struct {
 	picker    *peer.Picker
 	defaults  MobileDataPlaneDefaults
 	validator APIKeyValidator
+	balances  Balances
 	bell      *bell
 }
 
@@ -1426,6 +1444,12 @@ func NewRequestMobileSession(st store.Store, logger *slog.Logger) *RequestMobile
 // legacy handler's contract).
 func (h *RequestMobileSession) WithValidator(v APIKeyValidator) *RequestMobileSession {
 	h.validator = v
+	return h
+}
+
+// withBalances lets signed-in devices in. Without it none gets in.
+func (h *RequestMobileSession) withBalances(b Balances) *RequestMobileSession {
+	h.balances = b
 	return h
 }
 
@@ -1468,13 +1492,22 @@ func (h *RequestMobileSession) refused(r *http.Request, region, why string) {
 	}
 }
 
+// asker is a customer who may connect now, and by what.
+type asker struct {
+	customer uuid.UUID
+	quota    pb.QuotaState
+	byMonth  bool          // only a paid month lets a number in, and it can be taken off it meanwhile
+	key      uuid.NullUUID // of a signed-in device
+	balance  *purse        // of such a one; nil while nobody can look and a paid month lets it in
+}
+
 // letIn says which customer asks, and whether they may connect now: the key counts, nobody has stopped them, and their
-// share is not used up. byMonth: only a paid month lets them in. When ok is false it has answered.
-func (h *RequestMobileSession) letIn(w http.ResponseWriter, r *http.Request, req *requestMobileSessionReq) (customer uuid.UUID, quota pb.QuotaState, byMonth, ok bool) {
+// share or their balance is not used up. When ok is false it has answered.
+func (h *RequestMobileSession) letIn(w http.ResponseWriter, r *http.Request, req *requestMobileSessionReq) (who asker, ok bool) {
 	if req.APIKey == "" {
 		MobileSessionRequests.WithLabelValues("unauthorized").Inc()
 		respondError(w, http.StatusUnauthorized, "api_key required")
-		return customer, quota, false, false
+		return who, false
 	}
 	key, vErr := h.validator.Validate(from(r), req.APIKey)
 	if vErr != nil && !errors.Is(vErr, errInvalidKey) {
@@ -1488,7 +1521,7 @@ func (h *RequestMobileSession) letIn(w http.ResponseWriter, r *http.Request, req
 		}
 		h.refused(r, req.Region, why)
 		respondFault(w, r, vErr)
-		return customer, quota, false, false
+		return who, false
 	}
 	if vErr != nil {
 		MobileSessionRequests.WithLabelValues("unauthorized").Inc()
@@ -1497,29 +1530,33 @@ func (h *RequestMobileSession) letIn(w http.ResponseWriter, r *http.Request, req
 			someone(claimed),
 			slog.String("error", vErr.Error()))
 		respondError(w, http.StatusUnauthorized, "invalid api_key")
-		return customer, quota, false, false
+		return who, false
 	}
 	// The customer decides whose earlier sessions are ended below, so
 	// it has to come from the key, never from the request body.
-	customer, vErr = uuid.Parse(key.Customer)
+	who.customer, vErr = uuid.Parse(key.Customer)
 	if vErr != nil {
 		MobileSessionRequests.WithLabelValues("unauthorized").Inc()
 		h.logger.Warn("mobile session: api key has no customer")
 		respondError(w, http.StatusUnauthorized, "invalid api_key")
-		return customer, quota, false, false
+		return who, false
 	}
 
+	if key.Device != "" {
+		return h.signedIn(w, r, req.Region, who.customer, key.Device)
+	}
 	var used uint64
-	if used, quota, vErr = share(r.Context(), h.st, customer, key.Tier); vErr != nil {
+	if used, who.quota, vErr = share(r.Context(), h.st, who.customer, key.Tier); vErr != nil {
 		h.logger.Warn("mobile session: nobody knows how much of the free share is used, so it is not asked",
 			slog.String("error", vErr.Error()))
 	}
-	if quota == pb.QuotaState_QUOTA_STATE_EXHAUSTED {
+	if who.quota == pb.QuotaState_QUOTA_STATE_EXHAUSTED {
 		h.refused(r, req.Region, store.RefusedShareUsed)
 		respondShareUsed(w, used)
-		return customer, quota, false, false
+		return who, false
 	}
-	return customer, quota, letInByAMonth(used, quota), true
+	who.byMonth = letInByAMonth(used, who.quota)
+	return who, true
 }
 
 // Handle implements http.Handler for RequestMobileSession.
@@ -1564,10 +1601,10 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Optional API-key validation (#531 parity with the legacy handler).
-	quota, byMonth := pb.QuotaState_QUOTA_STATE_OK, false
+	who := asker{customer: customerUUID, quota: pb.QuotaState_QUOTA_STATE_OK}
 	if h.validator != nil {
 		var ok bool
-		if customerUUID, quota, byMonth, ok = h.letIn(w, r, req); !ok {
+		if who, ok = h.letIn(w, r, req); !ok {
 			return
 		}
 	}
@@ -1641,7 +1678,8 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	expiresAt := time.Now().Add(h.defaults.SessionTTL)
 	session := &store.Session{
 		ID:              sessionID,
-		CustomerID:      customerUUID,
+		CustomerID:      who.customer,
+		KeyID:           who.key,
 		Region:          chosenRegion,
 		AskedKind:       req.Kind,
 		PrimaryProvider: providerID,
@@ -1671,8 +1709,8 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		respondFault(w, r, fmt.Errorf("mobile session: create, provider %v: %w", providerID, err))
 		return
 	}
-	if byMonth {
-		if used, off := takenOffMeanwhile(r.Context(), h.st, customerUUID, sessionID); off {
+	if who.byMonth {
+		if used, off := takenOffMeanwhile(r.Context(), h.st, who.customer, sessionID); off {
 			h.refused(r, req.Region, store.RefusedShareUsed)
 			respondShareUsed(w, used)
 			return
@@ -1730,9 +1768,7 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 
 	SessionsCreated.Inc()
 	MobileSessionRequests.WithLabelValues("created").Inc()
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+	out := map[string]interface{}{
 		// "" from a provider that has no second key, and when the phone has not asked for one.
 		"mlkem768_answer":     secondKey,
 		"session_id":          sessionID.String(),
@@ -1754,10 +1790,16 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 		"dns_servers": h.defaults.DNSServers,
 		"expires_at":  expiresAt.UTC().Format(time.RFC3339),
 		"region":      chosenRegion,
-		"quota_state": quota.String(),
+		"quota_state": who.quota.String(),
 		// The address the phone comes from. The app says "Protected" only when a website sees another one.
 		"your_address": ipHint,
-	})
+	}
+	if who.balance != nil {
+		out["balance"] = who.balance
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 // mobilePeerInfo bundles the two fields the mobile response surfaces
@@ -1914,7 +1956,7 @@ func (h *MobileHeartbeat) Handle(w http.ResponseWriter, r *http.Request) {
 	// degenerate to free-tier semantics (paid customers never accrue
 	// enough to flip the state).
 	qs := pb.QuotaState_QUOTA_STATE_UNSPECIFIED
-	if _, now, shareErr := share(r.Context(), h.st, sess.CustomerID, ""); shareErr == nil {
+	if _, now, shareErr := shareOf(r.Context(), h.st, sess); shareErr == nil {
 		qs = now
 	}
 

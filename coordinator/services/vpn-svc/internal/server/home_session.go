@@ -44,8 +44,8 @@ type homeSession struct {
 }
 
 // MountHomes adds the route.
-func MountHomes(r chi.Router, st store.Store, v APIKeyValidator, homes Homes, logger *slog.Logger) {
-	r.Post(pathHomeSession, homeSession{NewRequestMobileSession(st, logger).WithValidator(v), homes}.Handle)
+func MountHomes(r chi.Router, st store.Store, v APIKeyValidator, balances Balances, homes Homes, logger *slog.Logger) {
+	r.Post(pathHomeSession, homeSession{NewRequestMobileSession(st, logger).WithValidator(v).withBalances(balances), homes}.Handle)
 }
 
 func (h homeSession) Handle(w http.ResponseWriter, r *http.Request) {
@@ -66,7 +66,7 @@ func (h homeSession) Handle(w http.ResponseWriter, r *http.Request) {
 	if country == "auto" {
 		country = ""
 	}
-	customer, quota, byMonth, ok := h.letIn(w, r, req)
+	who, ok := h.letIn(w, r, req)
 	if !ok {
 		return
 	}
@@ -89,7 +89,7 @@ func (h homeSession) Handle(w http.ResponseWriter, r *http.Request) {
 	expiresAt := now.Add(h.defaults.SessionTTL)
 	credential, secretHash := way.Credential(id.String())
 	ended, err := h.homes.Add(r.Context(), &store.Session{
-		ID: id, CustomerID: customer, Region: home.Country, PrimaryProvider: computer, CurrentProvider: computer,
+		ID: id, CustomerID: who.customer, KeyID: who.key, Region: home.Country, PrimaryProvider: computer, CurrentProvider: computer,
 		State: pb.VpnSessionState_VPN_SESSION_STATE_CREATING, CreatedAt: now, LastActivityAt: now, ExpiresAt: &expiresAt,
 	}, home.Key, publicKey, secretHash)
 	if err != nil {
@@ -97,8 +97,8 @@ func (h homeSession) Handle(w http.ResponseWriter, r *http.Request) {
 		respondFault(w, r, fmt.Errorf("home session: %w", err))
 		return
 	}
-	if byMonth {
-		if used, off := takenOffMeanwhile(r.Context(), h.st, customer, id); off {
+	if who.byMonth {
+		if used, off := takenOffMeanwhile(r.Context(), h.st, who.customer, id); off {
 			h.refused(r, country, store.RefusedShareUsed)
 			respondShareUsed(w, used)
 			return
@@ -107,15 +107,19 @@ func (h homeSession) Handle(w http.ResponseWriter, r *http.Request) {
 	SessionsTerminated.WithLabelValues(store.ExitReasonReplaced).Add(float64(ended))
 	SessionsCreated.Inc()
 	MobileSessionRequests.WithLabelValues("created").Inc()
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	out := map[string]any{
 		"session_id":  id.String(),
 		"credential":  credential,
 		"region":      home.Country,
 		"expires_at":  expiresAt.UTC().Format(time.RFC3339),
-		"quota_state": quota.String(),
+		"quota_state": who.quota.String(),
 		// As for sessions/mobile: a website has to see another one before the app says "Protected".
 		"your_address": server.ClientIP(r.Header, r.RemoteAddr),
-	})
+	}
+	if who.balance != nil {
+		out["balance"] = who.balance
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(out)
 }

@@ -138,6 +138,22 @@ func TestTheSameBytesArePaidOnce(t *testing.T) {
 	}
 }
 
+// A connection that is still for a month, and then goes on: our row of it has gone.
+func TestWhatWasCountedLongAgoIsNotPaidAgain(t *testing.T) {
+	l := fresh(t, wide)
+	ws := l.funded(t, 10) // 5 GRID
+	phone := VPNUse{Connection: uuid.New(), Workspace: ws, Key: l.device(t, ws), Bytes: 2 * gb}
+	l.used(t, phone, 3*Grid)
+	if _, err := l.pool.Exec(t.Context(), `DELETE FROM vpn_use`); err != nil {
+		t.Fatal(err)
+	}
+	phone.Counted = 2 * gb
+	l.used(t, phone, 3*Grid)
+	phone.Bytes = 3 * gb
+	l.used(t, phone, 2*Grid)
+	l.used(t, phone, 2*Grid) // now the row counts
+}
+
 func TestAPersonGetsTheFirstGRIDOnce(t *testing.T) {
 	limits := wide
 	limits.GrantsPerDay = 5 * Grid

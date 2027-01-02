@@ -77,7 +77,7 @@ func (m *Memory) createSession(session *Session) error {
 	}
 	var open []*Session
 	for _, s := range m.sessions {
-		if s.CustomerID == session.CustomerID && s.TerminatedAt == nil && s != session {
+		if s.CustomerID == session.CustomerID && s.KeyID == session.KeyID && s.TerminatedAt == nil && s != session {
 			open = append(open, s)
 		}
 	}
@@ -726,7 +726,7 @@ func (m *Memory) SumCustomerBytesThisMonth(ctx context.Context, customerID uuid.
 	}
 	var total uint64
 	for _, s := range m.sessions {
-		if s.CustomerID == customerID && !s.CreatedAt.Before(monthStart) {
+		if s.CustomerID == customerID && !s.KeyID.Valid && !s.CreatedAt.Before(monthStart) {
 			total += s.BytesIn + s.BytesOut
 		}
 	}

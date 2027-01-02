@@ -130,10 +130,10 @@ func refusedAtEveryDoor(t *testing.T, why error, status int, code, words string)
 	st := &failingStore{Memory: store.NewMemory().(*store.Memory)}
 	r := chi.NewRouter()
 	v := &scriptedValidator{results: []error{why}}
-	if err := Mount(r, st, slog.New(slog.DiscardHandler), v, nil, nil, false); err != nil {
+	if err := Mount(r, st, slog.New(slog.DiscardHandler), v, nil, nil, nil, false); err != nil {
 		t.Fatal(err)
 	}
-	MountHomes(r, st, v, Homes{}, slog.New(slog.DiscardHandler))
+	MountHomes(r, st, v, nil, Homes{}, slog.New(slog.DiscardHandler))
 	id := uuid.NewString()
 	for _, path := range []string{"/v1/vpn/sessions", "/v1/vpn/sessions/mobile", pathHomeSession} {
 		w := httptest.NewRecorder()
