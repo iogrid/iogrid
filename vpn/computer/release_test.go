@@ -115,6 +115,23 @@ func TestItReadsWhatMacOSSays(t *testing.T) {
 			t.Errorf("%s has not signed: %s", one[0], one[1])
 		}
 	}
+	// Somebody has made a certificate for himself, Apple has given him one, and it has not seen his package.
+	homemade := strings.Replace(strings.Replace(saidUnseen, "a developer certificate issued by Apple for distribution", "untrusted certificate", 1), "Developer ID Installer: Some Company (ABCDE12345)", "%", 1)
+	his := "Developer ID Installer: % (ZZZZZ99999)"
+	accepted := strings.Replace(saidOurs, "Developer ID Installer: Some Company (ABCDE12345)", his, 1)
+	unseen := strings.Replace(saidUnseen, "Developer ID Installer: Some Company (ABCDE12345)", his, 1)
+	right := "Status: signed by a developer certificate issued by Apple for distribution\n   Notarization: trusted by the Apple notary service\n    1. Developer ID Installer: Some Company (ABCDE12345)"
+	for _, said := range []string{homemade, accepted, unseen} {
+		for _, name := range []string{"Evil", right, "Evil\n" + right, "\n" + right, right + "\nEvil", "Evil\r\n" + right + "\r\n"} {
+			named := strings.Replace(said, "%", name, 1)
+			// Before the words of macOS too, and after them.
+			for _, said := range []string{named, right + "\n" + named, named + right + "\n"} {
+				if isFrom("ABCDE12345", said) {
+					t.Errorf("somebody has only said that it is ours:\n%s", said)
+				}
+			}
+		}
+	}
 	for said, why := range map[string]string{
 		saidOurs:   "Status: signed by a developer certificate issued by Apple for distribution; Notarization: trusted by the Apple notary service",
 		saidNone:   "Status: no signature",

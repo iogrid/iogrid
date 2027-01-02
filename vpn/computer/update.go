@@ -44,7 +44,6 @@ const (
 	// What is in the package, and where pkgutil puts it (installer/macos/vpn/Makefile).
 	payload = "new/iogrid-vpn-component.pkg/Payload"
 	nextOne = payload + "/Library/Application Support/iogrid-vpn/package/io.iogrid.vpn"
-	nextEnd = payload + "/Library/Application Support/iogrid-vpn/uninstall"
 	nextApp = payload + "/Applications/iogridd.app"
 	lastApp = "last.app"
 )
@@ -70,6 +69,7 @@ type spots struct {
 	plist     string // of launchd
 	describes string // what this version wants in it
 	uninstall string
+	removes   string // the script of this version that stands there
 	app       string
 	whole     string // there as long as the whole ioGrid gets its new versions by itself
 	daemon    string // the socket of its program
@@ -271,7 +271,8 @@ func (u *updates) load(ctx context.Context, address, to string) error {
 
 // unpack checks the package and what is in it. First the whole: no byte has changed since our team has signed it, and Apple
 // has accepted it, so what unpacks it gets no file of a stranger. Then the program and the app in it, by an exit code of
-// macOS and not by words. Then its version, which nothing else says: our own older package would pass all the rest.
+// macOS and not by words. Then its version, which nothing else says: our own older package would pass all the rest. Nothing
+// but these two is ever taken out of it: codesign has not seen the rest.
 func (u *updates) unpack(ctx context.Context, file string, want release) error {
 	words, code := hear(ctx, u.tool(pkgutil), "--check-signature", file)
 	if code < 0 {
@@ -326,13 +327,21 @@ func hear(ctx context.Context, program string, args ...string) (words string, co
 	return string(said), c.ProcessState.ExitCode()
 }
 
-// belongs gives everything in the folder to the account of this service.
+// belongs gives everything in the folder to the account of this service, and nobody else can write there. codesign does not
+// look at who may do what with a file.
 func belongs(folder string) error {
 	return filepath.WalkDir(folder, func(file string, _ fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		return os.Lchown(file, os.Getuid(), os.Getgid())
+		if err := os.Lchown(file, os.Getuid(), os.Getgid()); err != nil {
+			return err
+		}
+		is, err := os.Lstat(file)
+		if err != nil || is.Mode()&fs.ModeSymlink != 0 {
+			return err
+		}
+		return os.Chmod(file, is.Mode().Perm()&0o755)
 	})
 }
 
@@ -351,11 +360,7 @@ func (u *updates) settle(own release) error {
 	if is, err := os.ReadFile(u.places.plist); err != nil || string(is) != u.places.describes {
 		all = writeAs(u.places.plist, []byte(u.places.describes), 0o644) // launchd reads it when the computer starts again
 	}
-	if script, err := os.ReadFile(filepath.Join(u.folder, nextEnd)); err != nil {
-		all = errors.Join(all, err)
-	} else {
-		all = errors.Join(all, writeAs(u.places.uninstall, script, 0o755))
-	}
+	all = errors.Join(all, writeAs(u.places.uninstall, []byte(u.places.removes), 0o755))
 	return errors.Join(all, u.putApp(own))
 }
 
