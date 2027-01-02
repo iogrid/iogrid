@@ -50,6 +50,8 @@ type said struct {
 	Home string `json:"home,omitempty"`
 	Hide bool   `json:"hide,omitempty"`
 	Why  string `json:"why,omitempty"`
+	// At is from where our server hears a computer that is somebody else's.
+	At string `json:"at,omitempty"`
 	// Reach and V6 are how others can come to this device.
 	Reach string `json:"reach,omitempty"`
 	V6    bool   `json:"v6,omitempty"`

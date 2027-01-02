@@ -13,8 +13,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -58,7 +60,8 @@ func number() string {
 // pass lets the door with this key to the home, or to what change makes of it.
 func (s *scene) pass(door [32]byte, change func(*direct.Pass)) string {
 	now := time.Now().Truncate(time.Second)
-	p := direct.Pass{JTI: number(), From: door, Signs: door, To: homeKey, Kind: direct.AI, Run: number(), For: number(), Most: 1000,
+	jti := number()
+	p := direct.Pass{JTI: jti, From: door, Signs: door, To: homeKey, ToID: direct.ComputerMark(jti, "pc-1"), Kind: direct.AI, Run: number(), For: number(), Most: 1000,
 		Issued: now, Expires: now.Add(direct.Longest)}
 	if change != nil {
 		change(&p)
@@ -159,12 +162,13 @@ func TestWhoIsLetInByNobody(t *testing.T) {
 			return server.Door{}, err
 		}
 		from, err := base64.RawURLEncoding.DecodeString(is.From)
-		return server.Door{From: [32]byte(from), To: homeKey, Expires: time.Now().Add(time.Hour)}, err
+		return server.Door{From: [32]byte(from), To: homeKey, JTI: "x", ToID: direct.ComputerMark("x", "pc-1"), Expires: time.Now().Add(time.Hour)}, err
 	}
 	old := func(p *direct.Pass) {
 		p.Issued, p.Expires = p.Issued.Add(-11*time.Minute), p.Issued.Add(-2*time.Minute)
 	}
 	elsewhere := func(p *direct.Pass) { p.To = p.From }
+	another := func(p *direct.Pass) { p.ToID = direct.ComputerMark(p.JTI, "pc-2") }
 	stranger := func(p *direct.Pass) { p.From = [32]byte(bytes.Repeat([]byte{9}, 32)) }
 	for _, c := range []struct {
 		name, problem string
@@ -176,6 +180,7 @@ func TestWhoIsLetInByNobody(t *testing.T) {
 		{"an old pass, at the computer", "pass", old, true},
 		{"for another computer", "home_away", elsewhere, false},
 		{"for another computer, at the computer", "pass", elsewhere, true},
+		{"for another computer that names the same key", "home_away", another, false},
 		{"another key than that of the pass", "no_direct_way", stranger, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -199,6 +204,34 @@ func TestWhoIsLetInByNobody(t *testing.T) {
 				t.Errorf("the computer has %d customers", n)
 			}
 		})
+	}
+}
+
+// Somebody whose program is changed never answers and comes as somebody else every two seconds. The computer sends its many
+// packets once in 20 s and not each time.
+func TestNewDoorsBringNoNewGuesses(t *testing.T) {
+	w, s, p := pair(t, 50, 0, 1, 3)
+	his, home := p.first.routers[0].outer, p.home.routers[0].outer
+	var mu sync.Mutex
+	ports := map[uint16]int{}
+	w.onTheWay(func(from, to netip.AddrPort, _ []byte) bool {
+		if from.Addr() == home && to.Addr() == his {
+			mu.Lock()
+			ports[to.Port()]++
+			mu.Unlock()
+		}
+		return to.Addr() != his || from.Addr() != home
+	})
+	for began := time.Now(); time.Since(began) < 17*time.Second; {
+		door := s.door(p.phone, nil)
+		time.Sleep(2500 * time.Millisecond)
+		door.Close()
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	t.Logf("%d ports are asked in 17 s", len(ports))
+	if n := len(ports); n < 1000 || n > 1400 {
+		t.Errorf("%d ports are asked, and one turn has 1200", n)
 	}
 }
 

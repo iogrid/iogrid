@@ -189,6 +189,8 @@ type Tunnel struct {
 	port   atomic.Uint32
 	// busyAt is when packets were last reported to the rules; that happens ten times a second at most.
 	busyAt atomic.Int64
+	// strangers: with the credential of this line the computer at the other end is somebody else's.
+	strangers atomic.Bool
 	// replied: an answer to a greeting has come. ready is closed when the first session stands.
 	replied   chan struct{}
 	ready     chan struct{}
@@ -217,6 +219,8 @@ type Tunnel struct {
 	// lostAt is since when there is no way although we are introduced, and connectAt when our server is asked once more;
 	// 0: not at all.
 	lostAt, connectAt time.Duration
+	// budget is for a computer that is somebody else's, over all introductions to it.
+	budget *budget
 	// usedTo is where the packets go directly, and usedFrom the address of this device from which they leave.
 	usedTo   netip.AddrPort
 	usedFrom netip.Addr
@@ -253,7 +257,7 @@ func Start(cfg Config, t tun.Device) (*Tunnel, error) {
 	}
 	w := &Tunnel{cfg: cfg, began: time.Now().Add(-time.Second), inner: cfg.Sockets, kick: make(chan struct{}, 1), came: make(chan []byte, 512),
 		replied: make(chan struct{}, 1), ready: make(chan struct{}),
-		homes: map[string]uint32{}, ends: map[netip.AddrPort]conn.Endpoint{}}
+		homes: map[string]uint32{}, ends: map[netip.AddrPort]conn.Endpoint{}, budget: newBudget()}
 	w.ctx, w.cancel = context.WithCancel(context.Background())
 	w.route.Store(&routes{changed: make(chan struct{})})
 	w.inside, w.since = cfg.Addresses(), uint32(time.Now().Unix())
@@ -262,7 +266,12 @@ func Start(cfg Config, t tun.Device) (*Tunnel, error) {
 	if credential == nil {
 		credential = func() string { return cfg.Credential }
 	}
-	w.line = newLine(cfg.Server, credential, cfg.HomeID, cfg.Hide, cfg.HTTP, events{up: func() { w.tell(func(s *Status) { s.Server = true }) }, down: w.down, words: w.hear, packets: w.fromServer})
+	shows := func() string {
+		is := credential()
+		w.strangers.Store(isStrangers(is, cfg.Pass != nil))
+		return is
+	}
+	w.line = newLine(cfg.Server, shows, cfg.HomeID, cfg.Hide, cfg.HTTP, events{up: func() { w.tell(func(s *Status) { s.Server = true }) }, down: w.down, words: w.hear, packets: w.fromServer})
 	quiet := func(string, ...any) {}
 	w.line.renews = cfg.Pass != nil
 	w.dev = device.NewDevice(onlyAnswers(t), begin.Alone(w.bind), &device.Logger{Verbosef: quiet, Errorf: func(f string, a ...any) { cfg.Log.Debug("wireguard: " + fmt.Sprintf(f, a...)) }})
@@ -563,6 +572,10 @@ func (t *Tunnel) meet(w said) {
 	t.mu.Lock()
 	now := t.now()
 	in := &intro{conn: w.Conn, home: w.Home, keys: k, paths: newPaths(now)}
+	if t.strangers.Load() {
+		speaksFrom, _ := netip.ParseAddr(w.At)
+		in.paths = strangerPaths(now, speaksFrom, t.budget)
+	}
 	in.over, in.end = context.WithCancel(t.ctx)
 	if was := t.newest(); was != nil {
 		was.end()
@@ -687,11 +700,15 @@ func (t *Tunnel) sealed(from place, id uint32, message []byte) {
 		if !ok {
 			continue
 		}
+		if in.paths.stranger && !byServer && !isElsewhere(from.at.Addr(), t.inside) {
+			return // whoever can send from such an address wants an answer to go there
+		}
 		if w.kind == kindAsk && !in.came.isNew(w.number) {
 			return // somebody has kept it and sends it again
 		}
 		if w.kind == kindAsk || w.kind == kindHere {
-			t.homeIsThereSince(now, in, w.since, from, len(message) >= long)
+			// Of a stranger only the answer to a question of ours shows where he is.
+			t.homeIsThereSince(now, in, w.since, from, len(message) >= long && !in.paths.stranger)
 		}
 		t.heard(now, in, from, w, len(message))
 		t.settle(now)
@@ -734,13 +751,17 @@ func (t *Tunnel) heard(now time.Duration, in *intro, from place, w words, size i
 			return
 		}
 		in.paths.wasAnswered(now, from, w.question)
-		if w.seen.IsValid() && !slices.Contains(t.observed, w.seen) && from.socket == 0 {
+		if w.seen.IsValid() && !slices.Contains(t.observed, w.seen) && from.socket == 0 && !in.paths.stranger {
 			t.observed = append([]netip.AddrPort{w.seen}, t.observed[:min(len(t.observed), 3)]...)
 			t.lookWhere()
 		}
 	case kindHere:
 		if t.cfg.Hide {
 			return // nobody goes there
+		}
+		if in.paths.stranger {
+			w.addresses = slices.DeleteFunc(w.addresses, func(a netip.AddrPort) bool { return !isElsewhere(a.Addr(), t.inside) })
+			w.addresses = w.addresses[:min(len(w.addresses), mostNamed)]
 		}
 		in.paths.theyAreAt(now, w.number, w.hard, w.many, w.addresses)
 		if w.hard {
@@ -909,14 +930,21 @@ func (t *Tunnel) measured(over bool) {
 	t.tellLocked(func(s *Status) { s.Reach = reach })
 }
 
-// addresses are all under which somebody may reach this device. hard: its router gives each other end a new port.
+// addresses are all under which somebody may reach this device. hard: its router gives each other end a new port. A
+// stranger hears only what every website sees: not how it looks inside, and not that this computer has one more address.
 func (t *Tunnel) addresses() (hard bool, all []netip.AddrPort) {
 	add := func(a netip.AddrPort) {
 		if a.IsValid() && !slices.Contains(all, a) && len(all) < mostAddresses {
 			all = append(all, a)
 		}
 	}
-	for _, ip := range t.inside {
+	in := t.newest()
+	stranger := in != nil && in.paths.stranger
+	inside := t.inside
+	if stranger {
+		inside = []netip.Addr{sixFrom(t.cfg.LeavesFrom)}
+	}
+	for _, ip := range inside {
 		add(netip.AddrPortFrom(ip, uint16(t.port.Load())))
 	}
 	now := t.now()
@@ -934,6 +962,9 @@ func (t *Tunnel) addresses() (hard bool, all []netip.AddrPort) {
 	}
 	for _, a := range t.observed {
 		add(a)
+	}
+	if stranger {
+		all = slices.DeleteFunc(all, func(a netip.AddrPort) bool { return !isOutside(a.Addr()) })
 	}
 	return hard, all
 }
@@ -1026,14 +1057,13 @@ func (t *Tunnel) workFan(now time.Duration) {
 		return
 	}
 	hard, _ := t.addresses()
-	var to []netip.AddrPort
-	for _, p := range in.paths.all {
-		if a := p.place.at; a.Addr().Is4() && isOutside(a.Addr()) && len(to) < 2 && !slices.Contains(to, a) {
-			to = append(to, a)
-		}
-	}
+	to := in.paths.outside()
 	if !hard || in.paths.theirHard || len(to) == 0 {
 		t.fanAt = 0
+		return
+	}
+	if in.paths.stranger && !t.budget.turns.take(now) {
+		t.fanAt = t.budget.nextTurn()
 		return
 	}
 	t.fanEnds = now + fanHolds

@@ -342,7 +342,7 @@ func setUpAlone(t testing.TB, w *world, home *network, toServer, alone time.Dura
 	log := slog.New(slog.DiscardHandler)
 	s := &scene{t: t, w: w, guests: &server.MemoryGuests{}, clocks: make(chan map[string]step, 1)}
 	s.computer(ownhome.Computer{Owner: "ann", Country: "DE"})
-	doors, err := server.Passes(s.signer(t))
+	doors, err := server.Passes(t.Context(), s.signer(t))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -33,8 +33,16 @@ func reachOf(seen []netip.AddrPort, all bool) string {
 
 // hasV6: packets for the internet can leave by IPv6, from an address that others can come to.
 func hasV6(leavesFrom func(netip.AddrPort) netip.Addr) bool {
+	return sixFrom(leavesFrom).IsValid()
+}
+
+// sixFrom is that address. No router puts another one there, so it is the one that is seen.
+func sixFrom(leavesFrom func(netip.AddrPort) netip.Addr) netip.Addr {
 	a := leavesFrom(netip.MustParseAddrPort("[2001:4860:4860::8888]:53"))
-	return a.Is6() && isOutside(a)
+	if !a.Is6() || !isOutside(a) {
+		return netip.Addr{}
+	}
+	return a
 }
 
 // Look finds out how others can come to this computer, without a tunnel. stun are servers with their ports. It takes two
