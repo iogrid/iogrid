@@ -3,6 +3,7 @@ package io.iogrid.vpn.tunnel
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import io.iogrid.vpn.core.Kind
 import io.iogrid.vpn.core.Order
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Point
@@ -29,7 +30,7 @@ data class Chosen(
 )
 
 /** Keeps it, together with the list of places. */
-class Choices private constructor(private val appContext: Context) {
+class Choices internal constructor(private val appContext: Context) {
     private val kept: SharedPreferences = appContext.getSharedPreferences("choices", Context.MODE_PRIVATE)
     private val told = MutableStateFlow(
         Chosen(
@@ -48,6 +49,13 @@ class Choices private constructor(private val appContext: Context) {
 
     /** Every place where a computer is on. At first the list of the last time. */
     val places: StateFlow<List<Place>> = toldPlaces
+
+    private val toldKinds = MutableStateFlow(
+        list("kinds").mapNotNull { line -> Kind.entries.firstOrNull { it.name == line.substringAfter(' ') }?.let { Place(line.substringBefore(' ')) to it } }.toMap(),
+    )
+
+    /** What the computers are, where our server knows it. */
+    val kinds: StateFlow<Map<Place, Kind>> = toldKinds
 
     /** Roughly where the phone is. */
     val here: Point? by lazy {
@@ -80,9 +88,13 @@ class Choices private constructor(private val appContext: Context) {
 
     fun went(to: Place) = change { it.copy(place = to.id, recent = (listOf(to.id) + it.recent.filter { one -> one != to.id }).take(5)) }
 
-    fun found(all: Collection<Place>) {
-        toldPlaces.value = all.sortedWith(compareBy({ it.countryName }, { it.name }))
-        kept.edit { putString("places", toldPlaces.value.joinToString("\n") { it.id }) }
+    fun found(all: Map<Place, Kind?>) {
+        toldPlaces.value = all.keys.sortedWith(compareBy({ it.countryName }, { it.name }))
+        toldKinds.value = all.mapNotNull { (place, kind) -> kind?.let { place to it } }.toMap()
+        kept.edit {
+            putString("places", toldPlaces.value.joinToString("\n") { it.id })
+            putString("kinds", toldKinds.value.entries.joinToString("\n") { (place, kind) -> "${place.id} ${kind.name}" })
+        }
     }
 
     /** Where the switch leads: the last choice, or a large crossing near the phone. */

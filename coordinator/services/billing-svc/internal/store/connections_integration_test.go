@@ -15,8 +15,8 @@ import (
 	shareddb "github.com/iogrid/iogrid/coordinator/shared/db"
 )
 
-// After 31 days nothing says any more which customer had which connection of the VPN. What was paid stays, and so does
-// every other use.
+// After 31 days nothing says any more which customer had which connection of the VPN, also not of one with a price: that
+// stays for what its computer has passed on. Every other use stays as it is.
 func TestForgetConnections(t *testing.T) {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
@@ -46,8 +46,8 @@ func TestForgetConnections(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if n, err := s.ForgetConnections(ctx); err != nil || n != 2 {
-		t.Fatalf("%d forgotten, %v; want 2", n, err)
+	if n, err := s.ForgetConnections(ctx); err != nil || n != 3 {
+		t.Fatalf("%d forgotten, %v; want 3", n, err)
 	}
 	if n, err := s.ForgetConnections(ctx); err != nil || n != 0 {
 		t.Fatalf("%d more, %v", n, err)
@@ -60,7 +60,12 @@ func TestForgetConnections(t *testing.T) {
 	for _, e := range stay {
 		kinds = append(kinds, e.WorkloadType)
 	}
-	if want := []string{"BANDWIDTH_VPN", "BANDWIDTH_VPN", "BANDWIDTH_VPN", "BANDWIDTH", "IOS_BUILD", "ANDROID_BUILD"}; !slices.Equal(kinds, want) {
+	if want := []string{"BANDWIDTH_VPN", "BANDWIDTH_VPN", "BANDWIDTH", "IOS_BUILD", "ANDROID_BUILD"}; !slices.Equal(kinds, want) {
 		t.Errorf("there are still %v, want %v", kinds, want)
+	}
+	var priced int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM usage_event WHERE workspace_id = workload_id AND workload_type = 'BANDWIDTH_VPN'
+		AND cost_cents = 7 AND recorded_at = date_trunc('day', recorded_at, 'UTC')`).Scan(&priced); err != nil || priced != 1 {
+		t.Errorf("%d connections with a price are nobody's, %v; want 1", priced, err)
 	}
 }

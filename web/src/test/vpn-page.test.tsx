@@ -1,4 +1,4 @@
-/** /vpn and the pages that lead to it: what each device gets, with the package for the Mac and without it. */
+/** /vpn and the pages that lead to it: what each device gets, with the packages for the Mac, Windows and Android and without them. */
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { readdirSync, readFileSync } from "node:fs";
@@ -8,13 +8,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import HelpPage from "@/app/help/page";
 import InstallPage from "@/app/install/page";
+import EulaPage from "@/app/legal/mobile-eula/page";
+import AppPrivacyPage from "@/app/legal/mobile-privacy/page";
 import { GET as llms } from "@/app/llms.txt/route";
 import PrivacyPage from "@/app/privacy/page";
+import sitemap from "@/app/sitemap";
 import SoonPage, { generateMetadata as soonMetadata } from "@/app/soon/[what]/page";
 import TermsPage from "@/app/terms/page";
 import TodayPage from "@/app/today/page";
 import VpnPage, { generateMetadata } from "@/app/vpn/page";
-import { macVpnDownloadUrl, windowsVpnDownloadUrl } from "@/lib/hosts";
+import { androidVpnDownloadUrl, macVpnDownloadUrl, windowsVpnDownloadUrl } from "@/lib/hosts";
 import { Cards } from "@/outside/cards";
 
 const asked = vi.hoisted(() => ({ agent: "", signedIn: false }));
@@ -32,12 +35,14 @@ vi.mock("@/content/products", async (original) => ({
 }));
 
 const PKG = "https://releases.example.org/latest/iogrid-vpn.pkg";
+const APK = "https://releases.example.org/latest/iogrid-vpn.apk";
 const MSI = "https://releases.example.org/latest/iogrid-vpn-windows-x64.msi";
 const MAC = { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", platform: "MacIntel", maxTouchPoints: 0 };
 const IPAD = { ...MAC, maxTouchPoints: 5 };
 const IPHONE = { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X)", platform: "iPhone", maxTouchPoints: 5 };
 const LINUX = { userAgent: "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0", platform: "Linux x86_64", maxTouchPoints: 0 };
 const WINDOWS = { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", platform: "Win32", maxTouchPoints: 0 };
+const ANDROID = { userAgent: "Mozilla/5.0 (Linux; Android 10; K)", platform: "Linux armv81", maxTouchPoints: 5 };
 
 /** The page as the server sends it to this device. */
 async function fromTheServer(device: typeof MAC) {
@@ -82,7 +87,9 @@ describe("the package for the Mac", () => {
       ["javascript:alert(1)", ""],
     ]) {
       vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", value);
+      vi.stubEnv("IOGRID_ANDROID_VPN_DOWNLOAD_URL", value);
       expect(macVpnDownloadUrl(), value).toBe(url);
+      expect(androidVpnDownloadUrl(), value).toBe(url);
     }
   });
 
@@ -97,7 +104,7 @@ describe("the package for the Mac", () => {
     expect(generateMetadata().description).toBe("Go online from another country: on the iPhone by invitation, on Linux from our signed repository.");
 
     expect(renderToStaticMarkup(await InstallPage({ searchParams: Promise.resolve({}) }))).not.toContain("/vpn#mac");
-    expect(renderToStaticMarkup(await SoonPage({ params: Promise.resolve({ what: "vpn" }) }))).toMatch(/The Mac too/);
+    expect(renderToStaticMarkup(await SoonPage({ params: Promise.resolve({ what: "vpn" }) }))).toContain("on the Mac, Windows and Android too.");
     const today = renderToStaticMarkup(<TodayPage />);
     expect(today).toContain("The VPN on your iPhone and Linux");
     expect(today).toContain("The VPN on Linux is open for everybody, the rest is by invitation.");
@@ -119,7 +126,7 @@ describe("the package for the Mac", () => {
     expect(within(install.querySelector<HTMLElement>("#mac")!).getByRole("link", { name: /^There is a small package for that/ })).toHaveAttribute("href", "/vpn#mac");
     const soon = renderToStaticMarkup(await SoonPage({ params: Promise.resolve({ what: "vpn" }) }));
     expect(soon).toContain('href="/vpn#mac"');
-    expect(soon).not.toContain("The Mac too");
+    expect(soon).not.toContain("on the Mac, Windows");
     const today = renderToStaticMarkup(<TodayPage />);
     expect(today).toContain("The VPN on your iPhone, Mac and Linux");
     expect(today).toContain("The VPN on a Mac and Linux is open for everybody, the rest is by invitation.");
@@ -130,6 +137,73 @@ describe("the package for the Mac", () => {
     const asks = readFileSync(path.join(process.cwd(), "../installer/macos/vpn/distribution.xml"), "utf8");
     expect(asks).toContain('<os-version min="13.0"/>');
     expect(asks).toContain('hostArchitectures="arm64,x86_64"');
+  });
+});
+
+describe("the app for Android", () => {
+  const soon = async () => {
+    const page = document.createElement("div");
+    page.innerHTML = renderToStaticMarkup(await SoonPage({ params: Promise.resolve({ what: "vpn" }) }));
+    return page;
+  };
+
+  it("is on no page while there is no address for it, also when there is one for the Mac", async () => {
+    vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", PKG);
+    const page = await open(ANDROID);
+    expect(row(page, "Android")).toHaveTextContent(/Coming\.\s*Tell me when/);
+    expect(part(page, "android")).toBeNull();
+    expect(first(page)).toHaveAttribute("href", "#devices");
+    expect(page.innerHTML).not.toMatch(/\.apk|Download for Android/);
+    expect(await soon()).toHaveTextContent("on Windows and Android too.");
+    expect(renderToStaticMarkup(<TodayPage />)).not.toContain("Android phone is open");
+  });
+
+  it("is on all of them once there is one, with what the phone asks", async () => {
+    vi.stubEnv("IOGRID_ANDROID_VPN_DOWNLOAD_URL", APK);
+    const page = await open();
+    expect(within(row(page, "Android")).getByRole("link", { name: "Download for Android" })).toHaveAttribute("href", APK);
+    expect(row(page, "Android")).toHaveTextContent("Android 10 or later.");
+    for (const fact of ["“iogrid-vpn.apk”", "whether your browser may install apps", "whether the app may set up a VPN", "The app tells you when there is one."])
+      expect(part(page, "android")).toHaveTextContent(fact);
+    expect(generateMetadata().description).toBe("Go online from another country: on the iPhone by invitation, on Android as a download, on Linux from our signed repository.");
+    expect(within(await soon()).getByRole("link", { name: /^See how.* Android phone$/ })).toHaveAttribute("href", "/vpn#android");
+    const today = renderToStaticMarkup(<TodayPage />);
+    expect(today).toContain("The VPN on your iPhone, Android phone and Linux");
+    expect(today).toContain("The VPN on an Android phone and Linux is open for everybody, the rest is by invitation.");
+    expect(onTheFront()).toBe("VPN Runs today");
+  });
+
+  it("stands beside those for the Mac and Windows, and then nobody is told to wait for one", async () => {
+    vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", PKG);
+    vi.stubEnv("IOGRID_WINDOWS_VPN_DOWNLOAD_URL", MSI);
+    vi.stubEnv("IOGRID_ANDROID_VPN_DOWNLOAD_URL", APK);
+    const page = await open(IPAD);
+    expect(hero(page)).toHaveTextContent("For the Mac, Windows, Android and Linux, and for the iPhone by invitation.");
+    expect(page).toHaveTextContent("use it on the iPhone, the Mac, Windows, Android and Linux with one code.");
+    expect(part(page, "devices")).not.toHaveTextContent("Coming.");
+    expect(generateMetadata().description).toContain("on the iPhone by invitation, on the Mac, on Windows and on Android as a download, on Linux");
+    const today = renderToStaticMarkup(<TodayPage />);
+    expect(today).toContain("The VPN on your iPhone, Mac, Windows PC, Android phone and Linux");
+    expect(today).toContain("The VPN on a Mac, Windows, an Android phone and Linux is open for everybody");
+    for (const list of [today, await llms().text(), JSON.stringify(sitemap())]) {
+      expect(list).not.toContain("/soon/vpn");
+      expect(list).toContain("/soon/gpu");
+    }
+    await expect(SoonPage({ params: Promise.resolve({ what: "vpn" }) })).rejects.toMatchObject({ digest: expect.stringMatching(/^NEXT_REDIRECT;.*;\/vpn;/) });
+  });
+
+  it("goes to what the phone asks after the click", async () => {
+    vi.stubEnv("IOGRID_ANDROID_VPN_DOWNLOAD_URL", APK);
+    const page = await open(ANDROID);
+    for (const link of within(page).getAllByRole("link", { name: "Download for Android" })) {
+      window.addEventListener("click", (e) => e.preventDefault(), { once: true });
+      fireEvent.click(link);
+      expect(within(part(page, "android")).getByRole("heading", { level: 2 })).toHaveFocus();
+    }
+  });
+
+  it("asks for what the page says", () => {
+    expect(readFileSync(path.join(process.cwd(), "../mobile/android/app/build.gradle.kts"), "utf8")).toContain("minSdk = 29");
   });
 });
 
@@ -153,7 +227,7 @@ describe("the package for Windows", () => {
     const soon = renderToStaticMarkup(await SoonPage({ params: Promise.resolve({ what: "vpn" }) }));
     expect(soon).not.toContain("Windows has it");
     expect(renderToStaticMarkup(<HelpPage />)).toContain("the list in the menu of a Mac. On Linux,");
-    for (const text of [soon, renderToStaticMarkup(<TodayPage />), await llms().text()]) expect(text).toContain("Go online from another country on Windows and Android too.");
+    for (const text of [soon, renderToStaticMarkup(<TodayPage />), await llms().text()]) expect(text).toContain(`Go online from another country on ${pkg ? "" : "the Mac, "}Windows and Android too.`);
   });
 
   it("is on all of them once there is one, and nobody is told that it is coming", async () => {
@@ -238,10 +312,12 @@ describe("the first button", () => {
   it.each([
     ["a Mac", MAC, "Download for Mac", PKG, "macOS 13 or later, with an Apple or an Intel chip."],
     ["an iPhone", IPHONE, "Ask for an invitation", "/ask?for=vpn", "For the iPhone, by invitation today."],
+    ["an Android phone", ANDROID, "Download for Android", APK, "Android 10 or later."],
     ["Linux", LINUX, "Get it for Linux", "#linux", "For Debian, Ubuntu, Fedora, and Red Hat with its family."],
-    ["Windows", WINDOWS, "See your device", "#devices", "For the Mac and Linux, and for the iPhone by invitation."],
+    ["Windows", WINDOWS, "See your device", "#devices", "For the Mac, Android and Linux, and for the iPhone by invitation."],
   ])("is that of %s, in the page that the server sends and after it", async (_, device, word, href, note) => {
     vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", PKG);
+    vi.stubEnv("IOGRID_ANDROID_VPN_DOWNLOAD_URL", APK);
     for (const page of [await fromTheServer(device), await open(device)]) {
       expect(first(page)).toHaveTextContent(word);
       expect(first(page)).toHaveAttribute("href", href);
@@ -369,6 +445,24 @@ it("the terms know the VPN, and lead to who sees what", () => {
   expect(vpn).toHaveTextContent("The Acceptable Use Policy below holds for the VPN too.");
   expect(within(vpn).getByRole("link", { name: "who sees what" })).toHaveAttribute("href", "/vpn#who-sees-what");
   expect(container).toHaveTextContent("Last updated 2027-01-01.");
+});
+
+// The same switch as in vpn-svc (docs/adr/0033): none of them promises a home, and none forgets it once there are some.
+it.each([
+  ["", /Later there are also homes of people/, /If you choose a home|also has homes/],
+  ["on", /A home belongs|if you choose a home/i, /data center today|Today they are|Later there are/],
+])("say whose the computers are, with VPN_HOMES %j", async (homes, says, never) => {
+  vi.stubEnv("VPN_HOMES", homes);
+  const texts = [
+    (await open()).textContent,
+    render(<PrivacyPage />).container.textContent,
+    render(<EulaPage />).container.textContent,
+    render(<AppPrivacyPage />).container.textContent,
+  ];
+  for (const text of texts) {
+    expect(text).toMatch(says);
+    expect(text).not.toMatch(never);
+  }
 });
 
 it("the privacy notice has the same facts, and says who looks up the names", () => {

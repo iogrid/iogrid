@@ -33,8 +33,10 @@ type world struct {
 	hub *Hub
 	url string
 
-	// address is where the lines come from that are opened now. "": from this computer.
+	// address is where the lines come from that are opened now, as our edge writes it down behind what a caller says.
 	address string
+	// says is what the caller writes there himself, with a comma behind it.
+	says string
 
 	mu        sync.Mutex
 	computers map[string]ownhome.Computer
@@ -43,7 +45,7 @@ type world struct {
 // Every credential "home:<id>:<account>" is a computer of that account, in Germany until it moves.
 func newWorld(t *testing.T, store Store, change func(*Config)) *world {
 	t.Helper()
-	w := &world{t: t, computers: map[string]ownhome.Computer{}}
+	w := &world{t: t, address: "203.0.113.1", computers: map[string]ownhome.Computer{}}
 	cfg := Config{Store: store, ServiceToken: token, NotOfferedIn: ownhome.NotOffered}
 	cfg.Home = func(_ context.Context, credential string) (string, error) {
 		parts := strings.Split(credential, ":")
@@ -85,6 +87,7 @@ func (w *world) call(method, path, bearer string, body any) (int, map[string]any
 	w.t.Helper()
 	b, _ := json.Marshal(body)
 	req, _ := http.NewRequest(method, w.url+path, bytes.NewReader(b))
+	req.Header.Set("X-Forwarded-For", w.address)
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
@@ -123,7 +126,8 @@ type end struct {
 func (w *world) end(credential, hello string) *end {
 	w.t.Helper()
 	ws, _, err := websocket.Dial(w.t.Context(), w.url+"/v1/vpn/way", &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + credential}, "X-Real-Ip": {w.address}}, Subprotocols: []string{protocol}})
+		HTTPHeader:   http.Header{"Authorization": {"Bearer " + credential}, "X-Forwarded-For": {w.says + w.address}, "X-Real-Ip": {w.says}},
+		Subprotocols: []string{protocol}})
 	if err != nil {
 		w.t.Fatal(err)
 	}

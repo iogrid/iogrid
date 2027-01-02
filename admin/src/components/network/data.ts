@@ -81,6 +81,8 @@ export type Act = { id: number; at: string; by: string; who?: string; act: strin
 export type Standing = Record<string, unknown>;
 export type VpnDay = { day: string; region: string; connections: number; customers: number; bytes_in: number; bytes_out: number };
 export type Refusal = { day: string; region: string; why: string; times: number };
+/** A network that has brought very many new numbers (vpn-svc, new_numbers.go). A network has its address. */
+export type UsedUp = { of: "network" | "unknown" | "month"; network?: string; came: number; turned_away: number; since: string; last: string };
 export type WorkDay = { day: string; kind: string; orders: number; failed: number; customers: number; seconds: number };
 
 /** How those of one kind ended that customers asked for in a time, and what misses the goal (coordinator/shared/goal). */
@@ -143,6 +145,8 @@ export const useVpnDays = () => useLook(() => read<{ days: VpnDay[]; refusals?: 
 export const useWorkDays = () => useLook(() => read<{ days: WorkDay[] }>("/api/v1/admin/work/days?days=30"), 300_000);
 export const useAccounts = () => useLook(() => read<{ accounts: Account[]; more: boolean }>("/api/v1/admin/people/accounts"), NEVER);
 export const useActs = () => useLook(() => read<{ acts: Act[]; more: boolean }>("/api/v1/admin/acts"), NEVER);
+
+export const useUsedUp = () => useLook(() => read<{ networks: UsedUp[]; more: boolean }>("/api/v1/admin/network/used-up"), NEVER);
 
 const asked = (of: Record<string, string | undefined>) => {
   const q = new URLSearchParams(Object.entries(of).filter((e): e is [string, string] => !!e[1])).toString();

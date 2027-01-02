@@ -68,21 +68,31 @@ func (m *mac) card() (card, error) {
 	if err != nil {
 		return card{}, err
 	}
+	var second card
 	for _, one := range all {
 		r, ok := one.(*route.RouteMessage)
-		// The default route of the whole system. Each card may have one of its own too, for those who ask for the card.
-		if !ok || r.Flags&unix.RTF_UP == 0 || r.Flags&unix.RTF_IFSCOPE != 0 || !isDefault(r.Addrs) {
+		if !ok || r.Flags&unix.RTF_UP == 0 || !isDefault(r.Addrs) {
 			continue
 		}
 		i, err := net.InterfaceByIndex(r.Index)
 		if err != nil {
-			return card{}, err
+			continue // it has gone this moment
 		}
 		c := card{name: i.Name, index: i.Index}
 		if router, ok := r.Addrs[unix.RTAX_GATEWAY].(*route.Inet4Addr); ok && r.Flags&unix.RTF_GATEWAY != 0 {
 			c.router = netip.AddrFrom4(router.IP)
 		}
-		return c, nil
+		// The default route of the whole system. Each card may have one of its own too, for those who ask for the card. In a
+		// hotel there may be no other until the person has signed in, and without it nobody would ask for the page.
+		if r.Flags&unix.RTF_IFSCOPE == 0 {
+			return c, nil
+		}
+		if second == (card{}) && c.router.IsValid() && isCard(*i) {
+			second = c
+		}
+	}
+	if second != (card{}) {
+		return second, nil
 	}
 	return card{}, errNoCard
 }
@@ -221,13 +231,15 @@ func (m *mac) holds(r routes) bool {
 	return err == nil && stands == m.stood
 }
 
-// cards are all that this computer has, also those that nobody uses now: one that comes up later is closed already. A tunnel
-// of somebody else is none of them (feth is how some of those look).
+// cards are all that this computer has, also those that nobody uses now: one that comes up later is closed already.
 func cards() ([]net.Interface, error) {
 	all, err := net.Interfaces()
-	return slices.DeleteFunc(all, func(i net.Interface) bool {
-		return i.Flags&net.FlagBroadcast == 0 || strings.HasPrefix(i.Name, "feth")
-	}), err
+	return slices.DeleteFunc(all, func(i net.Interface) bool { return !isCard(i) }), err
+}
+
+// isCard: a tunnel of somebody else is none (feth is how some of those look).
+func isCard(i net.Interface) bool {
+	return i.Flags&net.FlagBroadcast != 0 && !strings.HasPrefix(i.Name, "feth")
 }
 
 // leads: what leaves this computer goes into the tunnel, and nobody else has a way for some of it.
@@ -305,6 +317,9 @@ func rulesFor(r routes, cards []net.Interface) (string, error) {
 	}
 	var rules strings.Builder
 	fmt.Fprintf(&rules, "table <local> const { %s }\n", strings.Join(local, " "))
+	// A large packet of a game or a call comes in pieces. They are joined before the rules look at them: a piece alone does not
+	// show that it is an answer, and would stay outside.
+	fmt.Fprintf(&rules, "scrub in on %s all fragment reassemble\n", r.tunnel)
 	if u, err := user.Lookup(provider); err == nil {
 		id, err := strconv.ParseUint(u.Uid, 10, 32)
 		if err != nil {
@@ -492,6 +507,36 @@ func (m *mac) release() error {
 		return err
 	}
 	m.isLeft = false
+	return nil
+}
+
+// shut: a program that hears nothing tries again. One that hears that there is no way tells the person.
+func (m *mac) shut() (string, error) {
+	rules := strings.ReplaceAll(m.rules, "block return", "block drop")
+	if err := m.put(rules); err != nil {
+		return "", err
+	}
+	unlead(m.led)
+	m.led = ""
+	if m.names != nil {
+		m.names.end()
+		m.names = nil
+	}
+	return rules, nil
+}
+
+func (m *mac) stay(rules string) error {
+	token, err := os.ReadFile(m.left)
+	if err == nil {
+		_, err = strconv.ParseUint(string(token), 10, 64)
+	}
+	if err == nil {
+		m.token = string(token)
+		err = m.put(rules)
+	}
+	if err != nil {
+		return errors.Join(err, m.release())
+	}
 	return nil
 }
 

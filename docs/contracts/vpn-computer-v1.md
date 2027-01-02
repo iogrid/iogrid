@@ -63,6 +63,8 @@ Every field is always there.
 
 **The log** is for the system alone, and as a file at most 256 KB long. It says when the VPN went on and off and what went wrong, and never which place it was.
 
+**On a Mac a new version comes by itself** ([ADR 0035](../adr/0035-the-vpn-takes-its-next-version-itself.md)). While the service changes hands, for a few seconds, a connection ends and nobody may answer: try again after a second. A VPN that was on is `connecting` with a `since` until the new version has it on again, and nothing leaves the computer past it. `version` says which one runs. The version before asks the new one for its status, over this socket, and takes its place back when it does not hear the right `version` and a `state` that fits. So no later version may change the place of the socket, that line or these two fields.
+
 ## The codes
 
 The words are those of the iPhone app; `iogrid-vpn` says the same.
@@ -75,6 +77,7 @@ The words are those of the iPhone app; `iogrid-vpn` says the same.
 | `stopped` | We have stopped your VPN. Questions? Write to support@iogrid.org. |
 | `offline` | You are offline. Look at your network, then try again. |
 | `service_down` | ioGrid does not answer. Try again in a minute. |
+| `many_new` | Many are joining right now. Try again in a few minutes, or from another network. |
 | `no_way_beside` | The VPN cannot protect this computer. Another VPN or a firewall is in the way. Switch it off, then try again. |
 | `sign_in` | This network wants you to sign in first. You are not protected until then. After that the VPN goes on by itself. |
 | `other_person` | Another person has sat down at this computer, so the VPN has gone off. Switch it on if you want it. |
@@ -85,6 +88,8 @@ The words are those of the iPhone app; `iogrid-vpn` says the same.
 | `month_over` | The paid month is over. The next one counts here too, once it is paid. If it has a new code, enter that one. |
 | `taken_off` | This computer was taken off the month. To bring it back, enter the code again. |
 | `broken` | That did not work. Try once more. If it stays so, restart the computer. |
+
+`many_new` is the 503 `too_many_new` of our server ([the contract of the month](./vpn-month-v1.md)). Until a service knows it, it says `service_down`.
 
 As `error` come `not_allowed` and `not_understood`, after `places` also `offline`, `service_down` and `broken`, and after `month` and `month-off` these three and those of a month. A program that does not know a code treats it as `broken`.
 

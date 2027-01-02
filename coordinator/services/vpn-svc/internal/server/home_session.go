@@ -18,6 +18,7 @@ import (
 	pb "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/vpn/v1"
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/way"
+	"github.com/iogrid/iogrid/coordinator/shared/server"
 )
 
 const pathHomeSession = "/v1/vpn/sessions/home"
@@ -28,6 +29,10 @@ type Homes struct {
 	Pick func(ctx context.Context, session, country string) (way.Place, error)
 	// Add writes the session down with what lets the device in, and returns how many of its earlier ones it has ended.
 	Add func(ctx context.Context, session *store.Session, homeKey string, publicKey, secretHash []byte) (int, error)
+	// Over ends the way of guests whose sessions are over, at the homes and at once.
+	Over func(sessions []string)
+	// Countries are those in which one is free now. An app shows a place "Home" for each.
+	Countries func() []string
 }
 
 // homeSession answers POST /v1/vpn/sessions/home. It asks for the same as sessions/mobile and lets the same customers in.
@@ -110,5 +115,7 @@ func (h homeSession) Handle(w http.ResponseWriter, r *http.Request) {
 		"region":      home.Country,
 		"expires_at":  expiresAt.UTC().Format(time.RFC3339),
 		"quota_state": quota.String(),
+		// As for sessions/mobile: a website has to see another one before the app says "Protected".
+		"your_address": server.ClientIP(r.Header, r.RemoteAddr),
 	})
 }

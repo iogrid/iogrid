@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -21,8 +22,8 @@ import (
 
 // untraced are the beginnings of the paths of the direct way. A trace of them would tell from which internet address
 // somebody uses their VPN, when and for how long, and whose devices are looked at. Those of a paid month would stand
-// beside the trace of its payment, from the same address.
-var untraced = []string{"/v1/vpn/months", "/v1/vpn/sessions/home", "/v1/vpn/customers/", "/v1/vpn/way", "/v1/vpn/devices", "/internal/v1/vpn/accounts/"}
+// beside the trace of its payment, from the same address. And nothing says from where somebody had his number deleted.
+var untraced = []string{"/v1/vpn/months", "/v1/vpn/sessions/home", "/v1/vpn/customers/", "/v1/vpn/forget", "/v1/vpn/way", "/v1/vpn/devices", "/internal/v1/vpn/accounts/"}
 
 // buildDirect returns the routes for the direct way between a person's own devices and their own computer
 // (docs/contracts/vpn-way-v1.md). While it is off, only the one is there that forgets a person who leaves.
@@ -32,6 +33,7 @@ var untraced = []string{"/v1/vpn/months", "/v1/vpn/sessions/home", "/v1/vpn/cust
 //
 //	VPN_DIRECT           on or off (default)
 //	VPN_HOMES            on or off (default); only together with VPN_DIRECT
+//	VPN_HOMES_OF         the accounts whose computers may be such a home, with commas; all: everybody's; empty: nobody's
 //	VPN_DIRECT_STUN      host:port with commas: the servers that tell an end its address outside. Two of them, on
 //	                     different addresses, else nobody sees what kind of router it is
 //	VPN_NOT_OFFERED_IN   countries, with commas, in place of the list in shared/ownhome
@@ -50,6 +52,10 @@ func buildDirect(pool *pgxpool.Pool, serviceToken string, computers *provideraut
 	if shared != "" && shared != "off" && shared != "on" {
 		return nil, nil, fmt.Errorf("VPN_HOMES=%q is neither on nor off", shared)
 	}
+	hosts, err := accounts(os.Getenv("VPN_HOMES_OF"))
+	if err != nil {
+		return nil, nil, fmt.Errorf("VPN_HOMES_OF: %w", err)
+	}
 	switch v := os.Getenv("VPN_DIRECT"); {
 	case v != "on" && shared == "on":
 		return nil, nil, errors.New("VPN_HOMES is on: VPN_DIRECT must be on as well")
@@ -65,20 +71,41 @@ func buildDirect(pool *pgxpool.Pool, serviceToken string, computers *provideraut
 		}
 		cfg.Metrics = prometheus.DefaultRegisterer
 		if shared == "on" {
-			cfg.Guests, cfg.Held, cfg.Uplink = way.Postgres{Pool: pool}, computers.HeldNow, computers.Uplink
+			cfg.Guests, cfg.Hosts, cfg.Held, cfg.Uplink = way.Postgres{Pool: pool}, hosts, computers.HeldNow, computers.Uplink
+			if len(hosts) == 0 {
+				logger.Warn("VPN_HOMES is on and VPN_HOMES_OF is empty: no computer can be a home for others")
+			}
 			cfg.Visit = way.VisitWebsite
 		}
 		hub := way.New(cfg)
 		if shared == "on" {
-			homes = &server.Homes{Pick: hub.Pick, Add: func(ctx context.Context, s *store.Session, homeKey string, publicKey, secretHash []byte) (int, error) {
+			homes = &server.Homes{Pick: hub.Pick, Countries: hub.Countries, Add: func(ctx context.Context, s *store.Session, homeKey string, publicKey, secretHash []byte) (int, error) {
 				ended, err := store.AddGuest(ctx, pool, s, homeKey, publicKey, secretHash)
 				hub.GuestsOver(ended)
 				return len(ended), err
-			}}
+			}, Over: hub.GuestsOver}
 		}
 		return hub.Mount, homes, nil
 	case pool == nil:
 		cfg.Store = way.Nothing{} // nothing was ever kept, and whoever leaves us hears just that
 	}
 	return way.New(cfg).MountOff, nil, nil
+}
+
+// accounts reads ids with commas between them, or the one word for everybody.
+func accounts(list string) (all []string, err error) {
+	for one := range strings.SplitSeq(list, ",") {
+		switch one = strings.TrimSpace(one); one {
+		case "":
+		case way.Everybody:
+			all = append(all, one)
+		default:
+			id, err := uuid.Parse(one)
+			if err != nil {
+				return nil, fmt.Errorf("%q is no account, and not %q", one, way.Everybody)
+			}
+			all = append(all, id.String())
+		}
+	}
+	return all, nil
 }

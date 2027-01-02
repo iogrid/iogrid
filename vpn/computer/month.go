@@ -44,7 +44,7 @@ var kind = strings.Replace(runtime.GOOS, "darwin", "mac", 1)
 // month is what our server answers to a code.
 type month struct {
 	plan
-	// Complete: nothing more is paid with this code.
+	// Complete: nothing more is paid with this code. False while our server could not find that out.
 	Complete bool     `json:"complete"`
 	Devices  []Device `json:"devices"`
 }
@@ -57,6 +57,9 @@ func (m month) reason() Problem {
 	}
 	return ""
 }
+
+// isUnclear: it has ended, and our server could not find out whether the next one is paid.
+func (m month) isUnclear() bool { return len(m.Devices) == 0 && !m.Complete }
 
 // month gives this computer a place on a paid month, and on those that follow. The same question again changes nothing.
 // back: a person has entered the code, so the computer comes back if it was taken off.
@@ -139,6 +142,9 @@ func (e *Engine) useMonth(ctx context.Context, typed string) (Status, error) {
 	}
 	if err != nil {
 		return Status{}, err
+	}
+	if m.isUnclear() {
+		return Status{}, ServiceDown
 	}
 	isOver := len(m.Devices) == 0
 	if isOver && m.until() != "" {
@@ -240,11 +246,16 @@ func (e *Engine) look(ctx context.Context) {
 
 // join asks with every code. It needs asking.
 func (e *Engine) join(ctx context.Context) {
+	isClear := true
 	for i, code := range e.codes() {
 		if code == "" {
 			continue
 		}
 		m, err := e.ours.month(ctx, e.memory.who, code, false)
+		if err == nil && m.isUnclear() {
+			isClear = false // everything stays, and it asks again
+			continue
+		}
 		why := problem(err)
 		switch {
 		case err == nil, why == TakenOff, why == MonthFull, why == MonthWornOut, why == NoMonth:
@@ -268,7 +279,9 @@ func (e *Engine) join(ctx context.Context) {
 		}
 		e.mu.Unlock()
 	}
-	e.joined = time.Now()
+	if isClear {
+		e.joined = time.Now()
+	}
 }
 
 // isPaidAfterAll asks with the codes when the free amount is used up. Whoever asks already may take long, and the loop

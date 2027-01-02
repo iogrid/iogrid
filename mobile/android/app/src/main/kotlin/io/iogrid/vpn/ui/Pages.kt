@@ -60,8 +60,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -70,6 +70,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -230,7 +231,11 @@ fun MonthPage(pass: Pass, close: () -> Unit) = Page(stringResource(R.string.your
                 trouble = refusal.why.words
                 devices = refusal.devices
             } catch (error: Trouble) {
-                trouble = if (error.problem == Problem.SERVICE_DOWN) R.string.nothing_lost else error.problem.title
+                trouble = when (error.problem) {
+                    Problem.SERVICE_DOWN -> R.string.nothing_lost
+                    Problem.MANY_NEW -> R.string.many_new_advice
+                    else -> error.problem.title
+                }
             } finally {
                 isBusy = false
             }
@@ -332,6 +337,7 @@ fun ProtectionPage(choices: Choices, chosen: Chosen, close: () -> Unit) {
                 Value(stringResource(R.string.version), BuildConfig.VERSION_NAME)
             }
             Note(stringResource(R.string.number_note))
+            Links(Modifier.padding(horizontal = 24.dp))
         }
     }
 }
@@ -339,6 +345,20 @@ fun ProtectionPage(choices: Choices, chosen: Chosen, close: () -> Unit) {
 private val BLOCKS = listOf(
     Shield.OFF to R.string.block_nothing, Shield.ADS to R.string.block_ads, Shield.THREATS to R.string.block_threats, Shield.FAMILY to R.string.block_family,
 )
+
+/** Both belong to the website, which has them for people without the app too. The address of neither says whose phone this is. */
+@Composable
+private fun Links(modifier: Modifier = Modifier) {
+    val browser = LocalUriHandler.current
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+        for ((text, address) in LINKS) Way(stringResource(text)) {
+            // A phone without a browser opens nothing, and says so with an error.
+            runCatching { browser.openUri(address) }
+        }
+    }
+}
+
+private val LINKS = listOf(R.string.privacy to "https://iogrid.org/legal/mobile-privacy", R.string.delete_number to "https://iogrid.org/vpn/delete")
 
 /** The number is the key of this phone at our server. */
 @Composable
@@ -434,19 +454,24 @@ private fun Check(isGood: Boolean, text: String) {
 /** What one reads before the first time. The globe turns above it. */
 @Composable
 fun Welcome(start: () -> Unit, free: (Free) -> Unit) {
-    val shade = Brush.verticalGradient(0.3f to Look.night.copy(alpha = 0f), 0.52f to Look.night.copy(alpha = 0.92f), 0.62f to Look.night)
+    val shade = Brush.verticalGradient(0.2f to Look.night.copy(alpha = 0f), 0.4f to Look.night.copy(alpha = 0.92f), 0.5f to Look.night)
     Column(Modifier.fillMaxSize().background(shade).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.fillMaxWidth().weight(1f).heightIn(min = 120.dp).onGloballyPositioned { it.boundsInRoot().let { b -> free(Free(b.left, b.top, b.right, maxOf(b.bottom, b.top + 1))) } })
-        Column(Modifier.widthIn(max = 520.dp).weight(1.35f, fill = false).verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            Text(stringResource(R.string.welcome_title), Modifier.semantics { heading() }, fontSize = 42.sp, lineHeight = 46.sp, fontWeight = FontWeight.Bold)
-            Text(stringResource(R.string.welcome_text), color = Look.soft, fontSize = 19.sp, lineHeight = 26.sp)
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(
+            Modifier.widthIn(max = 520.dp).weight(2.2f, fill = false).verticalScroll(rememberScrollState()).padding(start = 24.dp, top = 24.dp, end = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Text(stringResource(R.string.welcome_title), Modifier.fillMaxWidth().semantics { heading() }, fontSize = 42.sp, lineHeight = 46.sp, fontWeight = FontWeight.Bold)
+            Text(stringResource(R.string.welcome_text), Modifier.fillMaxWidth(), color = Look.soft, fontSize = 19.sp, lineHeight = 26.sp)
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Promise(R.drawable.ic_person_off, stringResource(R.string.welcome_no_name))
                 Promise(R.drawable.ic_redeem, stringResource(R.string.welcome_free))
                 Promise(R.drawable.ic_visibility_off, stringResource(R.string.welcome_no_list))
             }
-            MainButton(stringResource(R.string.start), Modifier.padding(top = 8.dp), onClick = start)
-            Text(stringResource(R.string.welcome_note), Modifier.fillMaxWidth(), color = Look.soft, fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
+            Text(stringResource(R.string.we_get), Modifier.fillMaxWidth(), color = Look.soft, fontSize = 13.sp, lineHeight = 18.sp)
+            MainButton(stringResource(R.string.start), onClick = start)
+            Text(stringResource(R.string.welcome_note), color = Look.soft, fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
+            Links()
         }
     }
 }

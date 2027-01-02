@@ -51,6 +51,11 @@ func Install() error {
 	if err != nil {
 		return err
 	}
+	// A version that has come by itself may just be taking over. Whatever somebody installs is the one that counts.
+	u := newUpdates(Folder)
+	if err := u.remove(u.folder); err != nil {
+		return err
+	}
 	if self != program {
 		if err := copyTo(program, self); err != nil {
 			return err
@@ -98,7 +103,8 @@ func Uninstall(forget bool) error {
 		// on trying.
 		return errors.Join(errors.New("the network is not as it was yet, so the VPN stays on this computer, switched off; try again"), err, switchedOff(Folder), start())
 	}
-	err := errors.Join(removed(plist), removed(command), removed(program), removed(Socket), removed(journal))
+	u := newUpdates(Folder)
+	err := errors.Join(removed(plist), removed(command), removed(program), removed(Socket), removed(journal), u.remove(u.folder))
 	if forget {
 		return errors.Join(err, os.RemoveAll(Folder))
 	}

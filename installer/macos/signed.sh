@@ -115,6 +115,15 @@ make_order() {
     git -C "$SOURCE" archive HEAD installer | tar -xf - -C "$OUT/release"
 }
 
+knows_us() { LC_ALL=C grep -aqF "$TEAM" "$work/sent/$1" || fail "$1 was built without our number at Apple"; }
+
+# The VPN takes a list only with our signature (docs/adr/0035). A version without the key reaches every Mac as any other
+# one does, and is the last one that they ever take.
+knows_our_key() {
+    [[ "${UPDATE_KEY:-}" =~ ^[A-Za-z0-9+/]{43}=$ ]] || fail "the variable UPDATE_KEY of the repository is no key"
+    LC_ALL=C grep -aqF "$UPDATE_KEY" "$work/sent/$1" || fail "$1 was built without the key of our updates"
+}
+
 make_package() {
     local order=${here%/macos}
     local its=$order/release/installer/macos one
@@ -131,7 +140,7 @@ make_package() {
     "$work/mac/iogridd" version | grep -F "iogridd $version " || fail "the program is of another version"
     # Else no Mac that has this version ever gets the next one by itself. The whole file: strings looks only at the half
     # for the Mac that it runs on, and in the one for Intel the compiler has put the number into an instruction.
-    LC_ALL=C grep -aqF "$TEAM" "$work/sent/iogridd" || fail "the program was built without our number at Apple"
+    knows_us iogridd
     mkdir -p "$its/dist"
     cp "$order/Mac-signed.tar.gz" "$its/dist/Mac.tar.gz"
     if [ "$package" = iogrid ]; then
@@ -140,6 +149,8 @@ make_package() {
         check_program "$work/mac/io.iogrid.vpn" io.iogrid.vpn
         one=$("$work/mac/io.iogrid.vpn" version)
         [ "$one" = "$version" ] || fail "the program of the VPN is of another version: $one"
+        knows_us io.iogrid.vpn
+        knows_our_key io.iogrid.vpn
         its=$its/vpn
         mkdir -p "$its/dist"
         cp "$order/VPN-signed.tar.gz" "$its/dist/VPN.tar.gz"

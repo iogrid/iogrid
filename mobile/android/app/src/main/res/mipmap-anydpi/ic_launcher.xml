@@ -2,10 +2,17 @@
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/night" />
     <foreground>
-        <!-- Every launcher shows the middle 72 of 108. -->
-        <inset
-            android:drawable="@drawable/earth"
-            android:inset="14%" />
+        <!-- Every launcher shows the middle 72 of 108. The picture has more points than that, for large screens, and Android hands
+             the icon on in the size that it names: the installer of Android 14 falls when it is the picture's own. -->
+        <inset android:inset="14%">
+            <layer-list>
+                <item
+                    android:width="78dp"
+                    android:height="78dp"
+                    android:drawable="@drawable/earth"
+                    android:gravity="fill" />
+            </layer-list>
+        </inset>
     </foreground>
     <monochrome>
         <inset

@@ -702,7 +702,7 @@ SELECT count(*) FROM users u WHERE deleted_at IS NOT NULL
 - **Which computer it was, and who used it:** the page of the report shows the computers that had the address from an hour before to an hour after, and who was connected or had something running there. When more than one customer was there, nobody can say which of them it was: ioGrid does not keep what anybody visits, nor which connection had which port. After a month it does not know the customer of a VPN connection any more, nor which computer had an address that it no longer has. Addresses are written down since the version with migration 0019 of `providers-svc`; of the time before only the last one of each computer is known. When a proxy connection ended is written down since the version with migration 0014 of `workloads-svc`; for a time before that the page says that somebody can be missing.
 - **What can be done:** the computer gets nothing new, or the balance of the customer is stopped, or their VPN. The first two end nothing that runs. A VPN that is stopped ends within two minutes, and they get no new connection, with the free share or a paid month alike. All three are let go on where they always are: on the page of the computer, on the page of the customer under `Network`, and on the page of the person under `People`, where the VPN is stopped by each number that they have. Whoever is stopped can read the reason, so never write there who told us.
 - **Whom the stop of a VPN hits:** the person, where the person is known. The console stops their account and every workspace that they own, and says so before the click; whoever else works in these workspaces has no VPN there either, and reads only that it is stopped, not why. `vpn-svc` also refuses each key that a stopped person has made, for whatever workspace, so a new workspace or one of somebody else gets nobody round it. What still gets round it: a new account; another phone, or the app without the account, because there a customer is only the number of a phone; a key of which nobody knows who made it. A connection that they have opened with their key for the workspace of somebody else goes on until it connects anew. What goes over a computer of their own at home goes on always. When the console says that the account is not on its page, search for the address under `People` first and stop the VPN there.
-- **Who stopped a VPN, when, why, and who let it go on** stays in `vpn_stops` of `vpn-svc` and stands on the page of the customer and of the person, also after it was let go on. A version of `vpn-svc` from before this table does not know the stops: after a roll-back to one, everybody who was stopped can connect, and nothing says so.
+- **Who stopped a VPN, when, why, and who let it go on** stays in `vpn_stops` of `vpn-svc` and stands on the page of the customer and of the person, also after it was let go on; the number of a phone goes from it 31 days after that. What administrators did, and whom a report of misuse had stopped, goes after a year. A version of `vpn-svc` from before this table does not know the stops: after a roll-back to one, everybody who was stopped can connect, and nothing says so.
 - **An order of a court or of the police** is a matter for a lawyer before anything is answered.
 - **Who told us** is forgotten 90 days after the end of the report, with their words, the exit and our notes. When they ask for it earlier: "Forget who told us" on the page of the report. With an account it also goes with the account.
 
@@ -1256,10 +1256,12 @@ What it is for and why: [`adr/0003-ios-build-delivery.md`](./adr/0003-ios-build-
 | `IOGRID_INSTALL_APP_URL` | web | Where one gets the app that opens an install link, an `https` address without a login. While it is empty the page behind a link says that this app is not out yet. Default empty. |
 | `IOGRID_PROGRAM_HAS_SWITCHES` | web | `true` once `https://releases.iogrid.org/latest/` has version 0.1.7 of the program or a newer one, and not before: the pages and the terms for owners then say that the connection of a machine carries nobody's traffic until its owner switches that on, and "Your machines" asks owners of an older program to update once. Default empty: they say what is so without that switch (`web/src/content/before-switches.ts`). Set it before `IOGRID_MAC_DOWNLOAD_URL`. |
 | `VPN_HOMES` | vpn-svc, web | `on`: people at the VPN go out through the homes of owners who share their internet ([ADR 0033](adr/0033-a-home-is-a-place-of-the-vpn.md)). Only together with `VPN_DIRECT=on`, or vpn-svc does not start. Both read it from `vpn-svc-config`. After a change restart `vpn-svc` and then `web`: only while it is on does the website speak of guests in a home, and the terms for owners have the text about them. Default `off`. |
+| `VPN_HOMES_OF` | vpn-svc | Whose computers may be such a home while it is tried out: ids of accounts with commas, or `all` for everybody's. Default empty: nobody's, and the log says so when `VPN_HOMES` is on. To everybody else the website says "Not open yet", and what they say yes to in the terminal waits until their account is on the list. Something else than an id stops the start. After a change restart `vpn-svc`: whoever is not on the list any more loses their guests with that. |
 | `IOGRID_MAC_DOWNLOAD_URL` | web | The installer for a Mac that `/macs/new/get` and `/install` offer, an `https` address without a login: `https://releases.iogrid.org/latest/iogrid.pkg`. Set it only after `mac-release.yml` has published a package with Apple's signature ([ADR 0011](adr/0011-a-mac-joins-without-the-terminal.md)): macOS refuses any other. Default empty: only the command. |
 | `IOGRID_MAC_VPN_DOWNLOAD_URL` | web | The package with the VPN alone that `/vpn` offers for a Mac, an `https` address without a login: `https://releases.iogrid.org/latest/iogrid-vpn.pkg`. Set it only after `mac-release.yml` has published `iogrid-vpn.pkg` with Apple's signature and the address answers. Default empty: `/vpn` says that the Mac is coming, and nothing links to a file. |
 | `IOGRID_WINDOWS_VPN_DOWNLOAD_URL` | web | The same for a PC with Windows: `https://releases.iogrid.org/latest/iogrid-vpn-windows-x64.msi`. Set it only after a release has published that file, its sign beside the clock takes the code of a month, and the address answers. Then `/vpn` offers it, `/today`, `/install`, `/help` and `/soon/vpn` name Windows, and `/balance/vpn` says that a month works there. Default empty: all of them say that Windows is coming. |
 | `IOGRID_LINUX_VPN_HAS_SIGN` | web | `true` once the package `iogrid-vpn` of our repositories for apt and dnf brings the panel and the sign beside the clock, and not before: then `/vpn` shows the panel and says how it is opened, and `/balance/vpn` where the code of a month goes in it. Default empty: on Linux the VPN is a command. |
+| `IOGRID_ANDROID_VPN_DOWNLOAD_URL` | web | The app that `/vpn` offers for Android without a store, an `https` address without a login: `https://releases.iogrid.org/latest/iogrid-vpn.apk`. Set it only after a package with the app's own key lies there and the address answers ([mobile/android/RELEASE.md](../mobile/android/RELEASE.md)). Then `/vpn` offers it, `/today` and `/soon/vpn` name Android, and `/balance/vpn` says that a month works there. Default empty: all of them say that Android is coming. Once the Mac, Windows and Android each have an address, nothing is left to wait for, and `/soon/vpn` leads to `/vpn`. |
 | `IOGRID_CONTAINER_FOLDER_URL` | web | The folder with the images for Docker and Podman that `/install` offers under Linux, an `https` address without a login: `https://releases.iogrid.org/latest/`. Set it only after a release has `iogrid-container-amd64.tar.gz` and `iogrid-container-arm64.tar.gz` ([ADR 0034](adr/0034-iogrid-as-a-container.md)) and both addresses answer. Default empty: `/install` does not speak of containers. |
 | `IOGRID_VPN_CONTAINER_FOLDER_URL` | web | The same for the images with the VPN alone, which `/vpn` offers for some of the containers of a server: `https://releases.iogrid.org/latest/`. Set it only after a release has `iogrid-vpn-container-amd64.tar.gz` and `iogrid-vpn-container-arm64.tar.gz` ([ADR 0037](adr/0037-the-vpn-as-a-container.md)) and both addresses answer. Default empty: `/vpn` does not speak of containers. |
 | `IOGRID_INSTALL_APP_ID` | web | The same app as Apple names it, `<prefix of ten characters>.<bundle identifier>`. With it `/.well-known/apple-app-site-association` says that iOS opens `/install/b` and `/install/i` in that app. It takes a while: Apple keeps a copy of this file for up to a day, and an iPhone asks for that copy when it installs or updates the app and about once a week. Default empty: no such entry. **Set it first, and `IOGRID_INSTALL_APP_URL` a day later:** without it the link opens the page again, and not the app that somebody has just got. |
@@ -2123,6 +2125,17 @@ Each order is a new row in `program_orders` with who, when and why. **The newest
 
 Of several orders that reach a Mac the highest version that comes by itself counts (`self`, `must`, or an offer to which its owner has said yes), and only when there is none, the highest that is offered. The time of a `must` stands: a repaired version, given out with `self`, reaches the Macs that must have the one before, and they work again when they have it.
 
+**A Mac with the VPN alone is not in here:** it is in no account, and our server does not know its version. It looks every two to six hours, and takes the newest version once the list of that one is signed (`iogridd.json.sig`) and `iogrid-vpn.pkg` is in its release ([ADR 0035](adr/0035-the-vpn-takes-its-next-version-itself.md)). So those two are the order, for all of them, and [11.5](#115-before-the-small-package-goes-out) says what has to be seen before. To stop a version there, take the package out of its release; Linux and Windows go on. The website gives out the package in `provider-latest`, so put the one of the version before there too. Who has the version keeps it, so repair it under a higher number: the Macs that are awake have that one about six hours later.
+
+```bash
+gh release delete-asset provider-v0.1.24 iogrid-vpn.pkg --repo iogrid/iogrid
+before=$(mktemp -d)
+gh release download provider-v0.1.23 --repo iogrid/iogrid --pattern 'iogrid-vpn.pkg*' --dir "$before"
+gh release upload provider-latest "$before"/iogrid-vpn.pkg* --repo iogrid/iogrid --clobber
+```
+
+What happened on such a Mac says `/var/log/iogrid-vpn.log`. A Mac with the whole ioGrid and the VPN is in here: its VPN follows a quarter of an hour after the program.
+
 ### 11.1 To one Mac, to some, to all
 
 Say in `-what` what is new, in one or two sentences: the owner reads it as it stands.
@@ -2175,6 +2188,48 @@ On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/i
 ### 11.4 Settings
 
 `PROGRAM_RELEASES` at `providers-svc` is the beginning of the address of our releases, only for a trial: without it `https://github.com/iogrid/iogrid/releases/download/provider-v`. The Macs load from `https://releases.iogrid.org/v<version>/iogrid.pkg`, and Linux and Windows what `iogridd.json` beside it names. That address is built into the program.
+
+### 11.5 Before the small package goes out
+
+`publish` of `iogrid-vpn.pkg` gives a version to every Mac with the VPN alone, within about six hours. Such a Mac takes the next one only if its program has the key with which our lists are signed: **a version with another key is the last one that it ever takes.** 0.1.24 is the first version that takes the next one by itself, so see all of this before its `publish`, and before that of each later version. The steps before are in [installer/README.md](../installer/README.md#release). The signing service must not send `mac-package-signed` for `iogrid-vpn` by itself: that is `publish` without a stop.
+
+1. **The package is made.** The run of `mac-release.yml` with the step `package` and the package `iogrid-vpn` is green: the program has our number at Apple and the key of the variable `UPDATE_KEY`. Without one of them it is red.
+2. **The list is signed, and with that key.** `iogridd.json.sig` is in the release of the tag. Take the program, the list and the signature from there, on a computer with OpenSSL 3 (that of macOS cannot do it):
+
+   ```bash
+   cd "$(mktemp -d)"
+   gh release download provider-v0.1.24 --repo iogrid/iogrid --pattern 'iogridd.json*' --pattern VPN-signed.tar.gz
+   tar -xzf VPN-signed.tar.gz
+   key=$(gh api repos/iogrid/iogrid/actions/variables/UPDATE_KEY --jq .value)
+   LC_ALL=C grep -aqF "$key" io.iogrid.vpn && echo "the program has this key"
+   { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; base64 -d <<<"$key"; } >key
+   base64 -d iogridd.json.sig >signature
+   openssl pkeyutl -verify -pubin -keyform DER -inkey key -rawin -in iogridd.json -sigfile signature
+   head -c 30 iogridd.json
+   ```
+
+   It has to say `the program has this key`, `Signature Verified Successfully`, and this version.
+3. **Apple has accepted the package, and it works.** Start the step `try` for `iogrid-vpn`. Open the package that is its result `mac-package` on a Mac of ours that has the version before, at its own screen, because the VPN can end a line over ssh:
+
+   ```bash
+   sudo installer -pkg iogrid-vpn.pkg -target / && iogrid-vpn version
+   iogrid-vpn on && curl -s https://1.1.1.1/cdn-cgi/trace | grep ^ip=; iogrid-vpn off
+   sleep 90; sudo grep -o '"look":"[^"]*"' "/Library/Application Support/iogrid-vpn/state.json"
+   sudo cat /var/log/iogrid-vpn.log
+   ```
+
+   It says this version, a website sees another address than the Mac's own, and `look` is a time within the next four hours. Without `look`, or with `this program was built without our keys` in the log, it will never take a version.
+4. **`publish`.** If one of the three was not right, do not: repair it under a higher number. A list that is signed stays as it is.
+5. **From the version after 0.1.24 on, a Mac of ours goes first.** It has the version before, and you sit at its screen. Right after `publish` let it look at once:
+
+   ```bash
+   sudo pkill -STOP -f 'io.iogrid.vpn serve'
+   sudo sed -i '' -E 's/"look":"[^"]*"/"look":"2027-01-01T00:00:00Z"/' "/Library/Application Support/iogrid-vpn/state.json"
+   sudo pkill -KILL -f 'io.iogrid.vpn serve'; sleep 3; iogrid-vpn on
+   sudo tail -f /var/log/iogrid-vpn.log
+   ```
+
+   About two minutes later the log says `0.1.24: 0.1.25 takes over`, and three minutes after that `0.1.25 has taken over from 0.1.24`. Anything else: stop the version, as above. The others take it over the next six hours.
 
 ---
 

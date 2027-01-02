@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.Intent
 import io.iogrid.vpn.MainActivity
+import io.iogrid.vpn.R
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Report
@@ -26,9 +27,16 @@ class PhoneTest {
 
     @Test fun oneComputerWithAnOddRegionStopsNoList() {
         val choices = Choices.of(app)
-        choices.found(listOf(Place("1x-hello"), Place("ch-zurich"), Place("jp-tokyo")))
+        choices.found(listOf("1x-hello", "ch-zurich", "jp-tokyo").associate { Place(it) to null })
         assertEquals(setOf("1x-hello", "ch-zurich", "jp-tokyo"), choices.places.value.map { it.id }.toSet())
         assertEquals("1x-hello", choices.goal("1x-hello", choices.places.value).id)
+    }
+
+    /** The installer of Android 14 hands the icon to its next page point by point, and falls when that is half a megabyte. */
+    @Test @Config(qualifiers = "xxxhdpi") fun theIconIsNoLargerThanAndroidCanHandOn() {
+        val icon = app.getDrawable(R.mipmap.ic_launcher)
+        assertEquals(288, icon?.intrinsicWidth)
+        assertEquals(288, icon?.intrinsicHeight)
     }
 
     /** What the page starts when it is opened by this, and Android has its yes already. */

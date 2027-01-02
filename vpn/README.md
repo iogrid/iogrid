@@ -42,6 +42,12 @@ The routes lead everything into it, and the firewall lets nothing public out at 
 
 The routes hang on the tunnel's card, and the name servers on a `scutil` that the service holds open. macOS takes both away when the service ends, in whatever way. Only the rules of the firewall would stay, and with them nobody gets out at the card: the next start takes them away before it does anything else, also when somebody has deleted the folder of the service. launchd starts the service again at once, and it goes on where it was. A restart of the Mac takes them away too. When it ends a second time within ten minutes it stays off and says so (`interrupted`).
 
+### How a new version comes
+
+By itself, from the service ([ADR 0035](../docs/adr/0035-the-vpn-takes-its-next-version-itself.md)). Every two to six hours it asks which one is the newest, loads that version, checks it ([`release.go`](./computer/release.go), [`update.go`](./computer/update.go)) and then becomes it ([`handover.go`](./computer/handover.go)). A VPN that is on is away for a few seconds, and nothing leaves the Mac past it. When the new version does not work within a minute, the old one is back, and the next try is a day later. On a Mac with the whole ioGrid the VPN takes the version that `iogridd` has got.
+
+Only a program that a release has built does that: it knows our key, our team at Apple and its own number. One that is built as above says in its log that it takes no new version.
+
 ### A network with a page to sign in
 
 A hotel lets nobody out before they have signed in on its page, and with the firewall closed that page does not open. So when the tunnel gets no answer, the service asks at the card for the page with which macOS looks for such a network ([`signin.go`](./computer/signin.go)). Its name is asked at the name server that the network has given, not at ours. When somebody else answers in its place, the service lets go and says so: "not protected now". It tries the tunnel again every 30 seconds, whatever the page says, and at once when the page is gone. So a network that always answers in the place of that page keeps the VPN away only for as long as it stops the tunnel itself. Where the tunnel answers in spite of the page, nothing changes.
@@ -76,7 +82,7 @@ The answers need a second rule. They come to the tunnel's address at the network
 - **Customers' virtual machines on this Mac have no connections while it is on.** The firewall refuses what they send, so nothing of theirs goes through the VPN of the person. Nothing goes straight out either: no rule may send every virtual machine past the VPN, because the person's own are behind the same kind of card. So ioGrid's program takes no builds and no phones meanwhile and tells the owner why; a build that runs when the VPN goes on ends, and its customer reads that the machine has no internet now. Nobody else hears that it is a VPN.
 - **When another program switches the firewall off or takes our rules away**, it is open for the few seconds until the service looks again. Then it puts them back, or says `no_way_beside`.
 - **A company's VPN for some addresses may stop while ours is on**, and the person's own virtual machines have no internet: the firewall refuses both.
-- **What comes through the tunnel in pieces does not arrive.** The firewall cannot tell to which connection a piece belongs. Websites are not hit, only UDP packets that are larger than the tunnel takes at once. What this Mac sends may be larger.
+- **The first two packets that come in pieces are lost.** UDP packets that are larger than the tunnel takes at once, as in some games and calls, come in pieces, and macOS joins them. It gets the memory for that only when the first of them come, after a restart for example. From the third on they arrive. Websites are not hit.
 - **The card of another VPN that leads only to private addresses** is not closed. Whoever is at its other end could send a false answer to a question for a name, as without our VPN.
 - **When another person sits down at the Mac it goes off.** They have not asked for it, and the sign at the top of the screen is not in their account.
 - **After a restart of the Mac it is off**, as on the iPhone.
@@ -191,6 +197,8 @@ Another program of the same person can do all of this too, as it can with the co
 ## Trying it
 
 `go test ./...` needs no Mac. [`test/on-a-mac.sh`](./test/on-a-mac.sh) does everything above on a real macOS, against the live service, and says for each point whether it is so. It changes the system, so run it only on a Mac that is thrown away afterwards.
+
+[`test/updates-on-a-mac.sh`](./test/updates-on-a-mac.sh) does the same for the way from one version to the next, with real packages: what has to be refused, what has to go back, and a change with the VPN off, on, and beside the whole ioGrid.
 
 [`test/on-linux.sh`](./test/on-linux.sh) does the same on Linux. [`test/on-qemu.sh`](./test/on-qemu.sh) runs it in a Linux of its own, an arm64 one made in software, and nothing changes on the computer you start it on:
 

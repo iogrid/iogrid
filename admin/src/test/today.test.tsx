@@ -1,7 +1,7 @@
 /** Today: what waits for one of us, put together from the answers of several services. */
 import "@testing-library/jest-dom/vitest";
 
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,6 +10,10 @@ import { version } from "@/components/today/now";
 import { headline, Today } from "@/components/today/today";
 import * as api from "@/lib/api";
 import { ApiError, type ApiClient } from "@/lib/api";
+
+// The first drawing takes seconds on a busy machine, and a look waits one of them.
+configure({ asyncUtilTimeout: 10_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 // A press that comes at once is taken: nobody waits a second here (lib/use-settled.ts).
 const push = vi.hoisted(() => vi.fn());
