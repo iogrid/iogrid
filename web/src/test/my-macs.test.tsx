@@ -1105,7 +1105,7 @@ describe("a new version", () => {
       providers = [mac({ hostInfo: { ...mac().hostInfo, daemonVersion } })];
       programs = { [MAC]: program({ version: daemonVersion, state: "old", can: false }) };
       await open({ switches });
-      if (told) expect(page()).toHaveTextContent(`${OLDER}It brings a switch for each thing that it may do.`);
+      if (told) expect(page()).toHaveTextContent(`${OLDER}It brings a switch for each thing that it may do. The one that it has now passes on the internet traffic of others as long as it runs.`);
       else expect(page()).not.toHaveTextContent(OLDER);
     },
   );
