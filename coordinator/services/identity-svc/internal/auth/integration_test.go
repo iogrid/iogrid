@@ -3,11 +3,11 @@
 
 // Integration tests for the auth.Service. Spins up Postgres via
 // ory/dockertest, applies migrations, then exercises:
-//   * magic-link request → SHA-256 hashed in DB → complete → bundle
-//   * second magic-link to same email → returns the same user
-//   * Google sign-in (faked Identity) → auto-merge against existing
+//   - magic-link request → SHA-256 hashed in DB → complete → bundle
+//   - second magic-link to same email → returns the same user
+//   - Google sign-in (faked Identity) → auto-merge against existing
 //     magic-link identifier when verified-secondaries match
-//   * refresh-token rotation
+//   - refresh-token rotation
 //
 // Run via: go test -tags=integration ./internal/auth/...
 package auth
@@ -16,6 +16,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -183,8 +184,7 @@ func TestMagicLinkReplayFails(t *testing.T) {
 	}
 }
 
-// TestRefreshRotatesAndRevokesOld: refresh mints a new bundle and the old
-// refresh token can no longer be used.
+// A renewal gives a new token, and the one before ends when the new one is used. Until then it is good: the answer can have been lost.
 func TestRefreshRotatesAndRevokesOld(t *testing.T) {
 	pool, cleanup := pgFixture(t)
 	defer cleanup()
@@ -195,22 +195,47 @@ func TestRefreshRotatesAndRevokesOld(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc.Wait()
-	token := extractTokenFromLink(t, sender.Inbox[0].TextBody)
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
-	bundle1, err := svc.CompleteMagicLink(context.Background(), token, req)
+	first, err := svc.CompleteMagicLink(context.Background(), extractTokenFromLink(t, sender.Inbox[0].TextBody), req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bundle2, err := svc.Refresh(context.Background(), bundle1.RefreshToken, req)
-	if err != nil {
-		t.Fatalf("Refresh: %v", err)
+	renews := func(token string) string {
+		t.Helper()
+		next, err := svc.Refresh(context.Background(), token, req)
+		if err != nil {
+			t.Fatalf("Refresh: %v", err)
+		}
+		if next.RefreshToken == token {
+			t.Fatal("refresh token not rotated")
+		}
+		return next.RefreshToken
 	}
-	if bundle2.RefreshToken == bundle1.RefreshToken {
-		t.Errorf("refresh token not rotated")
+	ended := func(what, token string) {
+		t.Helper()
+		if _, err := svc.Refresh(context.Background(), token, req); !errors.As(err, new(Refusal)) {
+			t.Errorf("%s is still good: %v", what, err)
+		}
 	}
-	if _, err := svc.Refresh(context.Background(), bundle1.RefreshToken, req); err == nil {
-		t.Fatalf("old refresh token should have been revoked")
+	lost := renews(first.RefreshToken) // its answer never arrives
+	second := renews(first.RefreshToken)
+	ended("the one that was lost", lost)
+	third := renews(second)
+	ended("the first one, after a newer one was used", first.RefreshToken)
+	// After a week only the newest is good, however often somebody has come with the one before.
+	fourth := renews(second)
+	if _, err := pool.Exec(context.Background(), `UPDATE sessions SET rotated_at = rotated_at - interval '8 days'`); err != nil {
+		t.Fatal(err)
 	}
+	ended("the one before, after a week", second)
+	ended("the third one", third)
+	renews(fourth)
+	// Whoever signs out with the one before is signed out.
+	fifth := renews(fourth)
+	if err := svc.SignOut(context.Background(), fourth); err != nil {
+		t.Fatal(err)
+	}
+	ended("the newest, after a sign-out", fifth)
 }
 
 // TestAutoMergeFromMagicLinkToGoogle: a magic-link user exists; a Google

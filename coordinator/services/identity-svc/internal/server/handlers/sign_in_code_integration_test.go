@@ -185,6 +185,7 @@ func TestSignInWithCode_AnAppHasItsOwnSession(t *testing.T) {
 	if again["user"].(map[string]any)["id"] != session["user"].(map[string]any)["id"] {
 		t.Errorf("she is somebody else after the refresh: %v", again["user"])
 	}
+	post("the new token", "refresh", fmt.Sprintf(`{"refresh_token":%q}`, again["refresh_token"]), 200)
 	post("the old token", "refresh", fmt.Sprintf(`{"refresh_token":%q}`, session["refresh_token"]), 401)
 }
 

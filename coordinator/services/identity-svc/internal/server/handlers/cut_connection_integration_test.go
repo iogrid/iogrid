@@ -129,7 +129,7 @@ func TestACutConnectionUsesNothingUp(t *testing.T) {
 		{"refresh", func(a accounts, _ *authCalls, email string) (string, string, string, string) {
 			_, raw := a.session(seedUser(a.T, a.Context(), a.st, email))
 			return http.MethodPost, "/v1/auth/refresh", `{"refresh_token":"` + raw + `"}`, raw
-		}, fault.TryAgain, 200, 401},
+		}, fault.TryAgain, 200, 200}, // good until the new one is used
 		{"sign-out", func(a accounts, _ *authCalls, email string) (string, string, string, string) {
 			_, raw := a.session(seedUser(a.T, a.Context(), a.st, email))
 			return http.MethodPost, "/v1/auth/sign-out", `{"refresh_token":"` + raw + `"}`, raw
