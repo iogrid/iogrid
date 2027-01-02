@@ -44,7 +44,7 @@ all:
 programs:
 	test -n "$(VERSION)"
 	rm -rf $(MAC) $(PROGRAMS)
-	mkdir -p dist $(APP)/MacOS
+	mkdir -p dist build $(APP)/MacOS $(APP)/Resources
 	lipo -create "$(ARM64)" "$(AMD64)" -output $(MAC)/iogridd
 	$(SWIFT) arm64
 	$(SWIFT) x86_64
@@ -53,7 +53,10 @@ programs:
 		-output $(APP)/MacOS/iogridd-statusbar
 	sed 's/__VERSION__/$(VERSION)/g' app/Contents/Info.plist > $(APP)/Info.plist
 	cp app/Contents/PkgInfo $(APP)/PkgInfo
+	cp app/Contents/Resources/ioGrid.icns $(APP)/Resources/ioGrid.icns
 	plutil -lint $(APP)/Info.plist
+	# macOS can read it, or the app has no picture and nobody hears of it.
+	iconutil --convert iconset --output build/ioGrid.iconset $(APP)/Resources/ioGrid.icns
 	lipo $(MAC)/iogridd -verify_arch arm64 x86_64
 	lipo $(APP)/MacOS/iogridd-statusbar -verify_arch arm64 x86_64
 	./oldest.sh $(MAC)/iogridd $(APP)/MacOS/iogridd-statusbar
@@ -65,7 +68,7 @@ programs:
 	# ustar: the other format stores a program with holes as a sparse file, which the signing service refuses.
 	COPYFILE_DISABLE=1 tar --format ustar --no-xattrs --uid 0 --gid 0 --uname root --gname wheel \
 		-czf $(PROGRAMS) -C $(MAC) iogridd iogridd.app
-	python3 plain-tar.py $(PROGRAMS) 7
+	python3 plain-tar.py $(PROGRAMS) 9
 
 package:
 	test -n "$(VERSION)"

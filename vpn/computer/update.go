@@ -29,8 +29,8 @@ const (
 	listName    = "iogridd.json"
 	packageName = "iogrid-vpn.pkg"
 	mostList    = 64 << 10  // bytes, as in daemon/crates/update
-	mostPackage = 80 << 20  // bytes, and it has 17 MB: one without an end does not fill the disk
-	needed      = 200 << 20 // bytes: the package, what is in it, and something for the computer itself
+	mostPackage = 80 << 20  // bytes, and it has 17 MB
+	needed      = 200 << 20 // bytes
 	day         = 24 * time.Hour
 	// So long the whole ioGrid has run with a version before the VPN takes it too. Its own updater goes back to the one
 	// before within ten minutes.
@@ -47,6 +47,25 @@ const (
 	nextApp = payload + "/Applications/iogridd.app"
 	lastApp = "last.app"
 )
+
+// pack is a package of ours, and what has to be in it. The proof is the same for each of them: unpack.
+type pack struct {
+	name         string
+	most         int64  // bytes, so that one without an end does not fill the disk
+	needed       uint64 // bytes on the disk: the package, what is in it, and something for the computer itself
+	payload      string
+	program, app string // in the payload, and the name that Apple knows the first by is:
+	identifier   string
+	// isOf says whether its program has answered "version" as the one of this version does.
+	isOf func(answer string, want release) bool
+	// first is asked before anything else, and papers when everything is taken out of it: for a package that no list of ours
+	// names (whole.go).
+	first  func(ctx context.Context, u *updates, file string) error
+	papers func(folder string, want release) error
+}
+
+var theVPN = pack{packageName, mostPackage, needed, payload, nextOne, nextApp, "io.iogrid.vpn",
+	func(answer string, want release) bool { return strings.TrimSpace(answer) == want.String() }, readsTicket, nil}
 
 // updates gets the next version of this program ready; handover.go gives the service to it (docs/adr/0035).
 type updates struct {
@@ -101,11 +120,14 @@ func (u *updates) look(ctx context.Context, own release) (*successor, error) {
 	if err != nil || !want.isNewer(own) {
 		return nil, err
 	}
-	program, err := u.get(ctx, want)
+	file, err := u.get(ctx, theVPN, want, func(float64) {})
+	if err == nil {
+		err = os.Remove(file)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", want, err)
 	}
-	return &successor{version: want, program: program, said: make(chan error, 1)}, nil
+	return &successor{version: want, program: filepath.Join(u.folder, nextOne), said: make(chan error, 1)}, nil
 }
 
 // wanted is the version that this computer should have. It is only a number: everything else is asked of the version itself.
@@ -115,6 +137,10 @@ func (u *updates) wanted(ctx context.Context) (release, error) {
 			return want, err
 		}
 	}
+	return u.newest(ctx)
+}
+
+func (u *updates) newest(ctx context.Context) (release, error) {
 	list, err := u.read(ctx, u.from+"/latest/"+listName)
 	if err != nil {
 		return release{}, err
@@ -177,10 +203,13 @@ func (u *updates) followed(ctx context.Context) (release, error) {
 	}
 }
 
-// get: the list first, so that nothing is loaded that we have not released.
-func (u *updates) get(ctx context.Context, want release) (program string, err error) {
-	if free, err := u.free(filepath.Dir(u.folder)); err != nil || free < needed {
-		return "", errors.Join(errors.New("the disk is full"), err)
+var errFull = errors.New("the disk is full")
+
+// get brings a package, and what is in it into the folder "new" beside it. The list first, so that nothing is loaded that we
+// have not released. tell hears how much of the package is here: from 0 to 1.
+func (u *updates) get(ctx context.Context, p pack, want release, tell func(share float64)) (file string, err error) {
+	if err := u.hasRoom(p); err != nil {
+		return "", err
 	}
 	address := u.from + "/v" + want.String() + "/"
 	list, err := u.read(ctx, address+listName)
@@ -194,42 +223,61 @@ func (u *updates) get(ctx context.Context, want release) (program string, err er
 	if err := released(list, signature, u.keys, want); err != nil {
 		return "", err
 	}
+	return u.bring(ctx, p, want, tell)
+}
+
+func (u *updates) hasRoom(p pack) error {
+	if free, err := u.free(filepath.Dir(u.folder)); err != nil || free < p.needed {
+		return errors.Join(errFull, err)
+	}
+	return nil
+}
+
+// bring loads the package of a version, and proves it.
+func (u *updates) bring(ctx context.Context, p pack, want release, tell func(share float64)) (file string, err error) {
 	if err := errors.Join(u.remove(u.folder), os.MkdirAll(u.folder, 0o700)); err != nil {
 		return "", err
 	}
-	file := filepath.Join(u.folder, packageName)
-	if err := u.load(ctx, address+packageName, file); err != nil {
+	file = filepath.Join(u.folder, p.name)
+	if err := u.load(ctx, u.from+"/v"+want.String()+"/"+p.name, file, p.most, tell); err != nil {
 		return "", err
 	}
-	if err := u.unpack(ctx, file, want); err != nil {
-		return "", err
-	}
-	return filepath.Join(u.folder, nextOne), os.Remove(file)
+	return file, u.unpack(ctx, p, file, want)
 }
 
-// ask hides what the network says: there are addresses in it.
-func (u *updates) ask(ctx context.Context, address string) (io.ReadCloser, error) {
+// ask hides what the network says: there are addresses in it. The size is -1 when nobody says it.
+func (u *updates) ask(ctx context.Context, address string) (body io.ReadCloser, size int64, err error) {
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	answer, err := u.web.Do(r)
 	if err != nil {
-		return nil, errNoVersions
+		return nil, 0, errNoVersions
 	}
 	if answer.StatusCode != http.StatusOK {
 		_ = answer.Body.Close()
-		return nil, fmt.Errorf("the place of the versions answers %d for %s", answer.StatusCode, r.URL.Path)
+		return nil, 0, answered{answer.StatusCode, r.URL.Path}
 	}
-	return answer.Body, nil
+	return answer.Body, answer.ContentLength, nil
 }
 
 var errNoVersions = errors.New("the place of the versions does not answer")
 
+// answered: the place of the versions does answer, and gives nothing for this path.
+type answered struct {
+	code int
+	path string
+}
+
+func (a answered) Error() string {
+	return fmt.Sprintf("the place of the versions answers %d for %s", a.code, a.path)
+}
+
 func (u *updates) read(ctx context.Context, address string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	body, err := u.ask(ctx, address)
+	body, _, err := u.ask(ctx, address)
 	if err != nil {
 		return nil, err
 	}
@@ -244,10 +292,25 @@ func (u *updates) read(ctx context.Context, address string) ([]byte, error) {
 	return b, nil
 }
 
-func (u *updates) load(ctx context.Context, address, to string) error {
+// counts tells how much has come.
+type counts struct {
+	io.Reader
+	n, all int64
+	tell   func(share float64)
+}
+
+func (c *counts) Read(b []byte) (int, error) {
+	n, err := c.Reader.Read(b)
+	if c.n += int64(n); c.all > 0 {
+		c.tell(min(1, float64(c.n)/float64(c.all)))
+	}
+	return n, err
+}
+
+func (u *updates) load(ctx context.Context, address, to string, most int64, tell func(share float64)) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 	defer cancel()
-	body, err := u.ask(ctx, address)
+	body, size, err := u.ask(ctx, address)
 	if err != nil {
 		return err
 	}
@@ -256,14 +319,14 @@ func (u *updates) load(ctx context.Context, address, to string) error {
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(f, io.LimitReader(body, mostPackage+1))
+	n, err := io.Copy(f, &counts{Reader: io.LimitReader(body, most+1), all: size, tell: tell})
 	if err = errors.Join(err, f.Close()); err != nil {
 		if disk := (*fs.PathError)(nil); errors.As(err, &disk) {
 			return err
 		}
 		return errNoVersions
 	}
-	if n > mostPackage {
+	if n > most {
 		return notOurs("its package is too long")
 	}
 	return nil
@@ -273,7 +336,12 @@ func (u *updates) load(ctx context.Context, address, to string) error {
 // has accepted it, so what unpacks it gets no file of a stranger. Then the program and the app in it, by an exit code of
 // macOS and not by words. Then its version, which nothing else says: our own older package would pass all the rest. Nothing
 // but these two is ever taken out of it: codesign has not seen the rest.
-func (u *updates) unpack(ctx context.Context, file string, want release) error {
+func (u *updates) unpack(ctx context.Context, p pack, file string, want release) error {
+	if p.first != nil {
+		if err := p.first(ctx, u, file); err != nil {
+			return err
+		}
+	}
 	words, code := hear(ctx, u.tool(pkgutil), "--check-signature", file)
 	if code < 0 {
 		return errors.New("macOS did not say whose the package is")
@@ -284,8 +352,13 @@ func (u *updates) unpack(ctx context.Context, file string, want release) error {
 	if words, code = hear(ctx, u.tool(pkgutil), "--expand-full", file, filepath.Join(u.folder, "new")); code != 0 {
 		return errors.New("it was not unpacked: " + whyNot(words))
 	}
-	program, app := filepath.Join(u.folder, nextOne), filepath.Join(u.folder, nextApp)
-	for _, one := range [][2]string{{"io.iogrid.vpn", program}, {"org.iogrid.statusbar", app}} {
+	if p.papers != nil {
+		if err := p.papers(filepath.Join(u.folder, "new"), want); err != nil {
+			return err
+		}
+	}
+	program, app := filepath.Join(u.folder, p.program), filepath.Join(u.folder, p.app)
+	for _, one := range [][2]string{{p.identifier, program}, {"org.iogrid.statusbar", app}} {
 		if words, code = hear(ctx, u.tool(codesign), "--verify", "--strict", "-R="+onlyOurs(one[0], u.team), one[1]); code < 0 {
 			return errors.New("macOS did not say whose " + one[0] + " is")
 		}
@@ -296,11 +369,11 @@ func (u *updates) unpack(ctx context.Context, file string, want release) error {
 	if words, code = hear(ctx, program, "version"); code != 0 {
 		return notOurs("it does not run on this computer: " + whyNot(words))
 	}
-	if words = strings.TrimSpace(words); words != want.String() {
+	if !p.isOf(words, want) {
 		return notOurs("there is another version in it: " + whyNot(words))
 	}
 	// It will be the program of the system: it belongs to it, and is on the disk also when the power goes now.
-	if err := belongs(filepath.Join(u.folder, payload)); err != nil {
+	if err := belongs(filepath.Join(u.folder, p.payload)); err != nil {
 		return err
 	}
 	return synced(program)

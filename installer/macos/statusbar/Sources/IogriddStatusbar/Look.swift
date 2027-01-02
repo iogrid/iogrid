@@ -40,10 +40,19 @@ extension Color {
     }
 }
 
-/// The free share is 2 GB of 1024 MB each, so everything is counted that way, as in the iPhone app.
-func sizeText(_ bytes: UInt64) -> String {
-    let text = Int64(clamping: bytes).formatted(.byteCount(style: .memory).locale(Locale(identifier: "en_GB")))
-    return bytes == 0 ? "0 GB" : text
+/// What one does next on a page.
+struct BigButton: ButtonStyle {
+    let look: Look
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 14, weight: .semibold)).foregroundStyle(isEnabled ? look.onSun : look.soft)
+            .frame(maxWidth: .infinity).frame(height: 38)
+            .background(isEnabled ? look.sun : look.veil.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .contentShape(RoundedRectangle(cornerRadius: 10))
+    }
 }
 
 /// The one large switch.
@@ -87,5 +96,15 @@ private struct Spinner: View {
             .padding(12)
             .rotationEffect(.degrees(turn))
             .onAppear { withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { turn = 360 } }
+    }
+}
+
+/// A list that begins under the title bar. One that touches the bar gets a grey band of macOS behind it.
+struct UnderTitle: ViewModifier {
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: 1)
+            content
+        }
     }
 }

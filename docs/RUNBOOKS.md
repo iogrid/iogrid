@@ -2134,7 +2134,7 @@ Each order is a new row in `program_orders` with who, when and why. **The newest
 
 Of several orders that reach a Mac the highest version that comes by itself counts (`self`, `must`, or an offer to which its owner has said yes), and only when there is none, the highest that is offered. The time of a `must` stands: a repaired version, given out with `self`, reaches the Macs that must have the one before, and they work again when they have it.
 
-**A Mac with the VPN alone is not in here:** it is in no account, and our server does not know its version. It looks every two to six hours, and takes the newest version once the list of that one is signed (`iogridd.json.sig`) and `iogrid-vpn.pkg` is in its release ([ADR 0035](adr/0035-the-vpn-takes-its-next-version-itself.md)). So those two are the order, for all of them, and [11.5](#115-before-the-small-package-goes-out) says what has to be seen before. To stop a version there, take the package out of its release; Linux and Windows go on. The website gives out the package in `provider-latest`, so put the one of the version before there too. Who has the version keeps it, so repair it under a higher number: the Macs that are awake have that one about six hours later.
+**A Mac with the VPN alone is not in here:** it is in no account, and our server does not know its version. It looks every two to six hours, and takes the newest version once the list of that one is signed (`iogridd.json.sig`) and `iogrid-vpn.pkg` is in its release ([ADR 0035](adr/0035-the-vpn-takes-its-next-version-itself.md)). So those two are the order, for all of them, and [11.5](#115-before-the-small-package-goes-out) says what has to be seen before. To stop a version there, take the package out of its release; Linux and Windows go on. Who has that version already can still add the whole ioGrid to it with a click, and that way does not ask the signed list ([ADR 0036](adr/0036-the-application-grows.md)): it is stopped only when `iogrid.pkg` is gone from `/v<version>/` too, with the same `gh release delete-asset`. The website gives out the package in `provider-latest`, so put the one of the version before there too. Who has the version keeps it, so repair it under a higher number: the Macs that are awake have that one about six hours later.
 
 ```bash
 gh release delete-asset provider-v0.1.24 iogrid-vpn.pkg --repo iogrid/iogrid
@@ -2228,7 +2228,7 @@ On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/i
    ```
 
    It says this version, a website sees another address than the Mac's own, and `look` is a time within the next four hours. Without `look`, or with `this program was built without our keys` in the log, it will never take a version.
-4. **`publish`.** If one of the three was not right, do not: repair it under a higher number. A list that is signed stays as it is.
+4. **`publish`.** If one of the three was not right, do not: repair it under a higher number. A list that is signed stays as it is. `iogrid.pkg` of this version is published first and `iogrid-vpn.pkg` after it, because the app of the small package fetches the other one with a click.
 5. **From the version after 0.1.24 on, a Mac of ours goes first.** It has the version before, and you sit at its screen. Right after `publish` let it look at once:
 
    ```bash

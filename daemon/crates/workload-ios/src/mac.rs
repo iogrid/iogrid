@@ -241,10 +241,10 @@ pub(crate) fn too_little_space(free: u64, needed: u64) -> String {
     format!("too little space: {free} GB free, {needed} GB needed")
 }
 
-/// Space that the files below `dir` really take, in bytes.
+/// Space that the files below `dir` really take, in bytes, or that one file.
 pub(crate) fn taken(dir: &Path) -> u64 {
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return 0;
+        return dir.symlink_metadata().map_or(0, |m| blocks(&m) * 512);
     };
     let one = |entry: std::fs::DirEntry| match entry.metadata() {
         Ok(m) if m.is_dir() => taken(&entry.path()),

@@ -158,12 +158,12 @@ describe("who sees it", () => {
   });
 });
 
-it("names the buttons of the Mac as its menu does", () => {
-  const panel = repo("installer/macos/statusbar/Sources/IogriddStatusbar/Panel.swift");
+it("names the buttons of the Mac as its menu does, and the one for a month as the other systems do", () => {
+  const menu = repo("installer/macos/statusbar/Sources/IogriddStatusbar/Window.swift");
+  expect(menu).toContain("\"Uninstall ioGrid…\"");
+  expect(render(<MacSteps />).container).toHaveTextContent("Choose “Uninstall ioGrid…” in its menu.");
+  expect(render(<MacSteps />).container).not.toHaveTextContent(/month/i);
   const button = "I have a month on another device";
-  expect(panel).toContain(`Text("${button}")`);
-  expect(panel).toContain("The code of your month");
-  expect(render(<MacSteps />).container).toHaveTextContent(`choose “${button}”, and paste the code of your month.`);
   cleanup();
   render(<UseIt works={[{ name: "Mac", here: true }, { name: "Linux", here: false, sign: true }]} />);
   expect(screen.getByText("Linux").closest("li")).toHaveTextContent(`choose “${button}”. Paste the code.`);

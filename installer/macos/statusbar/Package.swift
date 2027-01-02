@@ -1,6 +1,6 @@
 // swift-tools-version:5.9
 //
-// iogridd-statusbar: the menu bar icon of iogrid. It talks to the iogridd
+// iogridd-statusbar: ioGrid on a Mac, the window and the sign at the top of the screen. It talks to the iogridd
 // service and to the VPN service over their Unix sockets.
 
 import PackageDescription
@@ -19,7 +19,7 @@ let package = Package(
             name: "IogriddStatusbar",
             path: "Sources/IogriddStatusbar",
             // Into the program: the signing service takes an app with no other files in it.
-            resources: [.embedInCode("land.bin")],
+            resources: [.embedInCode("land.bin"), .embedInCode("mark.jpg")],
             linkerSettings: [
                 .linkedFramework("Cocoa"),
             ]

@@ -84,7 +84,7 @@ impl Services {
         self.said_no.lock().as_ref() == Some(&config.provider_id)
     }
 
-    async fn looks(&self, config: &DaemonConfig) -> Looks {
+    pub(super) async fn looks(&self, config: &DaemonConfig) -> Looks {
         #[cfg(test)]
         if let Some(looks) = self.made_up.lock().clone() {
             return looks;

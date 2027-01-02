@@ -220,16 +220,16 @@ describe("/connect", () => {
     for (const words of [
       /You get 85% of what is paid for the minutes/,
       /no value today/,
-      /Programs of people whom you do not know run on this Mac/,
+      /Programs of strangers run on this Mac/,
       /closed virtual machine/,
       /administrator rights/,
     ]) {
       expect(yes).toHaveTextContent(words);
     }
-    expect(yes).toHaveTextContent("iPhones: It takes up to 85 GB of the disk for good, 125 GB have to be free now");
+    expect(yes).toHaveTextContent("iPhones: It takes up to 85 GB of the disk for good. 125 GB have to be free now");
     expect(yes).not.toHaveTextContent("Rosetta");
     fireEvent.click(screen.getByRole("switch", { name: ANDROID }));
-    expect(yes).toHaveTextContent(/Android: It takes 5 GB of the disk for good.*Rosetta is installed with it, under Apple's licence/);
+    expect(yes).toHaveTextContent(/Android: It takes 5 GB of the disk for good.*Rosetta comes with it, under Apple's licence/);
     fireEvent.click(screen.getByRole("switch", { name: ANDROID }));
     await press(CONNECT);
     expect(wentTo().part).toMatchObject({ iphone: "on", android: "off" });
@@ -289,7 +289,7 @@ describe("/connect", () => {
 
       fireEvent.click(one);
       const yes = screen.getByRole("region", { name: "Before you say yes" });
-      expect(yes).toHaveTextContent(/it takes 4 GB of memory and up to 4 processors\. One runs at a time/);
+      expect(yes).toHaveTextContent(/A phone takes 4 GB of memory and up to 4 processors\. One runs at a time/);
       expect(yes).toHaveTextContent(/It takes 5 GB of the disk for good.*Rosetta/);
       expect(yes).not.toHaveTextContent(/8 GB of memory|a build|Private apps/);
       await press(CONNECT);
@@ -572,7 +572,7 @@ describe("/connect", () => {
       expect(awake(), "it takes none").toBeNull();
       phones();
       expect(awake()).toBeChecked();
-      expect(awake()!.closest("li")).toHaveTextContent("A Mac that sleeps hears of no order. While it is plugged in it stays awake by itself");
+      expect(awake()!.closest("li")).toHaveTextContent("A Mac that sleeps hears of no order. On the charger it stays awake by itself");
       fireEvent.click(awake()!);
       expect(awake()!.closest("li")).toHaveTextContent("This Mac may sleep, and hears of no order then.");
       await press(CONNECT);

@@ -29,8 +29,8 @@ it("the installer names the same needs and the same share as the website", () =>
     onlyPhones(8).replace("has 8", "has $memory"),
     `"$major" -lt ${macos} `,
     `it takes ${memoryInUse} GB of memory`,
-    `takes ${withXcode.taken} GB of the disk for good, ${withXcode.free} GB have to be free`,
-    `up to ${withoutXcode.taken} GB of the disk for good, ${withoutXcode.free} GB have to be free`,
+    `takes ${withXcode.taken} GB of the disk for good. ${withXcode.free} GB have to be free`,
+    `up to ${withoutXcode.taken} GB of the disk for good. ${withoutXcode.free} GB have to be free`,
     `You get ${OWNER_SHARE.replace("%", " %")} of what a customer pays`,
     READY_FOR_NETWORK,
   ]) {
@@ -65,6 +65,23 @@ it("the page asks for the yes in the words of the question in the Terminal", () 
   const text = read("web/public/install/mac").replace(/\s+/g, " ");
   for (const words of [...OWNER_YES, ...OWNER_YES_PHONES, STAYS_AWAKE, NO_VALUE_TODAY, iphoneTakes(true), iphoneTakes(false), ANDROID_TAKES]) {
     expect(text).toContain(words);
+  }
+});
+
+// The window of the application on a Mac shows what iogridd says, and a yes there is the same yes.
+it("the program asks for the yes in the same words", () => {
+  const text = read("daemon/crates/core/src/services/parts.rs").replace(/\\\n\s+/g, "");
+  for (const words of [
+    ...OWNER_YES,
+    ...OWNER_YES_PHONES,
+    STAYS_AWAKE,
+    NO_VALUE_TODAY,
+    iphoneTakes(true),
+    iphoneTakes(false),
+    ANDROID_TAKES,
+    `You get ${OWNER_SHARE.replace("%", " %")} of what a customer pays for it, in GRID.`,
+  ]) {
+    expect(text).toContain(`"${words}"`);
   }
 });
 

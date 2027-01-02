@@ -738,6 +738,10 @@ impl Poller {
                     }
                     _ => {}
                 }
+                let wanted = self.runner.platforms().contains(&Platform::Ios) && phones.is_none();
+                if wanted && !self.runner.tart.images.has_iphone() {
+                    ready += "; no iPhone builds yet";
+                }
                 for words in self.offer.slow.iter().chain(&self.offer.broken) {
                     ready += &format!("; {words}");
                 }

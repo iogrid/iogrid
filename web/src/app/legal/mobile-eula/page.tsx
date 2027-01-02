@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/legal-page";
-import { exitsAre, VPN, VPN_MONTH } from "@/content/products";
+import { exitsAre, VPN } from "@/content/products";
 import { homesArePlaces } from "@/lib/hosts";
 
 export const metadata: Metadata = {
@@ -59,8 +59,8 @@ export default function MobileEulaPage() {
       <ul>
         <li>
           {VPN.freeGB} GB a month are free, then the VPN stops until the first of the
-          next month. {VPN_MONTH}. We take it from your
-          balance only when you buy it, and it does not renew itself.
+          next month. A month that you have paid runs to its end, and does not
+          renew itself.
         </li>
         <li>
           $GRID is an SPL token on the Solana blockchain, today on a test

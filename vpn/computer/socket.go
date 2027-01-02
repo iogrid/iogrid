@@ -26,12 +26,18 @@ type order struct {
 	Do     string `json:"do"`
 	Place  string `json:"place,omitempty"`
 	Code   string `json:"code,omitempty"`   // of a paid month
-	Device string `json:"device,omitempty"` // to take off it
+	Device string `json:"device,omitempty"` // to take off it, or this one in an account
+	// These two are of the account too.
+	Customer string `json:"customer,omitempty"`
+	Key      string `json:"key,omitempty"`
 }
 
 // isClear: nothing stands in it that the order does not know.
 func (o order) isClear() bool {
-	return (o.Place == "" || o.Do == "on" && placeName.MatchString(o.Place)) &&
+	if o.Do == "sign-in" {
+		return o.Place == "" && o.Code == "" && accountID.MatchString(o.Device) && accountID.MatchString(o.Customer) && accountKey.MatchString(o.Key)
+	}
+	return o.Customer == "" && o.Key == "" && (o.Place == "" || o.Do == "on" && placeName.MatchString(o.Place)) &&
 		(o.Code == "" || o.Do == "month") &&
 		(o.Device == "" || o.Do == "month-off" && deviceName.MatchString(o.Device))
 }
@@ -196,6 +202,16 @@ func (e *Engine) answer(ctx context.Context, line []byte) any {
 	var s Status
 	err := error(NotUnderstood)
 	switch o.Do {
+	case "month", "month-off":
+		if e.asksForAccount {
+			return refusal(NotUnderstood)
+		}
+	case "sign-in", "sign-out":
+		if !e.asksForAccount {
+			return refusal(NotUnderstood)
+		}
+	}
+	switch o.Do {
 	case "status":
 		return e.Status(ctx)
 	case "on":
@@ -211,6 +227,10 @@ func (e *Engine) answer(ctx context.Context, line []byte) any {
 		s, err = e.useMonth(ctx, o.Code)
 	case "month-off":
 		s, err = e.leaveMonth(ctx, o.Device)
+	case "sign-in":
+		s, err = e.signIn(ctx, o.Device, o.Customer, o.Key)
+	case "sign-out":
+		s, err = e.signOut()
 	}
 	if err != nil {
 		return refusal(err)
