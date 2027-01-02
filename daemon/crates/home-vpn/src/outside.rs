@@ -80,8 +80,7 @@ pub struct Shared {
     pub wake: Rc<Notify>,
     pub clock: Clock,
     pub outside: Arc<dyn Outside>,
-    /// So many names are looked up at once: each takes a thread.
-    pub names: Rc<Semaphore>,
+    pub names: Names,
     /// Only a guest has them.
     pub limits: Option<Rc<Limits>>,
 }
@@ -90,6 +89,43 @@ impl Shared {
     /// Until when the speed of guests holds this one back, if it does.
     fn waits(&self) -> Option<Time> {
         self.limits.as_ref()?.all.waits(self.clock.now())
+    }
+}
+
+/// So many names are looked up at once, and whoever asks needs a place in each of these. The system looks in a thread of
+/// this program, and nobody can tell it to stop, so a place is free when the system has an answer and not when the one who
+/// has asked goes away.
+#[derive(Clone)]
+pub struct Names(Vec<Arc<Semaphore>>);
+
+impl Names {
+    pub fn new(places: usize) -> Self {
+        Self(vec![Arc::new(Semaphore::new(places))])
+    }
+
+    /// For one of them so many at most.
+    pub fn with(&self, places: usize) -> Self {
+        let own = Arc::new(Semaphore::new(places));
+        Self(std::iter::once(own).chain(self.0.clone()).collect())
+    }
+
+    async fn look(
+        &self,
+        outside: &Arc<dyn Outside>,
+        name: String,
+    ) -> Result<Vec<Ipv4Addr>, EgressError> {
+        let mut taken = Vec::new();
+        for places in &self.0 {
+            taken.push(places.clone().acquire_owned().await);
+        }
+        let outside = outside.clone();
+        let looks = tokio::spawn(async move {
+            let _taken = taken;
+            outside.addresses(&name).await
+        });
+        looks
+            .await
+            .map_err(|e| EgressError::Resolve(io::Error::other(e)))?
     }
 }
 
@@ -562,7 +598,7 @@ fn names(s: &Shared, port: u16, question: &[u8]) {
     let (s, question) = (s.clone(), question.to_vec());
     tokio::task::spawn_local(async move {
         let asked = Instant::now();
-        let Some(answer) = answer(&*s.outside, &s.names, &question).await else {
+        let Some(answer) = answer(&s.outside, &s.names, &question).await else {
             return;
         };
         if s.limits.is_some() && answer[3] & 0x0f == NO_SUCH_NAME {
@@ -584,16 +620,12 @@ fn no_sooner(asked: Instant) -> Instant {
 /// The system of this computer is asked, so a name goes where the names of every program in this home go, and to no other
 /// company. It tells IPv4 addresses and nothing else. So every other question hears that there is nothing of its kind,
 /// also the one for an IPv6 address: the tunnel has none.
-async fn answer(outside: &dyn Outside, places: &Semaphore, question: &[u8]) -> Option<Vec<u8>> {
+async fn answer(outside: &Arc<dyn Outside>, places: &Names, question: &[u8]) -> Option<Vec<u8>> {
     let kind = kind_of_question(question)?;
     let (says, found) = if kind != A {
         (FINE, Vec::new())
     } else if let Some(name) = name_in(question) {
-        let look = async {
-            let _place = places.acquire().await;
-            outside.addresses(&name).await
-        };
-        match tokio::time::timeout(NAMES, look).await {
+        match tokio::time::timeout(NAMES, places.look(outside, name)).await {
             Ok(Ok(found)) => (FINE, found),
             Ok(Err(EgressError::Resolve(_))) => (NO_SUCH_NAME, Vec::new()),
             Ok(Err(_)) => (REFUSED, Vec::new()),
@@ -723,8 +755,8 @@ mod tests {
     /// The system of this computer is asked for a name and nobody else.
     #[tokio::test(start_paused = true)]
     async fn names_are_asked_of_this_computer_alone() {
-        let knows = Knows(std::sync::Mutex::default());
-        let places = Semaphore::new(1);
+        let knows = Arc::new(Knows(std::sync::Mutex::default()));
+        let home: Arc<dyn Outside> = knows.clone();
         for (name, kind, says, found) in [
             ("Two.Example.org", 1, FINE, 2),
             ("many.example", 1, FINE, MOST_FOUND),
@@ -737,7 +769,7 @@ mod tests {
             let asked = q.len();
             q.extend([0, 0, 41, 4, 0, 0, 0, 0, 0, 0, 0]); // most programs say how much they take
             q[11] = 1;
-            let a = answer(&knows, &places, &q).await.unwrap();
+            let a = answer(&home, &Names::new(1), &q).await.unwrap();
             assert_eq!(
                 (&a[..2], a[2], a[3]),
                 (&q[..2], 0x81, 0x80 | says),
@@ -758,7 +790,8 @@ mod tests {
         }
         // An IPv6 address, a service, a text: there is none, and nobody has to be asked for that.
         for kind in [28, 33, 65, 16] {
-            let a = answer(&knows, &places, &question("two.example.org", kind)).await;
+            let q = question("two.example.org", kind);
+            let a = answer(&home, &Names::new(1), &q).await;
             assert_eq!(a.unwrap()[2..12], [0x81, 0x80, 0, 1, 0, 0, 0, 0, 0, 0]);
         }
         for odd in ["a b.example", "a\nb.example", "", "\u{e4}.example"] {
@@ -766,10 +799,92 @@ mod tests {
             if odd.is_empty() {
                 q.remove(12); // the root is one zero
             }
-            let a = answer(&knows, &places, &q).await;
+            let a = answer(&home, &Names::new(1), &q).await;
             assert!(a.is_none_or(|a| a[3] == 0x80 | NO_SUCH_NAME), "{odd:?}");
         }
         assert!(knows.0.lock().unwrap().is_empty());
+    }
+
+    /// The system of a home whose name server does not answer: each name takes a minute.
+    #[derive(Default)]
+    struct Slow {
+        now: std::sync::atomic::AtomicUsize,
+        most: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Outside for Slow {
+        fn connect(&self, _: SocketAddrV4) -> Dial<'_> {
+            panic!("only names here");
+        }
+
+        fn datagram(&self, _: &[u8], _: SocketAddrV4) -> Option<SocketAddr> {
+            panic!("only names here");
+        }
+
+        fn addresses<'a>(&'a self, _: &'a str) -> Found<'a> {
+            use std::sync::atomic::Ordering::SeqCst;
+            Box::pin(async move {
+                let now = self.now.fetch_add(1, SeqCst) + 1;
+                self.most.fetch_max(now, SeqCst);
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                self.now.fetch_sub(1, SeqCst);
+                Ok(Vec::new())
+            })
+        }
+    }
+
+    /// Whoever has asked gives up after some seconds, and the system goes on looking. However many slow names somebody
+    /// asks for, and how often, no more threads than these are busy with them, and the others have places of their own.
+    #[tokio::test(start_paused = true)]
+    async fn names_that_nobody_answers_take_no_more_threads() {
+        let (slow, knows) = (
+            Arc::new(Slow::default()),
+            Arc::new(Knows(Default::default())),
+        );
+        let (all, asked) = (Names::new(12), question("slow.example", 1));
+        let (bad, good) = (all.with(8), all.with(8));
+        let home: Arc<dyn Outside> = slow.clone();
+        for _ in 0..3 {
+            let many = (0..40).map(|_| answer(&home, &bad, &asked));
+            for a in futures::future::join_all(many).await {
+                assert_eq!(a.unwrap()[3], 0x80 | FAILED);
+            }
+        }
+        assert_eq!(slow.most.load(std::sync::atomic::Ordering::SeqCst), 8);
+        let a = answer(&(knows as _), &good, &question("Two.Example.org", 1)).await;
+        assert_eq!(a.unwrap()[3], 0x80 | FINE, "another one waits for nobody");
+        tokio::time::advance(Duration::from_secs(60)).await;
+        let knows: Arc<dyn Outside> = Arc::new(Knows(Default::default()));
+        let a = answer(&knows, &bad, &question("Two.Example.org", 1)).await;
+        assert_eq!(
+            a.unwrap()[3],
+            0x80 | FINE,
+            "the system has ended, so there is a place"
+        );
+    }
+
+    /// However many guests the owner lets in, and all but one of them ask for names that nobody answers.
+    #[tokio::test(start_paused = true)]
+    async fn slow_names_of_all_others_hold_no_guest_up() {
+        for guests in [1, 5, 16, 17, 50] {
+            let all = crate::guests::Everybody::new(|most| most);
+            let (slow, asked) = (Arc::new(Slow::default()), question("slow.example", 1));
+            let home: Arc<dyn Outside> = slow.clone();
+            let others: Vec<_> = (1..guests).map(|_| all.names(guests)).collect();
+            let many = others
+                .iter()
+                .flat_map(|one| (0..20).map(|_| answer(&home, one, &asked)));
+            for a in futures::future::join_all(many).await {
+                assert_eq!(a.unwrap()[3], 0x80 | FAILED);
+            }
+            let busy = slow.now.load(std::sync::atomic::Ordering::SeqCst);
+            assert!(busy >= 2 * (guests - 1) && busy < 128, "{guests}: {busy}");
+            let knows: Arc<dyn Outside> = Arc::new(Knows(Default::default()));
+            let (asked, began) = (question("Two.Example.org", 1), Instant::now());
+            let a = answer(&knows, &all.names(guests), &asked).await;
+            assert_eq!(a.unwrap()[3], 0x80 | FINE, "one of {guests}");
+            assert_eq!(began.elapsed(), Duration::ZERO, "one of {guests}");
+        }
     }
 
     /// Somebody who tries names at a stranger's home does not find out what is there.
@@ -789,9 +904,10 @@ mod tests {
         let home = ForGuests {
             guard: Arc::new(fake::guard(&Arc::new(network))),
             lists: Arc::new(iogrid_anti_abuse::InMemoryFilter::new()),
+            id: "one".into(),
         };
         home.guard.let_guests(true);
-        let places = Semaphore::new(1);
+        let home: Arc<dyn Outside> = Arc::new(home);
         for (name, says) in [
             ("shop.example", FINE),
             ("nas.fritz.box", NO_SUCH_NAME),
@@ -799,7 +915,7 @@ mod tests {
             ("printer.fritz.box", NO_SUCH_NAME),
             ("nas.local", NO_SUCH_NAME),
         ] {
-            let a = answer(&home, &places, &question(name, 1)).await;
+            let a = answer(&home, &Names::new(1), &question(name, 1)).await;
             assert_eq!(a.unwrap()[3], 0x80 | says, "{name}");
         }
         for (took, later) in [(0, 1000), (20, 980), (999, 1), (1001, 999)] {
@@ -838,7 +954,7 @@ mod tests {
             wake: Rc::default(),
             clock: Clock::default(),
             outside: Arc::new(Everywhere),
-            names: Rc::new(Semaphore::new(1)),
+            names: Names::new(1),
             limits: Some(Limits::new(&everybody)),
         };
         let here = tokio::task::LocalSet::new();

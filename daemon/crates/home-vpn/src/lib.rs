@@ -44,7 +44,7 @@ use iogrid_routing::beside_vpn;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-pub use guests::ForGuests;
+pub use guests::{for_guests, ForGuests};
 pub use outside::{Dial, Found, Outside};
 use socket::{Sender, Socket};
 
@@ -84,14 +84,16 @@ pub struct Config {
     /// The file in which the devices' keys are remembered.
     pub state: PathBuf,
     pub outside: Arc<dyn Outside>,
-    /// The same for guests.
-    pub outside_for_guests: Arc<dyn Outside>,
+    /// The same for the guest with this id.
+    pub outside_for_guests: ForEach,
     /// The owner has said no to guests on our website. It writes that down here, and says whether it is written.
     pub stop: Arc<dyn Fn() -> bool + Send + Sync>,
     pub clock: Clock,
     #[cfg(feature = "pretend")]
     pub pretend: Option<Pretend>,
 }
+
+pub type ForEach = Arc<dyn Fn(&str) -> Arc<dyn Outside> + Send + Sync>;
 
 type Takes = (usize, bool, Option<&'static str>);
 

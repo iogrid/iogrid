@@ -22,10 +22,11 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/config"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/domains"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters"
+	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/destroylist"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/gsb"
-	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/openphish"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/phishtank"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/photodna"
+	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/guests"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/handler"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/ports"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/ratelimit"
@@ -64,7 +65,7 @@ func main() {
 	}()
 
 	cfg := config.Load()
-	svc, cleanup := build(cfg, logger)
+	svc, badHosts, cleanup := build(cfg, logger)
 	defer cleanup()
 
 	hr := health.New()
@@ -75,7 +76,7 @@ func main() {
 		Logger:      logger,
 		Health:      hr,
 		Mount: func(r chi.Router) {
-			server.Mount(r, svc)
+			server.Mount(r, svc, badHosts.Handle)
 		},
 	}); err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))
@@ -85,8 +86,8 @@ func main() {
 
 // build composes every dependency into the handler.Service and returns
 // a cleanup func that releases background resources (NATS, Redis,
-// feed-refresh goroutines).
-func build(cfg config.Config, logger *slog.Logger) (*handler.Service, func()) {
+// feed-refresh goroutines). The lists are for the guests in somebody's home.
+func build(cfg config.Config, logger *slog.Logger) (*handler.Service, *guests.Lists, func()) {
 	cleanups := []func(){}
 	addCleanup := func(f func()) { cleanups = append(cleanups, f) }
 
@@ -139,23 +140,40 @@ func build(cfg config.Config, logger *slog.Logger) (*handler.Service, func()) {
 		Logger:        logger,
 	}).Start(pruneCtx)
 
+	open, not := filters.OpenedBy(cfg.AllowDomains)
+	if len(not) > 0 {
+		logger.Warn("some entries of ALLOW_DOMAINS open nothing: each has to be a domain of its own", slog.Any("entries", not))
+	}
+	logger.Info("the lists of bad addresses", slog.Bool("phishtank", cfg.PhishTankOn), slog.Bool("destroylist", cfg.DestroylistOn),
+		slog.Any("never_closed", open))
+	if !cfg.PhishTankOn || !cfg.DestroylistOn {
+		logger.Warn("a list of bad addresses is switched off: customers are checked without it, and no home lets in a guest")
+	}
+
 	// Reputation backends. Each one Start()s its own refresh goroutine.
 	ptCtx, ptCancel := context.WithCancel(context.Background())
 	addCleanup(ptCancel)
 	pt := phishtank.New(phishtank.Options{
 		APIKey:  cfg.PhishTankAPIKey,
 		Refresh: cfg.PhishTankRefresh,
+		Open:    open,
 	})
+	if !cfg.PhishTankOn {
+		pt.Disable()
+	}
 	if cfg.PhishTankAPIKey == "" {
 		logger.Warn("PHISHTANK_API_KEY unset; using public unauthenticated feed",
-			slog.String("impact", "rate-limited to ~hourly refresh"))
+			slog.String("impact", "about 25 downloads a day for one address"))
 	}
 	pt.Start(ptCtx)
 
-	opCtx, opCancel := context.WithCancel(context.Background())
-	addCleanup(opCancel)
-	op := openphish.New(openphish.Options{Refresh: cfg.OpenPhishRefresh})
-	op.Start(opCtx)
+	dlCtx, dlCancel := context.WithCancel(context.Background())
+	addCleanup(dlCancel)
+	dl := destroylist.New(destroylist.Options{Open: open})
+	if !cfg.DestroylistOn {
+		dl.Disable()
+	}
+	dl.Start(dlCtx)
 
 	gs := gsb.New(gsb.Options{APIKey: cfg.GSBAPIKey, ClientID: "iogrid", ClientVersion: serviceVersion})
 	if !gs.Enabled() {
@@ -186,7 +204,7 @@ func build(cfg config.Config, logger *slog.Logger) (*handler.Service, func()) {
 		}).Start(pdCtx)
 	}
 
-	orch := filters.NewOrchestrator(pt, op, gs, pd)
+	orch := filters.NewOrchestrator(pt, dl, gs, pd)
 
 	limiter := ratelimit.New(ratelimit.Config{
 		DefaultCustomerRate:   cfg.DefaultCustomerRPS,
@@ -200,6 +218,11 @@ func build(cfg config.Config, logger *slog.Logger) (*handler.Service, func()) {
 		domainPolicy.LoadBlocked(cfg.BlockDomains)
 		logger.Info("loaded operator deny-list from BLOCK_DOMAINS",
 			slog.Int("count", domainPolicy.BlockedCount()))
+	}
+	closed, others := domainPolicy.Blocked()
+	if len(others) > 0 {
+		logger.Warn("some patterns of BLOCK_DOMAINS do not hold for the guests in a home: only a domain and *.domain do",
+			slog.Any("patterns", others))
 	}
 
 	// No real SBOM / vulnerability scanner is wired yet (osv-scanner /
@@ -231,5 +254,5 @@ func build(cfg config.Config, logger *slog.Logger) (*handler.Service, func()) {
 			cleanups[i]()
 		}
 	}
-	return svc, cleanup
+	return svc, &guests.Lists{Sources: []guests.Feed{pt, dl}, Closed: closed}, cleanup
 }

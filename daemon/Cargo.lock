@@ -1650,7 +1650,6 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.18",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -1937,7 +1936,6 @@ dependencies = [
  "hostname",
  "http",
  "hyper-util",
- "iogrid-anti-abuse",
  "iogrid-routing",
  "iogrid-scheduler",
  "parking_lot",

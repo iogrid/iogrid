@@ -68,12 +68,18 @@ spec:
               value: info
             - name: SERVICE_NAME
               value: antiabuse-svc
+            # The lists of bad addresses are made anew while the ones from before are still there. Go tidies up in time then,
+            # well before the limit of 512Mi at which the cluster ends the service.
+            - name: GOMEMLIMIT
+              value: 300MiB
             # BLOCK_DOMAINS — comma-separated deny-list (glob patterns OK).
             # Empty by default; staging / e2e overlays prepopulate
             # known-bad fixtures, prod sources the live list from
             # antiabuse-svc-config (DB-backed loader in Phase 1).
             - name: BLOCK_DOMAINS
               value: ""
+          # Here stand ALLOW_DOMAINS, PHISHTANK_ENABLED and DESTROYLIST_ENABLED when a list closes an honest site (README of
+          # the service). An entry under env would win over them, so they have none.
           envFrom:
             - configMapRef:
                 name: antiabuse-svc-config

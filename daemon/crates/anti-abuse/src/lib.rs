@@ -1,21 +1,23 @@
 //! Anti-abuse — local pre-flight filters.
 //!
-//! Mirrors the SAME filter set that runs server-side (`antiabuse-svc`) so the
-//! provider can audit, from the local UI bridge, exactly which rules are
-//! active on their daemon. Filter rules are pulled from the coordinator on
-//! startup and on every rule-set update event.
+//! It holds the bad hosts that `antiabuse-svc` knows, so that the provider can
+//! audit, from the local UI bridge, exactly which rules are active on their
+//! daemon. `bad_hosts.rs` in `iogrid-core` fetches them while the owner shares
+//! the internet of this home. Before that the filter is empty and allows
+//! everything: [`InMemoryFilter::lists_age`] says so, and whoever lets strangers
+//! out has to ask it.
 //!
 //! The implementation is intentionally allocation-light: the active ruleset
 //! lives behind an `Arc<RwLock<Inner>>` and `check()` only takes the read
 //! lock, so SOCKS5 / proxy traffic on the hot path does not contend with the
-//! 5-minute refresh task.
+//! refresh.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -93,13 +95,16 @@ pub struct RulesetSnapshot {
     pub per_customer_rpm: u32,
     /// SHA-256 hex of the ruleset content — compared with coordinator for drift.
     pub ruleset_hash: String,
-    /// Last refresh from coordinator.
+    /// When the lists were current, by the clock of this computer. `None`:
+    /// nobody knows.
     pub last_refreshed_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Default)]
 struct Inner {
     snapshot: RulesetSnapshot,
+    /// How old the lists were at that moment.
+    came: Option<(Instant, Duration)>,
     phish_set: HashSet<String>,
     csam_set: HashSet<String>,
     blocked_ports_set: HashSet<u16>,
@@ -138,9 +143,34 @@ impl InMemoryFilter {
                     .to_lowercase()
             })
             .collect();
+        g.came = snapshot
+            .last_refreshed_at
+            .map(|at| (Instant::now(), since(at)));
         g.snapshot = snapshot;
         g.phish_set = phish;
         g.csam_set = csam;
+    }
+
+    /// The same lists are still current, and `age` old.
+    pub fn confirm(&self, age: Duration) {
+        let mut g = self.inner.write();
+        g.came = Some((Instant::now(), age));
+        g.snapshot.last_refreshed_at = chrono::Duration::from_std(age)
+            .ok()
+            .and_then(|age| Utc::now().checked_sub_signed(age));
+    }
+
+    /// How old the list of bad hosts is, or `None` without one: then this filter
+    /// stops nobody.
+    pub fn lists_age(&self) -> Option<Duration> {
+        let g = self.inner.read();
+        if g.phish_set.is_empty() {
+            return None;
+        }
+        // One clock stands still while this computer sleeps, and the other one can be set back.
+        let (came, age) = g.came?;
+        let by_the_wall = since(g.snapshot.last_refreshed_at?);
+        Some(by_the_wall.max(age.saturating_add(came.elapsed())))
     }
 
     /// Per-customer rate-limit gate. Sliding 60-second window.
@@ -149,6 +179,11 @@ impl InMemoryFilter {
             return true;
         }
         let mut g = self.inner.write();
+        if !g.rate_buckets.contains_key(customer_id) {
+            // Whoever is gone leaves nothing behind.
+            g.rate_buckets
+                .retain(|_, (from, _)| (now - *from).num_seconds() < 60);
+        }
         let entry = g
             .rate_buckets
             .entry(customer_id.to_string())
@@ -187,10 +222,12 @@ impl Filter for InMemoryFilter {
             }
         }
         // 3. Host-based checks.
-        let host = host_of(&req.destination_url).map(|h| h.to_lowercase());
+        let host = host_of(&req.destination_url).map(|h| h.trim_end_matches('.').to_lowercase());
         if let Some(host) = host.as_deref() {
             let g = self.inner.read();
-            if g.phish_set.contains(host) {
+            // The lists name a site without its www, and it is the same site with it.
+            let bare = host.strip_prefix("www.").unwrap_or(host);
+            if g.phish_set.contains(host) || g.phish_set.contains(bare) {
                 return Ok(Verdict::Block {
                     category: "phish".into(),
                     detail: format!("destination host {host} on phish blocklist"),
@@ -223,65 +260,8 @@ impl Filter for InMemoryFilter {
     }
 }
 
-/// Trait describing the "where do rule updates come from" backplane. The
-/// coordinator implementation lives in the transport crate; tests use the
-/// `StaticRulesetSource` below.
-#[async_trait]
-pub trait RulesetSource: Send + Sync {
-    /// Fetch the current desired ruleset.
-    async fn fetch(&self) -> Result<RulesetBundle, AntiAbuseError>;
-}
-
-/// Bundle returned by `RulesetSource::fetch`.
-#[derive(Debug, Clone, Default)]
-pub struct RulesetBundle {
-    /// The display snapshot (hash + counts + ports + destinations).
-    pub snapshot: RulesetSnapshot,
-    /// Phish domains the daemon should block.
-    pub phish: HashSet<String>,
-    /// CSAM hashes the daemon should block.
-    pub csam: HashSet<String>,
-}
-
-/// Static ruleset source — returns the same bundle on every call. Used by tests.
-#[derive(Debug, Clone)]
-pub struct StaticRulesetSource(pub RulesetBundle);
-
-#[async_trait]
-impl RulesetSource for StaticRulesetSource {
-    async fn fetch(&self) -> Result<RulesetBundle, AntiAbuseError> {
-        Ok(self.0.clone())
-    }
-}
-
-/// Background refresher — pulls from `RulesetSource` every `interval` and
-/// installs the result into the target filter. Returns the spawned task handle.
-pub fn spawn_refresher<S>(
-    filter: InMemoryFilter,
-    source: Arc<S>,
-    interval: Duration,
-) -> tokio::task::JoinHandle<()>
-where
-    S: RulesetSource + 'static,
-{
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(interval);
-        // First tick fires immediately — good, we want a cold-start refresh.
-        loop {
-            ticker.tick().await;
-            match source.fetch().await {
-                Ok(bundle) => {
-                    let mut snap = bundle.snapshot.clone();
-                    snap.last_refreshed_at = Some(Utc::now());
-                    filter.install(snap, bundle.phish, bundle.csam);
-                    tracing::debug!("anti-abuse ruleset refreshed");
-                }
-                Err(err) => {
-                    tracing::warn!(%err, "anti-abuse ruleset refresh failed");
-                }
-            }
-        }
-    })
+fn since(at: DateTime<Utc>) -> Duration {
+    (Utc::now() - at).to_std().unwrap_or_default()
 }
 
 fn host_of(url: &str) -> Option<&str> {
@@ -332,8 +312,14 @@ mod tests {
             phish,
             HashSet::new(),
         );
-        let v = f.check(&req("https://evil.example/x")).await.unwrap();
-        assert!(matches!(v, Verdict::Block { ref category, .. } if category == "phish"));
+        for url in [
+            "https://evil.example/x",
+            "EVIL.example.:443",
+            "www.evil.example",
+        ] {
+            let v = f.check(&req(url)).await.unwrap();
+            assert!(matches!(v, Verdict::Block { ref category, .. } if category == "phish"));
+        }
     }
 
     #[tokio::test]
@@ -404,30 +390,45 @@ mod tests {
         }
         let v = f.check(&r).await.unwrap();
         assert!(matches!(v, Verdict::Block { category, .. } if category == "rate-limit"));
+        // Another one has a count of their own, and those of a minute ago leave none.
+        f.inner.write().rate_buckets.get_mut("c1").unwrap().0 -= chrono::Duration::seconds(60);
+        let other = FilterRequest {
+            customer_id: "c2".into(),
+            ..r
+        };
+        assert_eq!(f.check(&other).await.unwrap(), Verdict::Allow);
+        assert_eq!(f.inner.read().rate_buckets.len(), 1);
     }
 
-    #[tokio::test]
-    async fn refresher_installs_bundle_on_first_tick() {
+    #[test]
+    fn lists_are_as_old_as_the_server_says_and_grow_older() {
+        let hours = |n: u64| Duration::from_secs(n * 3600);
         let f = InMemoryFilter::new();
-        let bundle = RulesetBundle {
-            snapshot: RulesetSnapshot {
-                phish_domains: 1,
-                ruleset_hash: "abc".into(),
+        let install = |hosts: &[&str], at| {
+            let snapshot = RulesetSnapshot {
+                last_refreshed_at: at,
                 ..Default::default()
-            },
-            phish: HashSet::from_iter(["bad.example".into()]),
-            csam: HashSet::new(),
+            };
+            let hosts = hosts.iter().map(|h| h.to_string()).collect();
+            f.install(snapshot, hosts, HashSet::new());
         };
-        let h = spawn_refresher(
-            f.clone(),
-            Arc::new(StaticRulesetSource(bundle)),
-            Duration::from_millis(20),
-        );
-        tokio::time::sleep(Duration::from_millis(40)).await;
-        h.abort();
-        let snap = f.ruleset_snapshot();
-        assert_eq!(snap.ruleset_hash, "abc");
-        assert!(snap.last_refreshed_at.is_some());
+        assert_eq!(f.lists_age(), None, "none has come");
+        install(&["evil.example"], None);
+        assert_eq!(f.lists_age(), None, "nobody knows from when they are");
+        install(&[], Some(Utc::now()));
+        assert_eq!(f.lists_age(), None, "nothing is in them");
+        install(&["evil.example"], Some(Utc::now() - hours(3)));
+        let age = f.lists_age().unwrap();
+        assert!(age >= hours(3) && age < hours(4), "{age:?}");
+        f.confirm(hours(1));
+        let age = f.lists_age().unwrap();
+        assert!(age >= hours(1) && age < hours(2), "{age:?}");
+        // Somebody sets the clock back, and the lists do not get younger by it.
+        f.inner.write().snapshot.last_refreshed_at = Some(Utc::now() + hours(50));
+        assert!(f.lists_age().unwrap() >= hours(1));
+        // The computer has slept, and only the clock on the wall has gone on.
+        f.inner.write().snapshot.last_refreshed_at = Some(Utc::now() - hours(50));
+        assert!(f.lists_age().unwrap() >= hours(50));
     }
 
     #[test]

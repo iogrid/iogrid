@@ -9,6 +9,9 @@
 //! What the browser sends after a `#` it tells nobody. The website never asks this port with
 //! a script of its own: browsers ask people for a permission then, or refuse it.
 //!
+//! The address can come from the website alone. So where an order needs the person's own yes, the program does nothing
+//! at first and hands the page what it means. The page shows that, and sends the same order again after the click.
+//!
 //! Everybody on this machine reaches the port, and through a browser every website does. So:
 //! no other name than the address itself (against a name that suddenly leads here), a POST
 //! only from the page here, no frame around it, and nothing at all without the secret. On
@@ -59,6 +62,9 @@ pub struct Order {
     /// See `share`: gigabytes in a month.
     #[serde(default)]
     pub gb: Option<u32>,
+    /// The person has read [`Answer::asks`] on the page here and has clicked yes. It is never in the address.
+    #[serde(default)]
+    pub agreed: bool,
     /// The account of this machine that brings it, by what the kernel of Linux says. The page cannot say it.
     /// `None`: nobody knows.
     #[serde(skip)]
@@ -83,6 +89,7 @@ impl std::fmt::Debug for Order {
             .field("share", &self.share)
             .field("mbits", &self.mbits)
             .field("gb", &self.gb)
+            .field("agreed", &self.agreed)
             .finish_non_exhaustive()
     }
 }
@@ -94,6 +101,9 @@ pub struct Answer {
     pub ok: bool,
     /// For the person.
     pub words: String,
+    /// Nothing is done yet: the person has to read this first and say yes to it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<String>,
     /// Where the browser goes on: back to the website, or there for another try. Empty: there
     /// is nowhere to go.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -233,7 +243,7 @@ async fn order(
         .zip(here.address.parse().ok())
         .and_then(|(ConnectInfo(from), to)| account_of(*from, to));
     let done = here.door.connect(order).await;
-    let status = if done.ok {
+    let status = if done.ok || !done.asks.is_empty() {
         StatusCode::OK
     } else {
         StatusCode::CONFLICT
@@ -260,11 +270,13 @@ mod tests {
     #[async_trait]
     impl Door for Heard {
         async fn connect(&self, order: Order) -> Answer {
-            let ok = order.secret == "s";
+            let asks = order.share == Some(true) && !order.agreed;
+            let ok = order.secret == "s" && !asks;
             self.0.lock().push(order);
             Answer {
                 ok,
                 words: "words".into(),
+                asks: asks.then(|| "what it means".into()).into_iter().collect(),
                 next: String::new(),
             }
         }
@@ -319,13 +331,25 @@ mod tests {
         let wrong = ORDER.replace("\"s\"", "\"x\"");
         let (status, _, _) = ask(&door, "POST", "/connect", &own, &wrong).await;
         assert_eq!(status, StatusCode::CONFLICT);
+        let yes = r#"{"secret":"s","share":true}"#;
+        let (status, _, text) = ask(&door, "POST", "/connect", &own, yes).await;
+        assert_eq!(
+            (status, text.as_str()),
+            (
+                StatusCode::OK,
+                r#"{"ok":false,"words":"words","asks":["what it means"]}"#
+            )
+        );
+        let yes = r#"{"secret":"s","share":true,"agreed":true}"#;
+        let (status, _, text) = ask(&door, "POST", "/connect", &own, yes).await;
+        assert!(status == StatusCode::OK && !text.contains("asks"), "{text}");
         let heard = door.0.lock();
-        assert_eq!(heard.len(), 2);
+        assert_eq!(heard.len(), 4);
         assert_eq!((heard[0].iphone, heard[0].android), (Some(true), None));
         assert!(heard[0].wants_something());
         assert_eq!(
             format!("{:?}", heard[0]),
-            "Order { iphone: Some(true), android: None, own: None, awake: None, share: None, mbits: None, gb: None, .. }"
+            "Order { iphone: Some(true), android: None, own: None, awake: None, share: None, mbits: None, gb: None, agreed: false, .. }"
         );
         let more = r#"{"secret":"s","own":false,"awake":false,"share":true,"mbits":50,"gb":7}"#;
         let more: Order = serde_json::from_str(more).unwrap();

@@ -46,7 +46,7 @@ func Window(year int, q Quarter) (start, end time.Time, err error) {
 var Categories = []string{
 	"csam_hash_match",
 	"phishtank_listed",
-	"openphish_listed",
+	"destroylist_listed",
 	"google_safe_browsing_match",
 	"banking_blocked",
 	"government_blocked",
@@ -343,5 +343,5 @@ const defaultMethodology = `Counts are derived from the NATS JetStream AUDIT str
 	`pipeline does not inflate the block rate. Law-enforcement inquiries ` +
 	`include every inbound subpoena, MLAT, warrant, or informal request ` +
 	`processed by counsel during the window. PhotoDNA / PhishTank / ` +
-	`OpenPhish hit-rates are computed as (backend blocks) / (backend checks) ` +
+	`Destroylist hit-rates are computed as (backend blocks) / (backend checks) ` +
 	`over the same window.`

@@ -1,6 +1,8 @@
 package phishtank
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -9,7 +11,7 @@ import (
 )
 
 const sampleFeed = `[
-  {"url": "https://malicious.example.com/login"},
+  {"url": "https://malicious.example/login"},
   {"url": "http://evil.test/phish"},
   {"url": "HTTPS://Mixed.Case.Example/"}
 ]`
@@ -21,7 +23,7 @@ func TestRefreshAndLookup(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	b := New(Options{FeedURL: srv.URL, Refresh: time.Hour})
+	b := New(Options{FeedURL: srv.URL, Refresh: time.Hour, Least: 3})
 	if err := b.Refresh(context.Background()); err != nil {
 		t.Fatalf("Refresh err: %v", err)
 	}
@@ -30,7 +32,7 @@ func TestRefreshAndLookup(t *testing.T) {
 	}
 
 	// Exact match
-	r := b.CheckURL(context.Background(), "https://malicious.example.com/login")
+	r := b.CheckURL(context.Background(), "https://malicious.example/login")
 	if !r.Match {
 		t.Errorf("expected match for known phish URL; got %+v", r)
 	}
@@ -51,17 +53,17 @@ func TestRefresh_HTTPError(t *testing.T) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
-	b := New(Options{FeedURL: srv.URL})
+	b := New(Options{FeedURL: srv.URL, Least: 3})
 	if err := b.Refresh(context.Background()); err == nil {
 		t.Fatal("Refresh should fail on 500")
 	}
 }
 
-func TestCheckDomain_Noop(t *testing.T) {
+func TestCheckDomain_BeforeTheFeedHasCome(t *testing.T) {
 	b := New(Options{FeedURL: "http://unused"})
 	r := b.CheckDomain(context.Background(), "anything")
 	if r.Match {
-		t.Errorf("CheckDomain should never match (URL-only feed)")
+		t.Errorf("CheckDomain matches without a feed")
 	}
 }
 
@@ -70,11 +72,49 @@ func TestDisable_ShortCircuits(t *testing.T) {
 		_, _ = w.Write([]byte(sampleFeed))
 	}))
 	defer srv.Close()
-	b := New(Options{FeedURL: srv.URL})
-	_ = b.Refresh(context.Background())
+	b := New(Options{FeedURL: srv.URL, Least: 3})
+	if err := b.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	b.Disable()
-	r := b.CheckURL(context.Background(), "https://malicious.example.com/login")
-	if r.Match {
+	r := b.CheckURL(context.Background(), "https://malicious.example/login")
+	if r.Match || b.CheckDomain(context.Background(), "malicious.example").Match {
 		t.Errorf("disabled backend should never match")
+	}
+}
+
+// Without a key PhishTank has only the packed file, and it says when that was written.
+func TestThePackedFeedIsAsOldAsItSays(t *testing.T) {
+	var packed bytes.Buffer
+	zip := gzip.NewWriter(&packed)
+	_, _ = zip.Write([]byte(sampleFeed))
+	_ = zip.Close()
+	written := time.Now().Add(-3 * time.Hour).UTC().Truncate(time.Second)
+	says, body := written, packed.Bytes()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/gzip")
+		w.Header().Set("Last-Modified", says.Format(http.TimeFormat))
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+	b := New(Options{FeedURL: srv.URL, Least: 3})
+	if err := b.Refresh(t.Context()); err != nil || b.Size() != 3 || !b.LastSync().Equal(written) {
+		t.Fatalf("%v: %d addresses of %v, want 3 of %v", err, b.Size(), b.LastSync(), written)
+	}
+	for name, bad := range map[string][]byte{
+		"half of it, packed":    packed.Bytes()[:packed.Len()/2],
+		"half of it":            []byte(sampleFeed[:len(sampleFeed)-2]),
+		"something else, in {}": []byte(`{"url":"https://evil.example/"}`),
+		"a page":                []byte("<html>please wait</html>"),
+	} {
+		body = bad
+		if err := b.Refresh(t.Context()); err == nil || b.Size() != 3 || !b.LastSync().Equal(written) {
+			t.Errorf("%s: %v, %d addresses of %v", name, err, b.Size(), b.LastSync())
+		}
+	}
+	// A date to come makes nothing young.
+	says, body = time.Now().Add(time.Hour).UTC(), packed.Bytes()
+	if err := b.Refresh(t.Context()); err != nil || b.LastSync().After(time.Now()) {
+		t.Errorf("%v: it was written at %v", err, b.LastSync())
 	}
 }

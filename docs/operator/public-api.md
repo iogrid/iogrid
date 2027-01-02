@@ -91,6 +91,7 @@ for such words in the answers.
 | `POST /sessions/{id}/heartbeat` | iOS tunnel, at the end of a session | API key of the session's customer |
 | `POST /sessions/{id}/bind-provider` | daemon `routing/src/peer_binder.rs` | the provider the session is assigned to. It may answer the phone's question for a second key here, once |
 | `/providers/{id}/register`, `candidates`, `health`, `offline`, `assigned-sessions`, `bound-sessions` | daemon `routing/src/{health,ice,peer_binder}.rs` | that provider |
+| `GET /providers/{id}/bad-hosts` | daemon `core/src/bad_hosts.rs`, where the owner shares | that provider. The hosts that no guest reaches, and how old the list is. With `?have=<hash>` only the age when it is still the same. 503 while there is none: then the home lets in nobody |
 | `GET /customers/{id}/sessions`, `POST …/terminate-all` | CLI | that customer |
 | `GET /customers/{id}/plan` | iOS app | that customer: until when he has paid, what he has used of the free share, and why his VPN is stopped if we have stopped it |
 | `POST /months` | iOS app, 2.4 and later; the programs for a Mac and for Android | API key in the body, and the secret of a month that is paid. billing-svc says whether it is, and it counts once. Whoever has the secret is on the month: five devices at the same time, ten in all ([the contract](../contracts/vpn-month-v1.md)) |

@@ -24,6 +24,19 @@ impl Senses for Place {
     }
 }
 
+/// A computer at home and on its charger.
+pub(crate) struct AtHome;
+
+impl Senses for AtHome {
+    fn address(&self) -> Option<IpAddr> {
+        Some(Ipv4Addr::LOCALHOST.into())
+    }
+
+    fn look(&self) -> Here {
+        here(router(HOME), false)
+    }
+}
+
 fn here(network: Network, battery: bool) -> Here {
     Here { network, battery }
 }
@@ -39,10 +52,22 @@ struct World {
     sharing: Arc<Sharing>,
 }
 
+/// The lists that our server keeps, from so long ago.
+pub(crate) fn lists(age: Duration) -> InMemoryFilter {
+    let lists = InMemoryFilter::new();
+    let snapshot = iogrid_anti_abuse::RulesetSnapshot {
+        last_refreshed_at: Some(Utc::now() - age),
+        ..Default::default()
+    };
+    lists.install(snapshot, ["evil.example".into()].into(), [].into());
+    lists
+}
+
 fn starts(dir: &Path, place: &Arc<Place>, paused: &Arc<Mutex<bool>>) -> Arc<Sharing> {
     let guard = Arc::new(EgressGuard::new("https://api.example.com", None));
     let paused = paused.clone();
-    let sharing = Sharing::new(dir, guard, place.clone(), move || *paused.lock());
+    let lists = Arc::new(lists(Duration::ZERO));
+    let sharing = Sharing::new(dir, guard, place.clone(), lists, move || *paused.lock());
     Arc::new(sharing)
 }
 
@@ -144,6 +169,30 @@ fn a_yes_is_for_the_home_alone() {
     assert!(!w.is_open(), "nobody knows where it is");
 }
 
+/// Without them a stranger could open from this home what nobody may open from anywhere.
+#[test]
+fn nobody_comes_without_the_lists_of_bad_hosts() {
+    let w = world();
+    w.says_yes();
+    assert!(w.lets());
+    let hours = |n: u64| Duration::from_secs(n * 3600);
+    for (age, may) in [
+        (Some(hours(47)), true),
+        (Some(hours(48)), false),
+        (Some(Duration::ZERO), true),
+        (None, false),
+    ] {
+        match age {
+            Some(age) => w.sharing.lists.confirm(age),
+            None => (w.sharing.lists).install(Default::default(), [].into(), [].into()),
+        }
+        assert_eq!(w.lets(), may, "{age:?}");
+        let waits = w.sharing.opens.borrow().waits;
+        assert_eq!(waits, (!may).then_some("lists"));
+        assert_eq!(w.sharing.words().contains("lists of dangerous sites"), !may);
+    }
+}
+
 #[test]
 fn whatever_else_stands_in_the_file_is_no_yes() {
     let w = world();
@@ -151,6 +200,61 @@ fn whatever_else_stands_in_the_file_is_no_yes() {
         std::fs::write(w.dir.path().join(YES), text).unwrap();
         assert!(!w.lets(), "{text:?}");
     }
+}
+
+/// A link could write it there, with the limits that it liked.
+#[test]
+fn what_0_1_24_has_written_is_no_yes() {
+    let mut w = world();
+    std::fs::write(w.dir.path().join("share-my-internet"), format!("{HOME}\n")).unwrap();
+    std::fs::write(
+        w.dir.path().join("share-my-internet-limits.json"),
+        r#"{"mbits":1000,"month_gb":100000,"guests":50}"#,
+    )
+    .unwrap();
+    assert!(!chosen(w.dir.path()) && !w.lets());
+    w.sharing = starts(w.dir.path(), &w.place, &w.paused);
+    assert!(!w.lets());
+    let left: Vec<_> = std::fs::read_dir(w.dir.path())
+        .unwrap()
+        .map(|file| file.unwrap().file_name())
+        .collect();
+    assert_eq!(left, [ASKS_AGAIN]);
+
+    // He reads that, also after the next start, until he chooses.
+    let asks =
+        |w: &World| w.sharing.words().contains("asks you once more") && asks_again(w.dir.path());
+    assert!(asks(&w), "{}", w.sharing.words());
+    w.sharing = starts(w.dir.path(), &w.place, &w.paused);
+    assert!(!w.lets() && asks(&w));
+    let says = |share, mbits| Wish {
+        share,
+        mbits,
+        ..Wish::default()
+    };
+    for answer in [
+        says(Some(true), None),
+        says(Some(false), None),
+        says(None, Some(5)),
+    ] {
+        std::fs::write(w.dir.path().join("share-my-internet"), format!("{HOME}\n")).unwrap();
+        w.sharing = starts(w.dir.path(), &w.place, &w.paused);
+        assert!(!w.lets() && asks(&w));
+        answer.does(w.dir.path(), &*w.place).unwrap();
+        assert_eq!(w.lets(), answer.share == Some(true));
+        assert!(!w.sharing.words().contains("once more") && !asks_again(w.dir.path()));
+        no(w.dir.path()).unwrap();
+    }
+
+    let some = Limits {
+        guests: 2,
+        ..Limits::default()
+    };
+    some.write(w.dir.path()).unwrap();
+    w.says_yes();
+    w.sharing = starts(w.dir.path(), &w.place, &w.paused);
+    assert!(w.lets(), "a yes of today stays");
+    assert_eq!(Limits::read(w.dir.path()), some);
 }
 
 /// A no that comes while this program looks is not undone by what it has just seen.
@@ -368,6 +472,7 @@ async fn a_look_that_hangs_keeps_nobody() {
             dir.path(),
             guard.clone(),
             senses.clone(),
+            Arc::new(lists(Duration::ZERO)),
             || false,
         ));
         write_private(&dir.path().join(YES), HOME.as_bytes()).unwrap();

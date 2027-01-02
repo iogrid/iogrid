@@ -26,6 +26,8 @@ export interface ThisMac {
   awake?: "on" | "off";
   /** Whether people at our VPN go out through it. Not there: a program of before, which knows nothing of it. */
   share?: "on" | "off";
+  /** They did until 0.1.24, where nobody read what it means. That counts no more, and the owner has not chosen since. */
+  shareAgain?: boolean;
   /** How fast they are at most, in Mbit/s, and how much they use in a month, in GB. */
   mbits?: number;
   gb?: number;
@@ -95,6 +97,7 @@ export function readThisMac(hash: string): ThisMac | null {
     own: one("own", "on", "off"),
     awake: one("awake", "on", "off"),
     share: one("share", "on", "off"),
+    shareAgain: text("again") === "share" || undefined,
     mbits: number("mbits") ?? undefined,
     gb: number("gb") ?? undefined,
     onlyPhones: text("only") === "phones",

@@ -28,7 +28,6 @@
 #![deny(missing_docs)]
 
 pub mod identity;
-pub mod ruleset;
 pub mod same_computer;
 
 mod convert;

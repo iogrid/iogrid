@@ -165,8 +165,8 @@ struct Cli {
     command: Option<Cmd>,
 }
 
-/// "Share my internet". Only here and in the browser on this computer, so that no start of the program and no website
-/// can switch it on.
+/// "Share my internet". Only here and on the page that this computer shows itself, so that no start of the program and
+/// no website can switch it on.
 #[derive(clap::Args, Clone, Copy)]
 struct ShareArgs {
     /// Whether people at ioGrid's VPN go into the internet through this computer (yes or no). Normally not. Before a
