@@ -83,7 +83,7 @@ for such words in the answers.
 | **program-gateway** | | build-gateway `cmd/program-gateway` |
 | WebSocket `GET /v1/line` | daemon `line/src/lib.rs` | provider credential, in the `Authorization` of the upgrade. Then the line carries only our requests to the programs that run there ([the contract](../contracts/line-v1.md)). 503 while programs are off |
 | **vpn-svc** (`/v1/vpn`) | | `internal/server/guard.go` |
-| `GET /regions` | iOS app, CLI | open: region names and counts; while `VPN_HOMES` is on, in `homes` the countries in which a home has room; and in `kinds` how many of the computers that are on are in a home and how many in a data center ([what an internet connection counts as](../ARCHITECTURE.md#114-settings-of-a-machine)) |
+| `GET /regions` | iOS app, CLI | open: region names and counts; while `VPN_HOMES` is on, in `homes` the countries in which a home has room; while `VPN_DIRECT` is on, `own_home`: an app can offer somebody's own computer at home; and in `kinds` how many of the computers that are on are in a home and how many in a data center ([what an internet connection counts as](../ARCHITECTURE.md#114-settings-of-a-machine)) |
 | `GET /regions/{r}/providers` | iOS tunnel, CLI, CI | open, but only the count. Note 2 |
 | `POST /sessions`, `/sessions/mobile` | iOS app, CLI, SDKs | API key in the body. `"kind": "home"` or `"datacenter"` takes only such a computer, now and at a failover; without it any. None there: 503, never the other kind. A phone may send `mlkem768_key` and hears `mlkem768_answer` ([ADR 0025](../adr/0025-a-second-key-for-the-vpn.md)) |
 | `POST /sessions/home` | iOS tunnel (a place that is a home) | API key in the body, as for `/sessions/mobile`. The answer is a credential for the line `/way`, for one day and for one home that is somebody else's ([ADR 0033](../adr/0033-a-home-is-a-place-of-the-vpn.md)). 405 while `VPN_HOMES` is off |
@@ -194,6 +194,9 @@ else. Handlers are in
 | `POST /vpn/home/devices` | `computer`, a provider id | one of the user's own providers, else 404. program-gateway asks providers-svc again whose it is and in which country, and the computer itself whether its owner has said yes. The answer is the settings file with the pass, once |
 | | `name` | one line of at most 64 letters, shown to the user alone |
 | `DELETE /vpn/home/devices/{id}` | id of a device | program-gateway ends it only for its owner, anybody else gets 404 |
+| `GET /vpn/own` | nothing | the user from the login: his computers, and which of them lets his own devices out now, and his phones at vpn-svc. `{"on": false}` while `VPN_DIRECT` is off |
+| `POST /vpn/own/codes` | nothing | the code is for the account of the login; it works once, for 10 minutes, and whoever has it goes out through a computer of this account |
+| `DELETE /vpn/own/devices/{id}` | id of a phone | vpn-svc ends it only for its owner, anybody else gets 404 |
 | `GET /provide/dashboard`, `/schedule`, `/audit/stream` | provider id | one of the user's own providers |
 | `GET /provide/earnings`, `/earnings/builds` | state, payout id, build id to go on from | the owner is the user from the login; billing-svc answers only with his earnings |
 | `GET`, `POST /provide/earnings/wallet`, `POST /provide/earnings/wallet/ask`, `/undo` | wallet, number, signature; id of the change | the owner is the user from the login, and the mail about a change goes to his address. Asking needs a sign-in of the last five minutes; setting needs the signature of the wallet over the text of billing-svc |

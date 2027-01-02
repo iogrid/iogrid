@@ -45,6 +45,8 @@ type Access struct {
 	Homes *Homes
 	// UsedUp are the networks that many new numbers came from. nil: there is no such route.
 	UsedUp func() []UsedUp
+	// OwnHome: somebody can go out through their own computer at home. The list of the places says so to an app.
+	OwnHome bool
 	// Kept says what is kept about one person. nil: there is no database, and nothing stays.
 	Kept http.HandlerFunc
 }
@@ -79,7 +81,7 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 				}
 			})
 		})
-		if err = Mount(r, holding{st, access.Held, access.HeldNow, access.Uplink}, logger, validator, escrow, access.Homes); err == nil && access.Traffic != nil {
+		if err = Mount(r, holding{st, access.Held, access.HeldNow, access.Uplink}, logger, validator, escrow, access.Homes, access.OwnHome); err == nil && access.Traffic != nil {
 			MountTraffic(r, access.Traffic)
 		}
 		if err == nil && access.Months != nil && validator != nil {
