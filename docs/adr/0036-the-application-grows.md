@@ -107,7 +107,7 @@ When an administrator types his password for somebody else, that person has set 
 ## What is not done
 
 - The computer with a package manager other than apt or dnf. The page says that in one sentence, and the command of the website is still there.
-- Nothing is installed by itself: no part, and no newer version outside the updates of the system.
+- No part comes by itself. A newer version comes with the updates of the system, and on a Mac as [ADR 0035](./0035-the-vpn-takes-its-next-version-itself.md) says.
 - A Mac and a Windows computer: the contract has their side, the program comes next.
 - The power goes in the seconds between the note and the first package, and then the person installs the package `iogrid` himself and makes no service of his own:
   "take away" takes that package for ours.
