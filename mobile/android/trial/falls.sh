@@ -62,7 +62,7 @@ gate=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
 inside "ip route add $gate/32 dev eth0 table 77; ip rule add to $gate/32 lookup 77 pref 9000"
 serial=$(adb get-serialno)
 
-echo "== a stand-in for our server, for later"
+echo "== a stand-in for our server, for the sign-in and for later"
 source ./believe.sh
 table -L OUTPUT -n >/dev/null || { echo "no iptables: nothing can be counted"; exit 1; }
 
@@ -71,7 +71,7 @@ other=$(uid org.chromium.webview_shell); echo "another app: $other, our app: $(u
 table -I OUTPUT 1 -o eth0 -p tcp -d $knock --dport 80 --tcp-flags SYN,ACK SYN || exit 1
 inside "pm grant $app android.permission.POST_NOTIFICATIONS; appops set $app ACTIVATE_VPN allow; logcat -c"
 echo "== without the VPN: the counter counts"; falls 5 : "nothing" 1; trace
-front 4; hand tap Start; sleep 2; hand tap Connect; settle; words; trace
+front 4; sign_in; hand tap Connect; settle; words; trace
 echo "== with the VPN"; falls 5 : "nothing" 1
 
 echo "== killed, with another app in front"
@@ -104,20 +104,16 @@ mend_app; settle; words; trace; tunnels
 echo "-- killed while it goes through two"; home; falls 20 "kill -9 \$(pidof $app)" killed; front; settle; words; tunnels; trace
 hand tap Protection; sleep 1; hand tap "Extra privacy*"; sleep 1; inside 'input keyevent KEYCODE_BACK'; settle; words 200; tunnels
 
-echo "== what is free is used up (the stand-in says so), and the computer goes"
-stand_in -I; cut_app computers; falls 75 : nothing 6; words; says; pic 3-used; trace
+echo "== the GRID are used up (the stand-in says so): the VPN goes off within about a minute"
+touch used; stand_in -I; falls 75 : nothing 6; words; says; pic 3-used; trace
 inside "logcat -d -v time" 2>/dev/null >out/log-used.txt; tail -5 stand-in.log
-echo "-- killed then"; home; falls 20 "kill -9 \$(pidof $app)" killed; front; words; says; trace
-mend_app; stand_in -D
-hand tap Disconnect; sleep 4; words 200; trace
+echo "-- and nobody gets it on then"; hand tap Connect; sleep 5; words; says; trace
+rm used; stand_in -D; home; front; hand tap Connect; settle
+echo "-- used up while the app is killed"
+touch used; stand_in -I; home; falls 20 "kill -9 \$(pidof $app)" killed; front; words; says; trace
+rm used; stand_in -D; home; front 4; words 200; trace
 echo "-- another app asks for the VPN by the name of the page"
 inside "am start -W -n $app/.MainActivity -a $app.CONNECT" >/dev/null; sleep 5; words 200
-echo "-- the number of the phone, hidden and shown"
-hand tap Protection; sleep 1
-for _ in 1 2 3 4; do inside 'input swipe 540 1900 540 500 200'; sleep 1; done
-number() { words 900 | grep -o 'Your number.*' | sed -E 's/[0-9]{4} /#### /g'; }
-number; pic 5-number; hand tap Show; sleep 1; number; pic 6-shown
-inside 'input keyevent KEYCODE_BACK'; sleep 1
 hand tap Connect; settle; words 200; trace
 
 echo "== a phone without a network"

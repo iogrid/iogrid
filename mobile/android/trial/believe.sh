@@ -6,6 +6,16 @@ phone=$(docker inspect -f '{{.State.Pid}}' iogrid-phone)
 table() { sudo -n nsenter -t "$phone" -n iptables -w "$@"; }
 server=$(python3 -I -c 'import socket; print(socket.gethostbyname("api.iogrid.org"))')
 stand_in() { table -t nat "$1" OUTPUT -p tcp -d "$server" --dport 443 -j DNAT --to-destination 127.0.0.1:8443; }
+# Signs the phone in without a mailbox: the stand-in takes any digits. Its key is a real one, for the VPN of our server afterwards:
+# device.json is what that has answered to "POST /api/v1/vpn/devices" for this trial. Nobody prints it, and it is ended after the trial.
+sign_in() {
+  [ -s device.json ] || { echo "no device.json: nobody can sign in"; exit 1; }
+  stand_in -I
+  hand tap Email; inside 'input text somebody@example.org'; hand tap Continue; sleep 4; pic digits
+  inside 'input text 123456'; sleep 5
+  stand_in -D
+  hand has Connect || { echo "not signed in"; exit 1; }
+}
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=api.iogrid.org -addext subjectAltName=DNS:api.iogrid.org,DNS:releases.iogrid.org -keyout stand-in.key -out stand-in.pem 2>/dev/null
 believed=$(openssl x509 -subject_hash_old -noout -in stand-in.pem).0

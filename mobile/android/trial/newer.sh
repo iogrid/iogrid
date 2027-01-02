@@ -44,10 +44,9 @@ other=$(uid org.chromium.webview_shell); echo "another app: $other, our app: $(u
 inside "pm grant $app android.permission.POST_NOTIFICATIONS; appops set $app ACTIVATE_VPN allow; logcat -c"
 
 echo "== the first page"
-front 5; pic 1-first; words 900; inside 'input swipe 540 1900 540 900 200'; sleep 1; pic 2-first-below; words 900
+front 5; pic 1-first; words 900
 hand tap Privacy; sleep 6; pic 3-privacy; inside 'input keyevent KEYCODE_BACK'; sleep 1; front 1
-hand tap "Delete your number"; sleep 6; pic 4-delete; inside 'input keyevent KEYCODE_BACK'; sleep 1; front 1
-hand tap Start; sleep 3
+sign_in
 echo "== today's page has nothing for Android"; offers; words
 echo "== a package that is broken on the way is not offered"
 python3 -I -c 'd=bytearray(open("iogrid-vpn.apk","rb").read()); d[len(d)//2]^=255; open("latest/iogrid-vpn.apk","wb").write(d)'
