@@ -45,7 +45,8 @@ export default function MobilePrivacyPage() {
           server sees the address of your internet connection while it answers, as every website does. The VPN does not
           write it down. It only counts how many new numbers come from one address, so that no program can make them
           without end. We look at an address only when very many come from it, and the count forgets it about a day after
-          the last one.
+          the last one. When it is far too many we can hold new free shares back there for a time. So long, and an hour
+          longer at the most, we keep that address.
         </li>
         <li>
           <strong>About a month after the end</strong>, and after 34 days at the latest, we take your number, your keys,

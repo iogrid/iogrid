@@ -136,6 +136,7 @@ func main() {
 		traffic := store.NewTraffic(counts)
 		access.Traffic = traffic
 		access.Stops = store.NewStops(pool)
+		access.NetworkStops = store.NewNetworkStops(pool)
 		access.Eraser = store.NewEraser(pool)
 		access.Kept = store.Kept(pool)
 		go store.MixMonthsEveryDay(ctx, counts, logger)
@@ -161,6 +162,9 @@ func main() {
 		// tier) on its first connect instead of 401ing forever.
 		billing := server.NewBillingValidator(billingURL, nil)
 		registers := server.NewConsumerRegisteringValidator(billing, billingURL, nil, fromOneNetwork, inAnHour)
+		if access.NetworkStops != nil {
+			registers.Stopped = access.NetworkStops.Has
+		}
 		validator, access.UsedUp = registers, registers.UsedUp
 		if os.Getenv("IOGRID_VPN_MONTH_SOLD") != "true" {
 			validator = server.MonthNotSold{Keys: validator}

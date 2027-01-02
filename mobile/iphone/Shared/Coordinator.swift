@@ -103,7 +103,12 @@ enum Coordinator {
     private static func refuse(_ data: Data, status: Int) throws {
         switch status {
         case 200...299: return
-        case 403: throw (try? JSONDecoder().decode(No.self, from: data))?.code == "vpn_stopped" ? Problem.stopped : .serviceDown
+        case 403:
+            switch (try? JSONDecoder().decode(No.self, from: data))?.code {
+            case "vpn_stopped": throw Problem.stopped
+            case "network_stopped": throw Problem.networkStopped
+            default: throw Problem.serviceDown
+            }
         case 429: throw Problem.shareUsed
         case 503: throw (try? JSONDecoder().decode(No.self, from: data))?.isNobodyThere == true ? Problem.nobodyThere : .serviceDown
         default: throw Problem.serviceDown

@@ -112,11 +112,24 @@ func TestConsumerRegistering_FailsClosedWhenRegisterUnavailable(t *testing.T) {
 	}
 }
 
-// What a phone hears of it: a problem of ours and not that its free share is used up, and we count why.
+// What a phone hears when its new number has to wait, at every door, and that we count why.
 func TestConsumerRegistering_TooManyNewIsNoUsedShare(t *testing.T) {
+	for why, want := range map[error]struct {
+		status      int
+		code, words string
+	}{
+		errTooManyNew:     {http.StatusServiceUnavailable, store.RefusedTooManyNew, "please try again in a few minutes"},
+		errNetworkStopped: {http.StatusForbidden, store.RefusedNetwork, "a paid month works here"},
+	} {
+		refusedAtEveryDoor(t, why, want.status, want.code, want.words)
+	}
+}
+
+func refusedAtEveryDoor(t *testing.T, why error, status int, code, words string) {
+	t.Helper()
 	st := &failingStore{Memory: store.NewMemory().(*store.Memory)}
 	r := chi.NewRouter()
-	v := &scriptedValidator{results: []error{errTooManyNew}}
+	v := &scriptedValidator{results: []error{why}}
 	if err := Mount(r, st, slog.New(slog.DiscardHandler), v, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -125,11 +138,11 @@ func TestConsumerRegistering_TooManyNewIsNoUsedShare(t *testing.T) {
 	for _, path := range []string{"/v1/vpn/sessions", "/v1/vpn/sessions/mobile", pathHomeSession} {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest("POST", path, strings.NewReader(`{"customer_id":"`+id+`","region":"auto","client_public_key":"`+aPhoneKey+`","api_key":"`+aNumber+`"}`)))
-		if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), `"code":"too_many_new"`) || !strings.Contains(w.Body.String(), "please try again in a few minutes") {
+		if w.Code != status || !strings.Contains(w.Body.String(), `"code":"`+code+`"`) || !strings.Contains(w.Body.String(), words) {
 			t.Errorf("%s: %d %s", path, w.Code, w.Body)
 		}
 	}
-	if !slices.Equal(st.refused, []string{"auto " + store.RefusedTooManyNew, "auto " + store.RefusedTooManyNew}) {
+	if !slices.Equal(st.refused, []string{"auto " + code, "auto " + code}) {
 		t.Errorf("counted: %v", st.refused)
 	}
 }

@@ -430,6 +430,25 @@ func TestTheNextMonthIsPaidByAnotherDevice(t *testing.T) {
 	w.until(t, On, "de-frankfurt", 20*time.Second)
 }
 
+// A new computer in a network from which no new free share is open: with a month the VPN works there.
+func TestAMonthWhereNoNewShareIsOpen(t *testing.T) {
+	t.Parallel()
+	w := monthWorld(t, map[string]*paid{codeOne: {}})
+	w.network(func(o *ours) { o.closed = true })
+	w.on(t, "de-frankfurt")
+	if s := w.until(t, Failed, "de-frankfurt", 5*time.Second); s.Reason != NetworkStopped {
+		t.Errorf("%+v", s)
+	}
+	if _, err := w.client.Month(t.Context(), codeOne); err != nil {
+		t.Fatal(err)
+	}
+	if s := w.until(t, Off, "de-frankfurt", 5*time.Second); s.Reason != "" {
+		t.Errorf("it still says that none is open: %+v", s)
+	}
+	w.on(t, "de-frankfurt")
+	w.until(t, On, "de-frankfurt", 20*time.Second)
+}
+
 // It was on, the free amount is used up, and now a month is there: it goes on at once.
 func TestAMonthWhileItWaits(t *testing.T) {
 	t.Parallel()

@@ -172,11 +172,19 @@ func (v *ConsumerRegisteringValidator) UsedUp() []UsedUp {
 	return all
 }
 
-// MountUsedUp shows them to an administrator. The guard keeps everything below operator/ for the services of ours.
-func MountUsedUp(h chi.Router, usedUp func() []UsedUp) {
-	h.Get("/v1/vpn/operator/used-up", func(w http.ResponseWriter, _ *http.Request) {
-		all := usedUp()
-		say(w, map[string]any{"networks": all[:min(len(all), mostRows)], "more": len(all) > mostRows})
+// MountUsedUp shows them to an administrator, and beside them which networks are stopped. The guard keeps everything below
+// operator/ for the services of ours.
+func MountUsedUp(h chi.Router, usedUp func() []UsedUp, stops NetworkStops) {
+	h.Get("/v1/vpn/operator/used-up", func(w http.ResponseWriter, r *http.Request) {
+		all, stopped := usedUp(), []store.NetworkStop{}
+		if stops != nil {
+			var err error
+			if stopped, err = stops.All(r.Context()); err != nil {
+				respondFault(w, r, err)
+				return
+			}
+		}
+		say(w, map[string]any{"networks": all[:min(len(all), mostRows)], "more": len(all) > mostRows, "stops": stopped})
 	})
 }
 

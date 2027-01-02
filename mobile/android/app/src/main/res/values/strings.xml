@@ -47,6 +47,8 @@
     <string name="stopped_advice">Questions? Write to support@iogrid.org.</string>
     <string name="many_new">Many are joining right now</string>
     <string name="many_new_advice">Try again in a few minutes, or switch between Wi-Fi and mobile data.</string>
+    <string name="network_stopped">No new free share is open from this network</string>
+    <string name="network_stopped_advice">A paid month works here. Or switch between Wi-Fi and mobile data.</string>
     <string name="suggested">Suggested</string>
     <string name="nearest_hub">Nearest hub</string>
     <string name="kind_home">home</string>

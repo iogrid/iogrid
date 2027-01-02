@@ -1478,6 +1478,8 @@ func (h *RequestMobileSession) letIn(w http.ResponseWriter, r *http.Request, req
 			why = store.RefusedStopped
 		} else if errors.Is(vErr, errTooManyNew) {
 			why = store.RefusedTooManyNew
+		} else if errors.Is(vErr, errNetworkStopped) {
+			why = store.RefusedNetwork
 		}
 		h.refused(r, req.Region, why)
 		respondFault(w, r, vErr)

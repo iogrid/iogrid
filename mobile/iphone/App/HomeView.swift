@@ -306,7 +306,7 @@ struct HomeView: View {
                 if problem.elsewhere, let next = world.suggested(besides: vpn.place) {
                     Button { go(to: next) } label: { Text("Go to \(next.name) instead").multilineTextAlignment(.leading) }
                         .font(.footnote.weight(.semibold)).padding(.top, 4)
-                } else if problem == .shareUsed {
+                } else if problem.endsWithAMonth {
                     Button("Open the wallet") { sheet = .wallet }.font(.footnote.weight(.semibold)).padding(.top, 4)
                 }
             }

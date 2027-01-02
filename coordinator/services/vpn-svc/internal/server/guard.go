@@ -45,6 +45,8 @@ type Access struct {
 	Homes *Homes
 	// UsedUp are the networks that many new numbers came from. nil: there is no such route.
 	UsedUp func() []UsedUp
+	// NetworkStops are the networks from which no new free numbers come. nil: none, and nobody can stop one.
+	NetworkStops NetworkStops
 	// Kept says what is kept about one person. nil: there is no database, and nothing stays.
 	Kept http.HandlerFunc
 }
@@ -95,7 +97,10 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 			MountForget(r, st, access.Numbers, access.Eraser, access.Stops, access.Homes)
 		}
 		if access.UsedUp != nil {
-			MountUsedUp(r, access.UsedUp)
+			MountUsedUp(r, access.UsedUp, access.NetworkStops)
+		}
+		if access.NetworkStops != nil {
+			MountNetworkStop(r, access.NetworkStops)
 		}
 		if access.Kept != nil {
 			r.Post(kept.Path, access.Kept)

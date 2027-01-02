@@ -45,6 +45,8 @@
     <string name="stopped_advice">Fragen? Schreib an support@iogrid.org.</string>
     <string name="many_new">Gerade kommen sehr viele dazu</string>
     <string name="many_new_advice">Versuch es in ein paar Minuten noch einmal oder wechsle zwischen WLAN und mobilen Daten.</string>
+    <string name="network_stopped">In diesem Netz gibt es gerade keine neuen Gratis-GB</string>
+    <string name="network_stopped_advice">Ein bezahlter Monat geht hier. Oder wechsle zwischen WLAN und mobilen Daten.</string>
     <string name="suggested">Vorschlag</string>
     <string name="nearest_hub">Nächster Knoten</string>
     <string name="kind_home">Haushalt</string>

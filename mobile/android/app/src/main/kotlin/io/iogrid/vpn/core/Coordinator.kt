@@ -34,7 +34,13 @@ object Coordinator {
                 if (session.peerEndpoint.any(Char::isISOControl) || !address.matches(session.address)) throw Trouble(Problem.SERVICE_DOWN)
                 return session
             }
-            403 -> throw Trouble(if (json.optString("code") == "vpn_stopped") Problem.STOPPED else Problem.SERVICE_DOWN)
+            403 -> throw Trouble(
+                when (json.optString("code")) {
+                    "vpn_stopped" -> Problem.STOPPED
+                    "network_stopped" -> Problem.NETWORK_STOPPED
+                    else -> Problem.SERVICE_DOWN
+                },
+            )
             429 -> throw Trouble(Problem.SHARE_USED)
             // Any other 503 is about our server, or comes from what stands before it. The second is what the server said before
             // it had a code.

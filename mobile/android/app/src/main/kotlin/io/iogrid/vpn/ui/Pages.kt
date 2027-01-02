@@ -221,8 +221,8 @@ fun MonthPage(pass: Pass, close: () -> Unit) = Page(stringResource(R.string.your
         scope.launch {
             try {
                 pass.enter(code, insteadOf)
-                // It stands still because the free share was used up.
-                if (Vpn.report.value.problem == Problem.SHARE_USED) {
+                // It stands still for want of a free share.
+                if (Vpn.report.value.problem?.endsWithAMonth == true) {
                     Vpn.forget()
                     Vpn.adopt(context)
                 }

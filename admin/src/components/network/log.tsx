@@ -41,6 +41,7 @@ const ACTS: [call: RegExp, words: string][] = [
   [/^GET \/wishes/, "Looked at who asked to come in"],
   [/^GET \/network\/connections/, "Looked at VPN connections"],
   [/^GET \/network\/used-up/, "Looked at the networks that bring many new numbers"],
+  [/^PUT \/network\/stops/, "Stopped new free numbers from a network, or let them come again"],
   [/^GET \/network/, "Looked at the network"],
   [/^POST \/providers\/list/, "Looked at the list of computers"],
   [/^GET \/programs/, "Looked at the versions of the computers"],
@@ -89,6 +90,7 @@ function About(a: Act) {
 const word = (name: string, value: unknown) =>
   value === "(not kept)" ? "not kept here"
     : (name === "amount" || name === "available") && /^-?\d+$/.test(String(value)) ? formatGrid(String(value))
+      : name === "for" || name === "why" ? String(value).replace(/_/g, " ")
       : typeof value === "boolean" ? (value ? "yes" : "no")
         : typeof value === "object" ? JSON.stringify(value) : String(value);
 

@@ -229,6 +229,7 @@ func TestAnswersOfOurServer(t *testing.T) {
 		{503, `<html>`, ServiceDown},
 		{429, ``, ShareUsed},
 		{403, `{"code":"vpn_stopped"}`, Stopped},
+		{403, `{"code":"network_stopped"}`, NetworkStopped},
 		{403, `{"code":"else"}`, ServiceDown},
 		{500, ``, ServiceDown},
 		{302, ``, ServiceDown},
