@@ -910,6 +910,8 @@ release, for the shared internet alone ([ADR 0034](adr/0034-iogrid-as-a-containe
 offers it on `/install`; empty, no page does. `iogrid-vpn-container-amd64.tar.gz` and `-arm64` have the VPN alone, for other containers
 that use its network ([ADR 0037](adr/0037-the-vpn-as-a-container.md)); `IOGRID_VPN_CONTAINER_FOLDER_URL` offers it on `/vpn`.
 
+The VPN alone on a Mac fetches its next version itself from 0.1.24 on (ADR 0035). `IOGRID_MAC_VPN_UPDATES_ITSELF` lets `/vpn` say so.
+
 ### 11.4 Settings of a machine
 
 Apart from the builds and phones that its owner allows (`ios_runner`, `android_builds`), the connection of a machine

@@ -5,15 +5,17 @@ import { Check, Copy } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { useAfter } from "@/lib/use-after";
 
 /** A command to run on a machine, with a button that copies it. */
 export function CommandBox({ text }: { text: string }) {
   const [copied, setCopied] = React.useState(false);
+  const after = useAfter();
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      after(2_000, () => setCopied(false));
     } catch {
       toast.error("Copying failed. Select the command and copy it yourself.");
     }

@@ -12,14 +12,12 @@ const CODE = "WDJB-MJHT";
 let mine: { id: string | null; error: string | null; all: { id: string; name: string; own?: boolean }[] };
 vi.mock("@/lib/use-workspace", () => ({ useWorkspace: () => mine }));
 
-// Some of these wait through real seconds, one of them 4.5: on a busy machine that is more than the 5 of a test.
-vi.setConfig({ testTimeout: 20_000 });
-
 let front: boolean;
 let asked: { path: string; body: unknown }[];
 let answers: Record<string, () => Response>;
 
 beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   mine = { id: OWN, error: null, all: [{ id: OWN, name: "ada", own: true }] };
   asked = [];
   answers = {
@@ -35,6 +33,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -44,10 +43,12 @@ const button = (name: string) => screen.getByRole("button", { name });
 const open = (code = CODE) => render(<ConnectApp code={code} account="ada@example.org" />);
 /** He says yes as soon as he can. */
 const yes = async () => {
-  await waitFor(() => expect(button("Yes, connect it")).toBeEnabled(), { timeout: 3_000 });
+  await waitFor(() => expect(button("Yes, connect it")).toBeEnabled());
   fireEvent.click(button("Yes, connect it"));
 };
 const heading = (name: string | RegExp) => screen.findByRole("heading", { level: 1, name });
+/** The clock goes on only so far. On a busy machine 700 real milliseconds can be more than the second that the page asks for. */
+const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
 
 describe("a program that asks for a key", () => {
   it("is shown with its code, what it may do and who pays, and gets a yes", async () => {
@@ -97,7 +98,7 @@ describe("a program that asks for a key", () => {
     front = false;
     open();
     await heading(/Connect/);
-    const wait = (ms: number) => act(() => new Promise<void>((done) => setTimeout(done, ms)));
+    vi.setTimerTickMode("manual");
     const turn = (to: boolean) => {
       front = to;
       fireEvent(window, new Event(to ? "focus" : "blur"));
@@ -123,7 +124,7 @@ describe("a program that asks for a key", () => {
     front = false;
     open();
     await heading(/Connect/);
-    const wait = (ms: number) => act(() => new Promise<void>((done) => setTimeout(done, ms)));
+    vi.setTimerTickMode("manual");
     const press = () => fireEvent.pointerDown(button("Yes, connect it"));
     await wait(1_100);
     expect(button("Yes, connect it")).toBeDisabled();
@@ -141,6 +142,7 @@ describe("a program that asks for a key", () => {
     fireEvent(document.documentElement, Object.assign(new Event("pointerenter"), { pointerType: "mouse" }));
     expect(button("Yes, connect it"), "a window that floated above it has closed").toBeDisabled();
     await wait(1_100);
+    vi.setTimerTickMode("interval", 20);
     await yes();
     await heading("Connected.");
   });
