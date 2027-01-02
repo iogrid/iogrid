@@ -85,9 +85,9 @@ func (w *way) shake(ctx context.Context, disguised bool) error {
 	return NoAnswer
 }
 
-// answers: the other end is there from here too. It may take four seconds.
+// answers: the other end is there from here too. In eight seconds shake tries it three times, with the disguise and without.
 func (w *way) answers(ctx context.Context, disguised bool) bool {
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	return w.shake(ctx, disguised) == nil
 }
