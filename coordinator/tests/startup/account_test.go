@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -82,6 +83,12 @@ func TestASignedInDevicePaysByTheGigabyte(t *testing.T) {
 		delete(env, "SMTP_USERNAME_FILE")
 		delete(env, "SMTP_PASSWORD_FILE")
 	})
+	// It waits for minutes, and all services together have many connections to Postgres, which the other tests need.
+	for name, r := range p.runs {
+		if !slices.Contains([]string{"identity-svc", "gateway-bff", "billing-svc", "vpn-svc", "providers-svc"}, name) {
+			r.stop(t)
+		}
+	}
 	vpn, billing := p.runs["vpn-svc"], p.runs["billing-svc"]
 	person := "Bearer " + signIn(t, p.identity, mails, "new@example.org")
 	balance := func() (b vpnBalance) {
