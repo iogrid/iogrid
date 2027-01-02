@@ -227,6 +227,7 @@ func TestAnswersOfOurServer(t *testing.T) {
 		{201, `{}`, NobodyThere},
 		{503, `{"code":"no_provider"}`, NobodyThere},
 		{503, `{"error":"no_peer_available"}`, NobodyThere},
+		{503, `{"code":"too_many_new","message":"x"}`, ManyNew},
 		{503, `<html>`, ServiceDown},
 		{429, ``, ShareUsed},
 		{403, `{"code":"vpn_stopped"}`, Stopped},

@@ -15,6 +15,8 @@ const (
 	Stopped     Problem = "stopped"
 	// NetworkStopped: we give no new free share to this network for a time.
 	NetworkStopped Problem = "network_stopped"
+	// ManyNew: this number is new, just after too many others from the same network. The next try may be let in.
+	ManyNew Problem = "many_new"
 	// NoWayBeside: another VPN has a way of its own for some of the traffic, or somebody has changed the firewall so that it does not read our rules.
 	NoWayBeside Problem = "no_way_beside"
 	// SignIn: this network lets nobody out before they have signed in on its page (signin.go).
@@ -29,6 +31,10 @@ const (
 	MonthWornOut Problem = "month_worn_out"
 	MonthOver    Problem = "month_over"
 	TakenOff     Problem = "taken_off"
+	// These are about the account of the person, where the VPN asks for one (account.go).
+	SignedOut     Problem = "signed_out"
+	BalanceEmpty  Problem = "balance_empty"
+	AccountFrozen Problem = "account_frozen"
 	// These two are about what was asked.
 	NotAllowed    Problem = "not_allowed"
 	NotUnderstood Problem = "not_understood"
@@ -44,6 +50,7 @@ var words = map[Problem]string{
 	Broken:         "That did not work. Try once more. If it stays so, restart the computer.",
 	Stopped:        "We have stopped your VPN. Questions? Write to support@iogrid.org.",
 	NetworkStopped: "No new free share is open from this network. A paid month works here. Or try from another network.",
+	ManyNew:        "Many are joining right now. Try again in a few minutes, or from another network.",
 	NoWayBeside:    "The VPN cannot protect this computer. Another VPN or a firewall is in the way. Switch it off, then try again.",
 	SignIn:         "This network wants you to sign in first. You are not protected until then. After that the VPN goes on by itself.",
 	Interrupted:    "The VPN has stopped by itself. You are on your own connection now. Switch it on again.",
@@ -53,6 +60,9 @@ var words = map[Problem]string{
 	MonthWornOut:   "Ten different devices have used this month, and it takes no more. The next month does.",
 	MonthOver:      "The paid month is over. The next one counts here too, once it is paid. If it has a new code, enter that one.",
 	TakenOff:       "This computer was taken off the month. To bring it back, enter the code again.",
+	SignedOut:      "This Mac was signed out. Sign in again.",
+	BalanceEmpty:   "Your GRID is used up.",
+	AccountFrozen:  "We have stopped your account. Questions? Write to support@iogrid.org.",
 	NotAllowed:     "Only the person who sits at this computer can do that.",
 	NotUnderstood:  "The VPN does not know that.",
 }

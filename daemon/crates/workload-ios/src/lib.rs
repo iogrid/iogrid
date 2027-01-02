@@ -63,9 +63,7 @@ mod whole;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::net::Ipv4Addr;
-#[cfg(unix)]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -84,7 +82,8 @@ pub use mac::TOOLS;
 use measured::Measured;
 use native::Native;
 use place::Place;
-use platform::{Platform, IPHONE_MIB, PHONE_MIB};
+pub use platform::Platform;
+use platform::{IPHONE_MIB, PHONE_MIB};
 pub use program::{forget_programs, why_no_programs};
 #[cfg(unix)]
 pub use program::{sum_of, ProgramDisk, Programs};
@@ -765,13 +764,17 @@ pub async fn sweep(settings: &Settings) {
 }
 
 /// Give the owner the space back of what he has switched off: the images, what was fetched for
-/// them, and without any virtual machine the tools of root too.
-pub async fn give_space_back(choice: RunnerChoice, settings: &Settings) -> Result<(), String> {
+/// them, and without any virtual machine the tools of root too. What is off and has `stays` was kept for him.
+pub async fn give_space_back(
+    choice: RunnerChoice,
+    settings: &Settings,
+    stays: impl Fn(Platform) -> bool,
+) -> Result<(), String> {
     let images = Tart::new(settings).images;
-    if choice == RunnerChoice::Off {
+    if choice == RunnerChoice::Off && !stays(Platform::Ios) {
         images.forget(Platform::Ios).await?;
     }
-    if !settings.android {
+    if !settings.android && !stays(Platform::Android) {
         images.forget(Platform::Android).await?;
     }
     if choice == RunnerChoice::Off && !settings.android && !settings.programs {
@@ -781,6 +784,21 @@ pub async fn give_space_back(choice: RunnerChoice, settings: &Settings) -> Resul
         }
     }
     Ok(())
+}
+
+/// All that was fetched and made here for the builds of a platform, whole or begun.
+pub fn downloads(settings: &Settings, platform: Platform) -> Vec<PathBuf> {
+    images::Images::new(settings).all_of(platform)
+}
+
+/// Whether a build can begin with what is here.
+pub fn has_image(settings: &Settings, platform: Platform) -> bool {
+    images::Images::new(settings).has(platform)
+}
+
+/// What a file or a folder takes on the disk, in bytes.
+pub fn space_of(place: &Path) -> u64 {
+    mac::taken(place)
 }
 
 impl Runner {

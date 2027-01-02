@@ -150,7 +150,7 @@ const Arrow = ({ x, y }: { x: number; y: number }) => (
   <path d="M0 0v25l6-5.5 4 9 5-2.2-4-8.8h8.5z" transform={`translate(${x} ${y})`} fill={INK} stroke={WHITE} strokeWidth="2.5" strokeLinejoin="round" />
 );
 
-/** What a Mac shows while the VPN comes onto it: the file, the button, and the sign with the switch. The words beside them say the same. */
+/** What a Mac shows while the VPN comes onto it: the file, the button, and the sign-in. The words beside them say the same. */
 const MAC = [
   <MacWindow key="file">
     <path d="M114 82l46-20 46 20-46 20z" fill="#fde3b4" />
@@ -165,7 +165,7 @@ const MAC = [
   </MacWindow>,
   <MacWindow key="button">
     <text x="52" y="76" fill={INK} fontSize="20" fontWeight="700">
-      ioGrid VPN
+      ioGrid
     </text>
     <Bar x={52} y={92} w={196} h={8} />
     <Bar x={52} y={108} w={164} h={8} />
@@ -177,28 +177,20 @@ const MAC = [
     </text>
     <Arrow x={260} y={164} />
   </MacWindow>,
-  <React.Fragment key="switch">
-    <rect x="30" y="14" width="260" height="28" rx="9" fill={PALE} />
-    <Bar x={42} y={24} w={44} h={8} />
-    <Bar x={228} y={24} w={20} h={8} />
-    <Bar x={256} y={24} w={24} h={8} />
-    <rect x="183" y="16" width="34" height="24" rx="7" fill={SUN} />
-    <circle cx="200" cy="28" r="8.5" fill="none" stroke={INK} strokeWidth="1.8" />
-    <path d="M1-5.2l-4.6 6h3.8L-1 5.2l4.6-6H-.2z" transform="translate(200 28) rotate(90)" fill={INK} />
-    <path d="M192 54l8-8 8 8z" fill={WHITE} />
-    <rect x="122" y="53" width="156" height="137" rx="16" fill={WHITE} />
-    <circle cx="200" cy="94" r="32" fill={TEAL} />
-    <g fill={SUN}>
-      {[[186, 82], [206, 76], [217, 93], [193, 104], [208, 112]].map(([x, y]) => (
-        <circle key={x} cx={x} cy={y} r="3.2" />
-      ))}
-    </g>
-    <text x="200" y="148" textAnchor="middle" fill={INK} fontSize="16" fontWeight="700">
-      Where to?
+  <MacWindow key="sign-in">
+    <text x="160" y="84" textAnchor="middle" fill={INK} fontSize="20" fontWeight="700">
+      Sign in
     </text>
-    <rect x="178" y="156" width="44" height="24" rx="12" fill={SUN} />
-    <circle cx="210" cy="168" r="9.5" fill={WHITE} />
-  </React.Fragment>,
+    <rect x="84" y="98" width="152" height="28" rx="8" fill={PALE} />
+    <text x="96" y="117" fill={INK} fontSize="14">
+      Email
+    </text>
+    <rect x="84" y="136" width="152" height="28" rx="8" fill={TEAL} />
+    <text x="160" y="155" textAnchor="middle" fill={WHITE} fontSize="14" fontWeight="600">
+      Continue
+    </text>
+    <Arrow x={216} y={150} />
+  </MacWindow>,
 ] as const;
 
 export const MacPicture = ({ step }: { step: 0 | 1 | 2 }) => (

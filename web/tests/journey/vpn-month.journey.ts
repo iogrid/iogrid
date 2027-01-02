@@ -120,10 +120,8 @@ const h1 = (name: string, here = page) => expect(here.getByRole("heading", { lev
 const button = (name: string | RegExp, here = page) => here.getByRole("button", { name });
 const PAY = "Pay 60 GRID";
 
-test("from the page of the VPN he signs in, and buys the GRID that he needs", async () => {
-  await page.goto(`${grid.webUrl}/vpn`);
-  await expect(page.getByText("A Mac cannot use it yet.")).toHaveCount(MAC_USES_MONTH ? 0 : 1);
-  await page.getByRole("link", { name: "Buy a month" }).click();
+test("he signs in, and buys the GRID that he needs", async () => {
+  await page.goto(`${grid.webUrl}/balance/vpn`); // no public page leads there: a month is off sale at ioGrid's own
   await expect(page.getByText("Then you get your month of the VPN.")).toBeVisible();
   await signIn(page);
   await expect(page.getByText("A month costs 60 GRID, and you have 0 to use.")).toBeVisible();
