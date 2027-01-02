@@ -23,6 +23,7 @@ final class Removal: ObservableObject {
 
     /// What goes each time: the app and its programs.
     private var always: Int64
+    private var isLooking = false
     private let helper: Helper
     private let account: Account
 
@@ -38,17 +39,25 @@ final class Removal: ObservableObject {
     var goes: [Item] { all.filter { !stays.contains($0) } }
     var freed: Int64 { goes.reduce(always) { $0 + $1.bytes } }
 
+    /// Until it is sure what is here, nothing can go: what nobody has seen would be lost.
     func look() async {
-        guard items == nil else { return }
-        var found: [Item] = []
-        if case .said(let fields) = await helper.run(["parts", "sizes"]) {
-            func bytes(_ of: Any?) -> Int64 { max(0, (of as? NSNumber)?.int64Value ?? 0) }
-            always = bytes(fields["always_bytes"])
-            found = (fields["kept_can"] as? [[String: Any]] ?? []).compactMap { one in
-                guard let id = one["id"] as? String, Helper.isPlain(id), !id.contains(","), let name = one["name"] as? String else { return nil }
-                return Item(id: id, name: name, bytes: bytes(one["bytes"]))
-            }
+        guard items == nil, !isLooking else { return }
+        (isLooking, wrong) = (true, "")
+        defer { isLooking = false }
+        guard case .said(let fields) = await helper.run(["parts", "sizes"]), let all = fields["kept_can"] as? [[String: Any]] else {
+            wrong = "That did not work. Try again."
+            return
         }
+        func bytes(_ of: Any?) -> Int64 { max(0, (of as? NSNumber)?.int64Value ?? 0) }
+        let found = all.compactMap { one -> Item? in
+            guard let id = one["id"] as? String, Helper.isPlain(id), !id.contains(","), let name = one["name"] as? String else { return nil }
+            return Item(id: id, name: name, bytes: bytes(one["bytes"]))
+        }
+        guard found.count == all.count else {
+            wrong = "That did not work. Try again."
+            return
+        }
+        always = bytes(fields["always_bytes"])
         items = found
         // All of it stays until the person says otherwise: one quick click must not cost a download of a day.
         (isKeeping, kept) = (!found.isEmpty, Set(found.map(\.id)))
@@ -58,7 +67,7 @@ final class Removal: ObservableObject {
     /// There is something to choose.
     var hasChoice: Bool { !all.isEmpty }
 
-    func goOn() { if step == .choose { step = .confirm } }
+    func goOn() { if step == .choose, items != nil { step = .confirm } }
 
     func goBack() { if step == .confirm, hasChoice, !isWorking { (step, wrong) = (.choose, "") } }
 
@@ -66,7 +75,8 @@ final class Removal: ObservableObject {
         guard step == .confirm, !isWorking else { return }
         (isWorking, wrong) = (true, "")
         defer { isWorking = false }
-        let more = stays.isEmpty ? ["--forget"] : ["--keep", stays.map(\.id).sorted().joined(separator: ",")]
+        // "--forget" only after the person has seen what there is. Without a word it keeps what it finds after all.
+        let more = !stays.isEmpty ? ["--keep", stays.map(\.id).sorted().joined(separator: ",")] : hasChoice ? ["--forget"] : []
         switch await helper.run(["parts", "remove"] + more, prompt: "ioGrid takes itself off this Mac.") {
         case .refused(Helper.cancelled, _): break
         case .refused("broken", ""): wrong = "That did not work, and ioGrid is still here. Try again."
@@ -140,8 +150,10 @@ struct Wizard: View {
                 .padding(.leading, 20)
                 .disabled(!removal.isKeeping)
                 .opacity(removal.isKeeping ? 1 : 0.45)
-            } else {
+            } else if removal.wrong.isEmpty {
                 ProgressView().controlSize(.small)
+            } else {
+                Text(removal.wrong)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -188,7 +200,11 @@ struct Wizard: View {
             case .choose:
                 Spacer()
                 Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-                Button("Continue") { removal.goOn() }.keyboardShortcut(.defaultAction).disabled(removal.items == nil)
+                if removal.items == nil, !removal.wrong.isEmpty {
+                    Button("Try again") { Task { await removal.look() } }.keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Continue") { removal.goOn() }.keyboardShortcut(.defaultAction).disabled(removal.items == nil)
+                }
             case .confirm:
                 if removal.hasChoice { Button("Back") { removal.goBack() } }
                 Spacer()

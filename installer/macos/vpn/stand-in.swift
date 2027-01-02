@@ -225,7 +225,7 @@ func server() -> Never {
 // MARK: what else this Mac can do
 
 /// As docs/contracts/earn-computer-v1.md says, with a file in the folder STAND_IN_PARTS instead of a real ioGrid. What a
-/// test writes there counts: "whole", "account", "there", "on", "open", and "refuse": {"add": "no_room"} for an order that
+/// test writes there counts: "whole", "account", "there", "on", "open", "nothing" (could stay), and "refuse": {"add": "no_room"} for an order that
 /// fails. Whatever comes over the network takes a second and a half.
 func parts(_ words: [String]) -> Never {
     guard let folder = ProcessInfo.processInfo.environment["STAND_IN_PARTS"] else { fail("usage: STAND_IN_PARTS=<folder> iogrid-vpn parts") }
@@ -282,10 +282,12 @@ func parts(_ words: [String]) -> Never {
     case "off": it["on"] = names("on").filter { $0 != one }
     case "sizes":
         let all = names("there").compactMap { id in sizes[id].map { ["id": id, "name": id == "iphone" ? "Downloads for iPhone apps" : "AI models", "bytes": $0] as [String: Any] } }
-        say(["kept_can": all + [["id": "settings", "name": "Settings", "bytes": 4096]], "always_bytes": 48_000_000])
+        let settings: [[String: Any]] = it["nothing"] as? Bool == true ? [] : [["id": "settings", "name": "Settings", "bytes": 4096]]
+        say(["kept_can": all + settings, "always_bytes": 48_000_000])
     case "remove":
         let kept = words.firstIndex(of: "--keep").map { words[$0 + 1].split(separator: ",").map(String.init) } ?? []
-        it["there"] = names("there").filter(kept.contains)
+        // Without a word all of it stays.
+        it["there"] = words.count == 1 ? names("there") : names("there").filter(kept.contains)
         (it["whole"], it["on"], it["removed"]) = (false, [String](), words.joined(separator: " "))
     default: fail("usage: iogrid-vpn parts [add|join|on|off|sizes|remove]")
     }

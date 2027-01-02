@@ -239,11 +239,36 @@ final class PartsTests: Trial {
         XCTAssertEqual(second.wrong, "")
         XCTAssertEqual(second.step, .confirm)
 
-        // With nothing to choose it begins with the question.
-        let third = Removal(helper: Helper(program: "/nowhere"), account: account)
-        done { await third.look() }
-        XCTAssertEqual(third.step, .confirm)
-        XCTAssertFalse(third.hasChoice)
+    }
+
+    /// Nobody loses a download of a day because one question had no answer.
+    @MainActor
+    func testWithoutAnAnswerNothingGoes() throws {
+        let helper = try begin(["whole": true, "there": ["iphone"], "refuse": ["sizes": "broken"]])
+        let removal = Removal(helper: helper, account: try person())
+        done { await removal.look() }
+        XCTAssertNil(removal.items)
+        XCTAssertEqual(removal.wrong, "That did not work. Try again.")
+        removal.goOn()
+        XCTAssertEqual(removal.step, .choose)
+        done { await removal.remove() }
+        XCTAssertNil(removed())
+
+        try write(["refuse": [String: String]()])
+        done { await removal.look() }
+        XCTAssertEqual(removal.wrong, "")
+        XCTAssertEqual(removal.stays.map(\.id), ["iphone", "settings"])
+    }
+
+    /// What it did not name stays, if root finds something after all.
+    @MainActor
+    func testWithNothingToChooseNothingIsForgotten() throws {
+        let removal = Removal(helper: try begin(["whole": false, "nothing": true]), account: try person())
+        done { await removal.look() }
+        XCTAssertEqual(removal.step, .confirm)
+        XCTAssertFalse(removal.hasChoice)
+        done { await removal.remove() }
+        XCTAssertEqual(removed(), "remove")
     }
 
     @MainActor
