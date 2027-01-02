@@ -245,7 +245,11 @@ func (m monthRoutes) use(w http.ResponseWriter, r *http.Request) {
 		if n > 0 {
 			after = first[n-1]
 		}
-		if err = m.open(ctx, customer, secrets[n], after, in.Kind); err != nil {
+		err = m.open(ctx, customer, secrets[n], after, in.Kind)
+		if errors.Is(err, errMonthUsed) && n == 0 && m.opens(ctx, first[:1]) {
+			err = nil // another device of this month was a moment faster, and there is room for both
+		}
+		if err != nil {
 			break
 		}
 		n++
@@ -285,6 +289,18 @@ func (m monthRoutes) open(ctx context.Context, customer uuid.UUID, secret, after
 		return err
 	}
 	return m.st.AddMonth(ctx, customer, opened(secret), after, kind)
+}
+
+// opens says whether a month that somebody has claimed is written down, now or within a second: between the two lies a call.
+// An app of before January 2027 throws its month away when it hears that somebody else has used it.
+func (m monthRoutes) opens(ctx context.Context, month []string) bool {
+	for range 20 {
+		if n, err := m.st.MonthsOpened(ctx, month); err == nil && n > 0 {
+			return true
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return false
 }
 
 // takeOff takes a device off the month and all that follow. Whoever has the secret can take off any of them.

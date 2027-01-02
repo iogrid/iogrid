@@ -545,10 +545,10 @@ func (p *Postgres) SelectTopProvidersInRegion(ctx context.Context, region string
 // providers-svc, not vpn-svc, so adding it would mean a cross-svc RPC on
 // the session-create hot path — explicit deferral). Once #573 lands a
 // geo helper into a shared lib the ORDER BY can be extended.
-func (p *Postgres) SelectProviderAcrossRegions(ctx context.Context, kind, clientIPHint string) (uuid.UUID, string, error) {
+func (p *Postgres) SelectProviderAcrossRegions(ctx context.Context, kind, clientIPHint string, exclude ...uuid.UUID) (uuid.UUID, string, error) {
 	query := `
 		SELECT id, region FROM vpn_providers
-		WHERE status = 'healthy'
+		WHERE status = 'healthy' AND id <> ALL($2::uuid[])
 		  AND last_seen_at > NOW() - INTERVAL '5 minutes'
 		  AND ($1::text = '' OR uplink_kind = $1::text)
 		ORDER BY session_count ASC, last_seen_at DESC
@@ -556,7 +556,8 @@ func (p *Postgres) SelectProviderAcrossRegions(ctx context.Context, kind, client
 	`
 	var providerID uuid.UUID
 	var region string
-	err := p.pool.QueryRow(ctx, query, kind).Scan(&providerID, &region)
+	// Never a nil slice: it would be NULL, and nothing is other than that.
+	err := p.pool.QueryRow(ctx, query, kind, append([]uuid.UUID{}, exclude...)).Scan(&providerID, &region)
 	if err != nil {
 		return uuid.Nil, "", fmt.Errorf("select provider across regions: %w", orWord(err, ErrNoProvider))
 	}
@@ -1056,28 +1057,19 @@ func (p *Postgres) CreateMobileSession(ctx context.Context, session *Session) (E
 		WHERE provider_id = $1
 		RETURNING $2::text || free.y::text
 	`
-	// No free Y: end the session that expired first and take its address,
-	// unless a second session holds the same one (possible when two providers
-	// share X). SKIP LOCKED, because a transaction that is ending the row
-	// already may be waiting for one that we hold.
-	const reclaimQuery = `
-		WITH victim AS (
-			SELECT id FROM vpn_sessions v
-			WHERE terminated_at IS NULL
-			  AND (current_provider_id = $1 OR primary_provider_id = $1)
-			  AND inner_ip << ($2::text || '0/24')::inet
-			  AND expires_at < NOW() - make_interval(secs => $3)
-			  AND NOT EXISTS (
-				SELECT 1 FROM vpn_sessions o
-				WHERE o.terminated_at IS NULL AND o.inner_ip = v.inner_ip AND o.id <> v.id
-				  AND (o.current_provider_id = $1 OR o.primary_provider_id = $1)
-			  )
-			ORDER BY expires_at
+	// No free Y: end the session that has been dead the longest and take its
+	// address (heldAddresses says which are). SKIP LOCKED, because a
+	// transaction that is ending the row already may be waiting for one that
+	// we hold.
+	const reclaimQuery = heldAddresses + `, victim AS (
+			SELECT v.id FROM vpn_sessions v JOIN dead ON dead.id = v.id
+			WHERE v.terminated_at IS NULL
+			ORDER BY dead.since
 			LIMIT 1
-			FOR UPDATE SKIP LOCKED
+			FOR UPDATE OF v SKIP LOCKED
 		)
 		UPDATE vpn_sessions s
-		SET terminated_at = NOW(), exit_reason = $4, state = 'TERMINATING', last_activity_at = NOW()
+		SET terminated_at = NOW(), exit_reason = $8, state = 'TERMINATING', last_activity_at = NOW()
 		FROM victim
 		WHERE s.id = victim.id
 		RETURNING host(s.inner_ip)
@@ -1103,10 +1095,9 @@ func (p *Postgres) CreateMobileSession(ctx context.Context, session *Session) (E
 		}
 		err := tx.QueryRow(ctx, pickQuery, provider, prefix, innerIPFirstY, innerIPLastY, own).Scan(&session.InnerIP)
 		if errors.Is(err, pgx.ErrNoRows) {
-			err = tx.QueryRow(ctx, reclaimQuery, provider, prefix, InnerIPReclaimAfter.Seconds(),
-				ExitReasonInnerIPReclaimed).Scan(&session.InnerIP)
+			err = tx.QueryRow(ctx, reclaimQuery, of([]uuid.UUID{provider}, ExitReasonInnerIPReclaimed)...).Scan(&session.InnerIP)
 			if errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("inner-ip space exhausted for provider %s", provider)
+				return fmt.Errorf("provider %s: %w", provider, ErrFull)
 			}
 			ended.Reclaimed = 1
 		}

@@ -1620,55 +1620,8 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 
 	// Pick a peer in the requested region (or geo-nearest if "auto").
 	ipHint := server.ClientIP(r.Header, r.RemoteAddr)
-	providerID, chosenRegion, pickErr := h.picker.Pick(r.Context(), req.Region, req.Kind, ipHint)
-	if pickErr != nil {
-		if errors.Is(pickErr, peer.ErrNoPeer) {
-			why := store.RefusedNoComputer
-			if req.Kind != "" {
-				why = store.RefusedNoKind
-			}
-			h.refused(r, req.Region, why)
-			h.logger.Warn("mobile session: no peer available",
-				slog.String("region", req.Region), slog.String("kind", req.Kind))
-			message := noneThere(req.Kind, "no healthy peer in region — retry shortly")
-			retryAfter := int(h.defaults.RetryAfter.Seconds())
-			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(map[string]interface{}{
-				"code":            "no_provider",
-				"message":         message,
-				"error":           "no_peer_available", // this and detail are for the app before version 2
-				"detail":          message,
-				"region":          req.Region,
-				"kind":            req.Kind,
-				"retry_after_sec": retryAfter,
-			})
-			return
-		}
-		h.refused(r, req.Region, store.RefusedFault)
-		respondFault(w, r, pickErr)
-		return
-	}
-
-	// Look up the peer's WG public key + a probable endpoint. The
-	// endpoint comes from the provider's freshest ICE candidate set
-	// (preferring srflx > host > relay). If none is available we
-	// surface 503 — the peer is registered but un-reachable.
-	providerInfo, providerErr := h.lookupProvider(r.Context(), providerID, chosenRegion)
-	if providerErr != nil && !errors.Is(providerErr, errUnpublished) {
-		h.refused(r, req.Region, store.RefusedFault)
-		respondFault(w, r, providerErr)
-		return
-	}
-	if providerErr != nil {
-		h.refused(r, req.Region, store.RefusedNoComputer)
-		h.logger.Warn("mobile session: peer endpoint lookup failed",
-			slog.String("provider_id", providerID.String()),
-			slog.String("error", providerErr.Error()))
-		retryAfter := int(h.defaults.RetryAfter.Seconds())
-		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
-		respondNoProvider(w, "peer endpoint not yet published")
+	providerID, chosenRegion, providerInfo, ok := h.choose(w, r, req, ipHint)
+	if !ok {
 		return
 	}
 
@@ -1704,6 +1657,16 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	letIn, stop := h.bell.listen(sessionID)
 	defer stop()
 	ended, err := h.st.CreateMobileSession(r.Context(), session)
+	// A computer that is full is passed over for the next one of the same place.
+	for full := []uuid.UUID(nil); errors.Is(err, store.ErrFull); {
+		h.logger.Warn("mobile session: the peer is full", slog.String("provider_id", providerID.String()), slog.String("region", chosenRegion))
+		full = append(full, providerID)
+		if providerID, chosenRegion, providerInfo, ok = h.choose(w, r, req, ipHint, full...); !ok {
+			return
+		}
+		session.PrimaryProvider, session.CurrentProvider, session.Region = providerID, providerID, chosenRegion
+		ended, err = h.st.CreateMobileSession(r.Context(), session)
+	}
 	if err != nil {
 		h.refused(r, req.Region, store.RefusedFault)
 		respondFault(w, r, fmt.Errorf("mobile session: create, provider %v: %w", providerID, err))
@@ -1800,6 +1763,66 @@ func (h *RequestMobileSession) Handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+// choose picks a peer for the request, none of full, and says how to reach it. When there is none it has answered, and
+// that one is for the app to say well: pick another place.
+func (h *RequestMobileSession) choose(w http.ResponseWriter, r *http.Request, req *requestMobileSessionReq, ipHint string, full ...uuid.UUID) (uuid.UUID, string, mobilePeerInfo, bool) {
+	none := func() (uuid.UUID, string, mobilePeerInfo, bool) { return uuid.Nil, "", mobilePeerInfo{}, false }
+	providerID, chosenRegion, pickErr := h.picker.Pick(r.Context(), req.Region, req.Kind, ipHint, full...)
+	if pickErr != nil {
+		if errors.Is(pickErr, peer.ErrNoPeer) {
+			why, message := store.RefusedNoComputer, noneThere(req.Kind, "no healthy peer in region — retry shortly")
+			switch {
+			case len(full) > 0:
+				why, message = store.RefusedFull, "every computer there is full right now: choose another place, or try again later"
+			case req.Kind != "":
+				why = store.RefusedNoKind
+			}
+			h.refused(r, req.Region, why)
+			h.logger.Warn("mobile session: no peer available",
+				slog.String("region", req.Region), slog.String("kind", req.Kind), slog.Int("full", len(full)))
+			retryAfter := int(h.defaults.RetryAfter.Seconds())
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"code":            "no_provider",
+				"message":         message,
+				"error":           "no_peer_available", // this and detail are for the app before version 2
+				"detail":          message,
+				"region":          req.Region,
+				"kind":            req.Kind,
+				"retry_after_sec": retryAfter,
+			})
+			return none()
+		}
+		h.refused(r, req.Region, store.RefusedFault)
+		respondFault(w, r, pickErr)
+		return none()
+	}
+
+	// Look up the peer's WG public key + a probable endpoint. The
+	// endpoint comes from the provider's freshest ICE candidate set
+	// (preferring srflx > host > relay). If none is available we
+	// surface 503 — the peer is registered but un-reachable.
+	providerInfo, providerErr := h.lookupProvider(r.Context(), providerID, chosenRegion)
+	if providerErr != nil && !errors.Is(providerErr, errUnpublished) {
+		h.refused(r, req.Region, store.RefusedFault)
+		respondFault(w, r, providerErr)
+		return none()
+	}
+	if providerErr != nil {
+		h.refused(r, req.Region, store.RefusedNoComputer)
+		h.logger.Warn("mobile session: peer endpoint lookup failed",
+			slog.String("provider_id", providerID.String()),
+			slog.String("error", providerErr.Error()))
+		retryAfter := int(h.defaults.RetryAfter.Seconds())
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		respondNoProvider(w, "peer endpoint not yet published")
+		return none()
+	}
+	return providerID, chosenRegion, providerInfo, true
 }
 
 // mobilePeerInfo bundles the two fields the mobile response surfaces
