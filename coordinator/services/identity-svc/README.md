@@ -56,7 +56,8 @@ Tokens:
 - **Access token** — signed (EdDSA or RS256), 15min, includes `sub` + `identifiers`
   + `primary_email` + `roles` + `step_up` claim
 - **Refresh token** — opaque 32-byte random; SHA-256 hashed in DB;
-  rotated on every refresh
+  rotated on every refresh. The one before stays good until a newer one is
+  used, for a week at most: the answer to a refresh can be lost
 
 ## Endpoints (HTTP/JSON, Connect-Go bridge upcoming)
 

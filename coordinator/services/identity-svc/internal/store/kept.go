@@ -18,7 +18,7 @@ var Kept = []kept.Table{
 	{Name: "users", What: "Your account", Whose: `x.id = the_person`, Without: "apple_sub_hash"},
 	{Name: "identifiers", What: "The ways you sign in", Whose: ownRow},
 	{Name: "removed_sign_ins", What: "Ways to sign in that you have removed", Whose: ownRow},
-	{Name: "sessions", What: "Where and when you have signed in", Whose: ownRow, Without: "refresh_token_hash", Newest: "created_at"},
+	{Name: "sessions", What: "Where and when you have signed in", Whose: ownRow, Without: "refresh_token_hash previous_refresh_hash other_refresh_hash", Newest: "created_at"},
 	{Name: "magic_link_tokens", What: "Links to sign in that we have sent you", Whose: ownRow + ` OR x.user_id IS NULL AND lower(x.email::text) = ANY(the_mails)`,
 		Without: "token_hash", Newest: "created_at"},
 	{Name: "sign_in_codes", What: "Codes to sign in that you have asked for", Whose: toThem + ` OR lower(x.mailbox) = ANY(the_mails)`,

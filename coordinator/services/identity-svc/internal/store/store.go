@@ -604,7 +604,10 @@ func (s *Store) CreateSession(ctx context.Context, q Querier, sess *Session) err
 }
 
 // FindSessionByRefreshHash returns the live (non-revoked, not-expired)
-// session matching the supplied hash. Used by RefreshToken.
+// session matching the supplied hash. As long as nobody has used a newer one, for
+// a week at most, the one before is good too, because the answer that carried the
+// newest can have been lost; and so is the other one that it has asked for. It
+// locks the row.
 func (s *Store) FindSessionByRefreshHash(ctx context.Context, q Querier, hash string) (*Session, error) {
 	if q == nil {
 		q = s.Pool
@@ -619,9 +622,11 @@ func (s *Store) FindSessionByRefreshHash(ctx context.Context, q Querier, hash st
 		SELECT id, user_id, refresh_token_hash, host(ip), user_agent, created_at, last_used_at,
 		       expires_at, revoked_at, step_up_until, address
 		  FROM sessions
-		 WHERE refresh_token_hash = $1
+		 WHERE (refresh_token_hash = $1
+		        OR (previous_refresh_hash = $1 OR other_refresh_hash = $1) AND rotated_at > now() - interval '7 days')
 		   AND revoked_at IS NULL
-		   AND expires_at > now()`, hash).
+		   AND expires_at > now()
+		   FOR UPDATE`, hash).
 		Scan(&sess.ID, &sess.UserID, &sess.RefreshTokenHash, &ipStr, &sess.UserAgent,
 			&sess.CreatedAt, &sess.LastUsedAt, &sess.ExpiresAt, &sess.RevokedAt, &sess.StepUpUntil, &sess.Address)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -637,19 +642,23 @@ func (s *Store) FindSessionByRefreshHash(ctx context.Context, q Querier, hash st
 }
 
 // RotateSession replaces the refresh-token hash for an existing session,
-// stamps last_used_at, and extends the expiry. Atomic so a concurrent
-// refresh cannot mint two valid tokens from the same row.
-func (s *Store) RotateSession(ctx context.Context, q Querier, id uuid.UUID, newHash string, newExpiresAt time.Time) error {
+// stamps last_used_at, and extends the expiry. The hash that asked for it stays
+// good until a newer one asks (FindSessionByRefreshHash). When it asks once more,
+// the newest until then stays beside the new one. Every other one ends.
+func (s *Store) RotateSession(ctx context.Context, q Querier, id uuid.UUID, asked, newHash string, newExpiresAt time.Time) error {
 	if q == nil {
 		q = s.Pool
 	}
 	tag, err := q.Exec(ctx, `
 		UPDATE sessions
-		   SET refresh_token_hash = $2,
+		   SET rotated_at = CASE WHEN previous_refresh_hash = $4 THEN rotated_at ELSE now() END,
+		       other_refresh_hash = CASE WHEN previous_refresh_hash = $4 THEN refresh_token_hash END,
+		       previous_refresh_hash = $4,
+		       refresh_token_hash = $2,
 		       last_used_at = now(),
 		       expires_at = $3
 		 WHERE id = $1
-		   AND revoked_at IS NULL`, id, newHash, newExpiresAt)
+		   AND revoked_at IS NULL`, id, newHash, newExpiresAt, asked)
 	if err != nil {
 		return err
 	}

@@ -295,7 +295,10 @@ else skip "a part on and off: this Mac can have none"; fi
 "$P" parts || true
 
 part "something took a day to come"
-# After the last start of iogridd: what is off gives its space back then. That start is a moment old, and it deletes beside its work.
+# What is off gives its space back when iogridd starts, and after a change it starts again within some fifteen seconds. So the last
+# start is this one, and it has done that.
+sudo launchctl kickstart -k system/org.iogrid.daemon
+check "it answers after one more start" soon holds 'a["whole"]["there"] and not a["whole"]["awaited"]'
 sleep 10
 downloads_come
 keep=iphone,models
