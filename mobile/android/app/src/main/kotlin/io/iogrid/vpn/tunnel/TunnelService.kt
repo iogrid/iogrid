@@ -277,6 +277,7 @@ class TunnelService : VpnService(), Ground {
 
     override fun onDestroy() {
         scope.cancel()
+        driver.end()
         letGo()
         unbindService(keeping)
         if (Vpn.running === this) Vpn.over(driver.report.value)

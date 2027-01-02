@@ -197,9 +197,12 @@ func (s *Store) ForgetWhoTold(ctx context.Context, report, by uuid.UUID) error {
 	})
 }
 
-// PurgeMisuse empties what is over since misuseKept.
+// PurgeMisuse empties what is over since misuseKept, and after a year the customer who was stopped.
 func (s *Store) PurgeMisuse(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE misuse_steps SET workspace_id = NULL WHERE workspace_id IS NOT NULL AND at < now() - interval '1 year'`); err != nil {
+			return fmt.Errorf("who was stopped for misuse: %w", err)
+		}
 		for _, sql := range []string{
 			`UPDATE misuse_reports SET mail = '', says = '', address = NULL, port = NULL
 			  WHERE ended_at < now() - make_interval(secs => $1) AND (mail <> '' OR says <> '' OR address IS NOT NULL OR port IS NOT NULL)`,

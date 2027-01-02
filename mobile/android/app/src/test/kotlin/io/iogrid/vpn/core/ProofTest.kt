@@ -34,6 +34,9 @@ class ProofTest {
             (Report(Phase.CONNECTING, "jp-tokyo", holds = true) to null) to Standing.CLOSED,
             (lost to japan) to Standing.CLOSED,
             (lost.copy(isAsked = true) to japan) to Standing.MOVING,
+            (lost.copy(isAsked = true, opens = true) to japan) to Standing.CHANGING,
+            // The way back after a change that did not work.
+            (lost.copy(opens = true) to japan) to Standing.CHANGING,
             (lost.copy(problem = Problem.SHARE_USED) to null) to Standing.HELD,
             (lost.copy(problem = Problem.NOBODY_THERE) to null) to Standing.CLOSED,
             (lost.copy(problem = Problem.OFFLINE) to null) to Standing.OFFLINE,

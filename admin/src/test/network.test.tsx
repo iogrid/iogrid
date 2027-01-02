@@ -54,6 +54,7 @@ beforeEach(() => {
     "/network/traffic": { days: [{ day: past(0), region: "it-milan", connections: 4, customers: 2, bytes_in: 2_097_152, bytes_out: 0 }], refusals: [
       { day: past(1500), region: "it-milan", why: "no_peer", times: 2 }, { day: past(0), region: "it-milan", why: "no_peer", times: 3 }, { day: past(0), region: "", why: "share_used", times: 7 },
     ] },
+    "/network/used-up": { networks: [], more: false },
     "/work/days": { days: [{ day: past(0), kind: "ios_build", orders: 7, failed: 1, customers: 2, seconds: 4_200 }] },
     "/acts": { acts: [{ id: 9, at: past(3), by: SAM, who: "sam@example.com", act: `GET /network/connections machine=${MILAN}`, said: {}, status: 200 }], more: true },
   };
@@ -152,6 +153,45 @@ it("says where and why somebody did not get the VPN", async () => {
     ["Italy, Milan", "no computer was there", "5"],
   ]);
   expect(screen.getByRole("img", { name: /^Asked for the VPN and did not get it/ })).toBeInTheDocument();
+});
+
+describe("many new numbers from one network", () => {
+  const TITLE = "Many new numbers from one network";
+
+  it("names the network, and the code of a month or those that nobody can tell only as what they are", async () => {
+    answers["/network/used-up"] = {
+      networks: [
+        { of: "unknown", came: 6_000, turned_away: 0, since: past(600), last: past(0) },
+        { of: "network", network: "203.0.113.7", came: 1_240, turned_away: 3_417, since: past(1_500), last: past(6) },
+        { of: "month", came: 20, turned_away: 1, since: past(120), last: past(60) },
+      ],
+      more: true,
+    };
+    render(<Network />);
+    expect((await screen.findAllByTestId("many-new")).map(cells)).toEqual([
+      ["All whose network nobody can tell", "10 hours ago", "just now", "6,000", "0"],
+      ["203.0.113.7", "25 hours ago", "6 minutes ago", "1,240", "3,417"],
+      ["The code of a month", "2 hours ago", "1 hour ago", "20", "1"],
+    ]);
+    expect(screen.getByText("There are more. These have the most.")).toBeInTheDocument();
+  });
+
+  it("says so when there is none, and looks again only when somebody asks, for a look at an address is written down", async () => {
+    render(<Network />);
+    expect(await screen.findByText("No network has brought so many.")).toBeInTheDocument();
+    const looks = () => asked.filter((url) => url.endsWith("/network/used-up")).length;
+    expect(looks()).toBe(1);
+    const section = screen.getByRole("heading", { name: TITLE }).closest("section")!;
+    fireEvent.click(within(section).getByRole("button", { name: "Look again" }));
+    await waitFor(() => expect(looks()).toBe(2));
+  });
+
+  it("does not say that there is none while vpn-svc does not say", async () => {
+    delete answers["/network/used-up"];
+    render(<Network />);
+    expect(await screen.findByText(/^The networks could not be loaded/)).toHaveTextContent("vpn-svc does not answer");
+    expect(screen.queryByText("No network has brought so many.")).toBeNull();
+  });
 });
 
 describe("one of them", () => {
@@ -362,6 +402,14 @@ describe("the log", () => {
     [{ act: `PUT /vpn/customers/${WORKSPACE}/stop`, before: { stopped: false }, after: { stopped: true } }, "stopped: no, then yes"],
     [{}, ""],
   ])("says how it stood and how it stands: %j", (act, words) => expect(change({ act: "", ...act })).toBe(words));
+
+  it("says which part of the network somebody looked at", () => {
+    expect(["GET /network", "GET /network/connections", "GET /network/used-up"].map(actWords)).toEqual([
+      "Looked at the network",
+      "Looked at VPN connections",
+      "Looked at the networks that bring many new numbers",
+    ]);
+  });
 
   it("names the person whose data was asked for", async () => {
     answers["/acts"] = { acts: [{ id: 4, at: past(9), by: SAM, act: `POST /people/${WORKSPACE}/requests/${MILAN}/erase`, said: { gives_up: "0" }, status: 201, before: { state: "open" }, after: { state: "set" } }], more: false };
