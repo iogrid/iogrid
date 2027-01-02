@@ -1,4 +1,6 @@
 -- The VPN of somebody who is signed in, paid by the gigabyte from the balance (docs/contracts/account-app-v1.md).
+-- not-only-adding: the check of credit_entry.kind gets one word more, so all that the version before writes still passes. Both
+-- tables are taken first, for at most 200 ms at a try, and have some thousand rows.
 
 -- +goose Up
 -- +goose StatementBegin

@@ -1,3 +1,6 @@
+-- not-only-adding: the index is made while nobody can write, of a column that is new and empty, over some thousand rows: a
+-- few milliseconds. The version before does not know the columns and writes as ever.
+
 -- +goose Up
 -- +goose StatementBegin
 -- The key of the signed-in device that has made a connection, and how much of it billing-svc has counted. Forget empties
