@@ -1898,6 +1898,8 @@ The goal stands in `coordinator/services/workloads-svc/internal/store/goal.go`: 
 - **No computer gives it:** none that is switched on for the VPN was heard of in the last five minutes. The text says when the last one was. When all went at the same moment, the way to us is broken and not the computers: look at `vpn-svc`, then at `providers-svc`, which checks their keys. When `vpn-svc` has just started and `iogrid_vpn_svc_exits_turned_away_total` is not 0, `VPN_EXITS_OF` is empty or wrong. When it is a few, look at the machines themselves. A computer that you have stopped by hand does not count as one that is there.
 - **Exits carry nothing:** in this hour or the one before, phones have sent something through these computers, and less than a thousandth of it came back. The computer is there, but it has no internet, or its system passes nothing on. Stop it on its page, then nobody gets it any more, and look at its network. An exit that nobody uses is not noticed this way, and neither is one that answers with errors.
 
+An exit takes 252 connections at once. `iogrid_vpn_svc_addresses_left` says for each exit how many more it can take; those of devices that have vanished are counted as free. At 0 whoever asks gets another exit of the same place, and where there is none `Network` counts "all addresses used": that place needs one more computer.
+
 An exit that counts more than a line of 1 Gbit/s carries raises no alarm. `iogrid_vpn_svc_traffic_above_a_line_bytes_total` grows, and the log of `vpn-svc` names the computer, once for each connection. What is above was charged to nobody. Look at the program on that computer, and stop it on its page when nobody can say why.
 
 When `vpn-svc` itself stands still, nothing of this is said.
