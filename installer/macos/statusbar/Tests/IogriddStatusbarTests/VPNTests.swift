@@ -288,18 +288,22 @@ final class VPNTests: Trial {
         }
     }
 
-    /// macOS decides when an app comes to the front, and a panel closes again when another one does.
+    /// A new sign gets its place after a moment, and before that no panel can open at it.
     @MainActor
     private func open(_ host: PanelHost, at button: NSView) throws -> NSWindow {
-        for _ in 0..<3 {
+        for _ in 0..<2 {
+            RunLoop.main.run(until: Date().addingTimeInterval(1))
             host.open(at: button)
             RunLoop.main.run(until: Date().addingTimeInterval(1))
-            if let window = try? popover() { return window }
+            if let window = panel { return window }
             print("no panel: active \(NSApp.isActive), policy \(NSApp.activationPolicy().rawValue), sign \(button.window?.frame ?? .zero), open \(NSApp.windows.filter(\.isVisible).map(\.className))")
             host.close()
         }
         return try popover()
     }
+
+    @MainActor
+    private var panel: NSWindow? { NSApp.windows.first { $0.isVisible && $0.className.contains("Popover") } }
 
     @MainActor
     private func draw(_ panel: Panel, _ file: String) throws {
@@ -311,7 +315,5 @@ final class VPNTests: Trial {
     }
 
     @MainActor
-    private func popover() throws -> NSWindow {
-        try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.className.contains("Popover") })
-    }
+    private func popover() throws -> NSWindow { try XCTUnwrap(panel) }
 }

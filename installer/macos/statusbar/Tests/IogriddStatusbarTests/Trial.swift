@@ -84,10 +84,14 @@ class Trial: XCTestCase {
     @MainActor
     func capture(_ window: NSWindow, _ file: String) throws {
         if !window.isKeyWindow, window.canBecomeKey, window.styleMask.contains(.titled) {
-            NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+            NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
-            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-            if !window.isKeyWindow { print("behind: active \(NSApp.isActive), in front \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "nobody")") }
+            // A test has no loop of events, and only from one of them AppKit hears that the app is in front.
+            let end = Date().addingTimeInterval(0.6)
+            while Date() < end {
+                if let event = NSApp.nextEvent(matching: .any, until: min(end, Date().addingTimeInterval(0.05)), inMode: .default, dequeue: true) { NSApp.sendEvent(event) }
+            }
+            if !window.isKeyWindow { print("this window is drawn as one behind: \(file)") }
         }
         let picture = try XCTUnwrap(CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(window.windowNumber), .boundsIgnoreFraming))
         try write(NSBitmapImageRep(cgImage: picture), file)
