@@ -187,7 +187,7 @@ Show (& $vpn on 2>&1); Check 'on' (Until 'on' 60)
 $place = (Status).place
 Stage 'msi-update' 300 $newer
 Check 'the newer one, and the VPN is on again at the same place' ((Version_) -eq '0.0.2' -and (Until 'on' 60) -and (Status).place -eq $place)
-Stage 'msi-away' 300 $newer
+Stage 'msi-away' 400 $newer
 Check 'nothing is left' (NothingLeft)
 Check 'nothing is left in the home of the person' (-not (Test-Path "$env:SystemDrive\Users\person\AppData\Local\ioGrid VPN"))
 Check 'the older one once more' ((Msi /i $old) -eq 0)

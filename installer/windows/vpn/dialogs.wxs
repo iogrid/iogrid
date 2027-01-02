@@ -68,15 +68,18 @@
             </Dialog>
             <Property Id="UPDATECOMMAND" Value="iwr -useb https://iogrid.org/install/win | iex"/>
 
+            <!-- The buttons set WixUI_InstallMode, for the page with the bar and for the last one: they do not see REMOVE. -->
             <Dialog Id="ThereDlg" Width="370" Height="270" Title="[ProductName]">
                 <Control Id="Remove" Type="PushButton" X="236" Y="243" Width="60" Height="17" ElevationShield="yes" Text="&amp;Remove">
-                    <Publish Event="Remove" Value="ALL" Order="1"/>
-                    <Publish Event="EndDialog" Value="Return" Order="2"/>
+                    <Publish Property="WixUI_InstallMode" Value="Remove" Order="1"/>
+                    <Publish Event="Remove" Value="ALL" Order="2"/>
+                    <Publish Event="EndDialog" Value="Return" Order="3"/>
                 </Control>
                 <Control Id="Repair" Type="PushButton" X="172" Y="243" Width="60" Height="17" ElevationShield="yes" Text="Re&amp;pair">
-                    <Publish Event="ReinstallMode" Value="amus" Order="1"/>
-                    <Publish Event="Reinstall" Value="ALL" Order="2"/>
-                    <Publish Event="EndDialog" Value="Return" Order="3"/>
+                    <Publish Property="WixUI_InstallMode" Value="Repair" Order="1"/>
+                    <Publish Event="ReinstallMode" Value="amus" Order="2"/>
+                    <Publish Event="Reinstall" Value="ALL" Order="3"/>
+                    <Publish Event="EndDialog" Value="Return" Order="4"/>
                 </Control>
                 <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Default="yes" Cancel="yes" Text="Cancel">
                     <Publish Event="EndDialog" Value="Exit"/>
@@ -112,9 +115,10 @@
                          ShowCondition="NOT Installed"/>
                 <Control Id="Gone" Type="Text" X="135" Y="20" Width="220" Height="60" Transparent="yes" NoPrefix="yes" Hidden="yes"
                          Text="{\WixUI_Font_Bigger}ioGrid VPN is gone from this computer"
-                         ShowCondition="Installed AND REMOVE = &quot;ALL&quot;"/>
+                         ShowCondition="Installed AND (REMOVE = &quot;ALL&quot; OR WixUI_InstallMode = &quot;Remove&quot;)"/>
                 <Control Id="Good" Type="Text" X="135" Y="20" Width="220" Height="60" Transparent="yes" NoPrefix="yes" Hidden="yes"
-                         Text="{\WixUI_Font_Bigger}ioGrid VPN is repaired" ShowCondition="Installed AND REMOVE &lt;&gt; &quot;ALL&quot;"/>
+                         Text="{\WixUI_Font_Bigger}ioGrid VPN is repaired"
+                         ShowCondition="Installed AND REMOVE &lt;&gt; &quot;ALL&quot; AND WixUI_InstallMode &lt;&gt; &quot;Remove&quot;"/>
                 <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0"/>
             </Dialog>
             <Property Id="OPENSWITCH" Value="1"/>

@@ -420,12 +420,19 @@ switch ($Stage) {
         Check 'the panel is open before' ([bool](Within 60 { Title }))
         Open_
         Check 'the package knows that it is there' (Page 'ioGrid VPN is on this computer' 60)
+        Button 'Repair' | Out-Null
+        Check '"Repair" repairs it, and the VPN goes on' ((Page 'is repaired' 120) -and (Until 'on' 60) -and (App_).Count -eq 1)
+        Button 'Finish' | Out-Null
+        Start-Process $app
+        Check 'the panel is open again' ([bool](Within 60 { Title }))
+        Open_
+        Page 'ioGrid VPN is on this computer' 60 | Out-Null
         Say "its words: $(Words)"
         Press (Within 10 { Seen_ | Where-Object { $_.Current.Name -like 'Also forget*' } | Select-Object -First 1 }) | Out-Null
         PictureOf 'msi-there' (Page_)
         $began = Get-Date
         Button 'Remove' | Out-Null
-        Check 'the last page' (Page 'gone from this computer' 120); Say "after $(Since $began)"
+        Check 'the last page' (Page 'gone from this computer' 60); Say "after $(Since $began)"
         PictureOf 'msi-gone' (Page_)
         Button 'Finish' | Out-Null
         Check 'no sign, no panel' ((App_).Count -eq 0 -and -not (Panel_))
