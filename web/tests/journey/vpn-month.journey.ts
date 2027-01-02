@@ -217,7 +217,7 @@ test("a lost answer and two presses are one month, and the page finds it by itse
   await expect(page.getByTestId("month-code")).toHaveText(code);
   await expect(page.getByRole("link", { name: "Ask for the app for the iPhone" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Get the app for the Mac" })).toHaveCount(MAC_USES_MONTH ? 1 : 0);
-  await expect(page.getByRole("link", { name: "Get the command for Linux" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /for (Linux|Windows)$/ })).toHaveCount(0); // somebody signs in there
   await looksRight("6-paid");
 });
 
