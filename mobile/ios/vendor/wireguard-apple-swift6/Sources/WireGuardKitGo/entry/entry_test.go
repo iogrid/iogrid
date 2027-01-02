@@ -63,8 +63,12 @@ type computer struct {
 }
 
 func newComputer(t testing.TB, name string, phone key, address string) *computer {
+	return newComputerIn(t, conn.NewStdNetBind(), name, phone, address)
+}
+
+func newComputerIn(t testing.TB, network conn.Bind, name string, phone key, address string) *computer {
 	c := &computer{key: newKey(t), tun: tuntest.NewChannelTUN()}
-	c.dev = device.NewDevice(c.tun.TUN(), conn.NewStdNetBind(), quiet(name))
+	c.dev = device.NewDevice(c.tun.TUN(), network, quiet(name))
 	if err := c.dev.IpcSet(fmt.Sprintf("private_key=%s\npublic_key=%s\nallowed_ip=%s/32\n", c.private, phone.public, address)); err != nil {
 		t.Fatal(err)
 	}

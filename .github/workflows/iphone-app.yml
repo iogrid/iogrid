@@ -13,6 +13,7 @@ on:
       - "mobile/iphone/**"
       - "!mobile/iphone/**/*.md"
       - "mobile/ios/vendor/wireguard-apple-swift6/**"
+      - "vpn/begin/**"
       - "vpn/way/**"
       - "vpn/go.mod"
       - "vpn/go.sum"

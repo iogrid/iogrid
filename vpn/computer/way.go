@@ -39,7 +39,7 @@ func open(s system, c card, got session, turn int, mine []byte, second []byte) (
 	}
 	w := &way{session: got, turn: turn, out: &outside{}, isDouble: second != nil, dress: disguiseFor(got.peer), ends: wall().Add(lasts)}
 	w.out.on(s.tie(c))
-	w.wg = device.NewDevice(t, w.out, device.NewLogger(device.LogLevelSilent, ""))
+	w.wg = wireGuard(t, w.out)
 	if w.name, err = t.Name(); err == nil {
 		err = w.wg.IpcSet("private_key=" + hex.EncodeToString(mine) + "\n")
 	}
