@@ -82,6 +82,7 @@ rm -rf "$made"
 mkdir -p "$made/www"
 get right.pkg "https://releases.iogrid.org/v$published/iogrid.pkg"
 get small.pkg "https://releases.iogrid.org/v$published/iogrid-vpn.pkg"
+get ticket.pkg https://releases.iogrid.org/v0.1.22/iogrid.pkg
 get no-ticket.pkg "https://github.com/iogrid/iogrid/releases/download/provider-v$older/iogrid-signed.pkg"
 get unsigned.pkg "https://github.com/iogrid/iogrid/releases/download/provider-v$published/iogrid-unsigned.pkg"
 get other.pkg https://github.com/scriptingosx/desktoppr/releases/download/v0.5/desktoppr-0.5-218.pkg
@@ -111,13 +112,18 @@ sudo cp /etc/hosts "$made/hosts"
 echo "127.0.0.1 $apple" | sudo tee -a /etc/hosts >/dev/null
 forget_names
 check "Apple cannot be asked" not curl -s -m 10 -o "$made/apple" "https://$apple/"
-refused "ours without Apple's ticket, and Apple cannot be asked" "$older" no-ticket.pkg "not signed by us"
+refused "ours without Apple's ticket, and Apple cannot be asked" "$older" no-ticket.pkg "macOS would not install the package"
+# Who reads the ticket in a package: this is why the program asks spctl first.
+apple_says() { pkgutil --check-signature "$made/ticket.pkg" | sed -n 's/^ *Notarization: //p'; }
+echo "MEASURED pkgutil about ours with its ticket, before spctl: $(apple_says)"
+echo "MEASURED spctl: $(spctl --assess --type install -vv "$made/ticket.pkg" 2>&1 | grep source=)"
+echo "MEASURED pkgutil after it: $(apple_says)"
 # This Mac has not seen the right package yet. The reason is from behind Apple's part, so the ticket in it is enough for macOS.
 refused "our public $published in the place of $next, and Apple cannot be asked" "$next" right.pkg "there is something else in the package: .* \"$published\""
 sudo cp "$made/hosts" /etc/hosts
 forget_names
 refused "the small package under the name iogrid.pkg" "$published" small.pkg "the whole ioGrid is not in the package"
-refused "ours without a signature" "$published" unsigned.pkg "not signed by us"
+refused "ours without a signature" "$published" unsigned.pkg "macOS would not install the package"
 check "the package of another maker is good for macOS" spctl --assess --type install -vv "$made/other.pkg"
 refused "a notarized package of another maker" "$published" other.pkg "not signed by us"
 refused "ours with one other byte in its list" "$published" list.pkg .

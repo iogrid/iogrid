@@ -117,7 +117,7 @@ func TestNothingComesWithoutOurSignature(t *testing.T) {
 		}, ErrNotSigned, "macOS would not install the package"},
 		"macOS accepts it for another reason": {func(t *testing.T, s *shop, _ *Whole) {
 			s.put(t, "kit/accepts", "iogrid.pkg: accepted\nsource=Developer ID\n")
-		}, ErrNotSigned, "macOS would not install the package"},
+		}, ErrNotSigned, "macOS would not install the package: source=Developer ID"},
 		"a name that only looks like it": {func(t *testing.T, s *shop, _ *Whole) {
 			s.put(t, "kit/accepts", "source=Notarized Developer ID.pkg: accepted\nsource=Developer ID\n")
 		}, ErrNotSigned, "macOS would not install the package"},
@@ -160,6 +160,20 @@ func TestNothingComesWithoutOurSignature(t *testing.T) {
 				t.Error("there is an address in the log:", err)
 			}
 		})
+	}
+}
+
+// As macOS is where Apple does not answer: pkgutil knows of Apple's yes only when somebody has asked whether the package may be
+// installed, because that reads the ticket in it.
+func TestTheTicketInThePackageCounts(t *testing.T) {
+	t.Parallel()
+	s := newShop(t)
+	w := s.whole("0.1.25", wholeSays("0.1.25"))
+	s.put(t, "kit/unseen", saidUnseen)
+	s.put(t, "kit/pkgutil", strings.Replace(s.has(t, "kit/pkgutil"), "--check-signature) ",
+		`--check-signature) grep -qs "^spctl .*$2" "$here/asked" || exec cat "$here/unseen"; `, 1))
+	if _, err := w.Fetch(t.Context(), func(float64) {}); err != nil {
+		t.Error(err)
 	}
 }
 

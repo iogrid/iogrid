@@ -107,8 +107,17 @@ plistlib.dump({"Label": "trial.by-macos", "ProgramArguments": ["/usr/bin/osascri
 }
 # Nobody is here to give a password: where macOS asks for one, that is no answer about ioGrid.
 root_by_macos() { [ "$(patience=60 by_macos /usr/bin/id -u)" = 0 ]; }
-# The sign ends itself, as the app does when it has shown that all is gone.
-sign_ends() { launchctl bootout "gui/$number/io.iogrid.statusbar" 2>/dev/null || true; }
+# The sign ends itself, as the app does when it has shown that all is gone, and takes its settings along: as long as it runs it
+# writes them again.
+sign_ends() {
+    launchctl bootout "gui/$number/io.iogrid.statusbar" 2>/dev/null || true
+    defaults delete org.iogrid.statusbar 2>/dev/null || true
+    rm -f "$HOME/Library/Preferences/org.iogrid.statusbar.plist"
+}
+# What macOS has written down about programs of ours that ended by a fault.
+faults() {
+    sudo find "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports -iname '*iogrid*' -newer "$made/before" 2>/dev/null || true
+}
 
 part "make it"
 rm -rf "$made"
@@ -349,6 +358,11 @@ check "it has gone${as_app:+, as the app does it}" is "$code" 0
 sign_ends
 check "what was downloaded too" not sudo test -e "$state"
 check "and its note" [ ! -e "$public" ]
+check "nothing of ioGrid has ended by a fault" [ -z "$(faults)" ]
+faults | while IFS= read -r report; do
+    echo "$report"
+    sudo head -c 6000 "$report"
+done
 left >"$made/after"
 check "nothing is left" diff "$made/before" "$made/after"
 
