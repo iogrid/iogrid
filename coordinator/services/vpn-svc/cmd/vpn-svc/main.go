@@ -251,7 +251,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	access.Homes = homes
+	access.Homes, access.OwnHome = homes, os.Getenv("VPN_DIRECT") == "on"
 
 	// --- HTTP server setup + run -------------------------------------------------
 	hr.MarkReady()
