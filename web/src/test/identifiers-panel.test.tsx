@@ -14,6 +14,8 @@ import "@testing-library/jest-dom/vitest";
 import { WaysIn } from "@/components/you/ways-in";
 import { ApiError } from "@/lib/api";
 
+import { settles } from "./settles";
+
 const apiGet = vi.fn();
 const apiDel = vi.fn();
 vi.mock("@/lib/api", async (actual) => ({
@@ -45,7 +47,7 @@ const answers = (...identifiers: object[]) =>
 
 /** A sheet answers no press in its first second. */
 async function press(name: string) {
-  await act(async () => void (await new Promise((done) => setTimeout(done, 1_100))));
+  await settles(screen.getByRole("button", { name }));
   await act(async () => void fireEvent.click(screen.getByRole("button", { name })));
 }
 
