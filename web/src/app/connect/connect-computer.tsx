@@ -12,6 +12,7 @@ import { door } from "@/lib/door";
 import { clock } from "@/lib/phones";
 import { type ComputerVisit, doorFor, type ThisComputer } from "@/lib/this-mac";
 import type { PairingToken, ProviderDashboard } from "@/lib/types";
+import { useAfter } from "@/lib/use-after";
 import { type IssuedCommand, PAIRING_PATH, useMachineWatch } from "@/lib/use-machine-watch";
 import { type Account, AnotherAccount, errorText, isAnother, isIn, LEAVES_MS, OneMoment, SignInFirst, Status, theAccount } from "./parts";
 
@@ -105,6 +106,7 @@ function Connect({
   leave: (address: string) => void;
 }) {
   const { issue, busy, setBusy, error } = useToken(account, "/connect");
+  const after = useAfter();
   // The browser has left for the computer, and somebody has gone back.
   React.useEffect(() => {
     const back = () => setBusy(false);
@@ -117,7 +119,7 @@ function Connect({
     if (!issued) return;
     onSent({ id: issued.id, deadline: issued.deadline, account: account.email });
     leave(doorFor(computer, issued.token));
-    setTimeout(() => setBusy(false), LEAVES_MS);
+    after(LEAVES_MS, () => setBusy(false));
   };
 
   return (

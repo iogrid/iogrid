@@ -68,6 +68,15 @@ describe("the public page", () => {
     expect(container.querySelector("#phones")).toHaveTextContent("0.5 GRID, 4 cents");
   });
 
+  // Whoever is invited has Android at once. iPhones are open for a few accounts, and his Home says the same.
+  it("promises an iPhone for later, also on the page behind it", async () => {
+    const { container } = await show();
+    expect(container).toHaveTextContent("Use an Android in your browser, and an iPhone later.");
+    expect(screen.getByRole("heading", { level: 3, name: "An Android in your browser, an iPhone later." })).toBeInTheDocument();
+    cleanup();
+    for (const page of [container, render(<PhonePage />).container]) expect(page).not.toHaveTextContent(/(?:open|app on) an iPhone|iPhone or Android in/i);
+  });
+
   it("says which computers earn today, and what one brings", async () => {
     await show();
     const text = (e: Element) => e.textContent!.replace(/\s+/g, " ").trim();

@@ -19,7 +19,7 @@ const soon = () =>
 /** The summary of the site for AI assistants (llmstxt.org). */
 const text = () => `# ioGrid
 
-> By invitation, people open an iPhone or Android in the browser, with an app of their own or without one, and have iPhone and Android apps built. All of it runs on the Macs of other people, who earn with them. ${OWNERS_ARE_PAID} ioGrid is a product of Manassa (https://manassa.om), an Omani technology company.
+> By invitation, people open an Android in the browser (an iPhone is for a few today, and for more later), with an app of their own or without one, and have iPhone and Android apps built. All of it runs on the Macs of other people, who earn with them. ${OWNERS_ARE_PAID} ioGrid is a product of Manassa (https://manassa.om), an Omani technology company.
 
 - Company: ioGrid is a product of Manassa (Manassa Technologies LLC, Muscat, Oman).
 - Status: ${CLOSED} ${TEST_NETWORK} The website and the prices are public.

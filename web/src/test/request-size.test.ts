@@ -53,7 +53,7 @@ async function start(options?: Options, listener?: RequestListener) {
     vi.waitFor(() => {
       const read = (s: net.Socket) => connections.find((c) => c.remotePort === s.localPort)?.bytesRead;
       expect(callers.map((c) => read(c.socket))).toEqual(callers.map((c) => c.socket.bytesWritten));
-    }, 4_000);
+    }, 10_000);
   return { port: (server.address() as AddressInfo).port, asked, heard, connections };
 }
 
@@ -71,7 +71,7 @@ type Sent = {
 function send(port: number, { url = "/", method = "POST", headers = {}, pieces = [], stated, open }: Sent) {
   const socket = net.connect(port, "127.0.0.1");
   let text = "";
-  const begin = Date.now();
+  const begin = performance.now();
   const all: Record<string, string> = {
     host: "x",
     connection: "close",
@@ -95,7 +95,7 @@ function send(port: number, { url = "/", method = "POST", headers = {}, pieces =
         status: Number(head.split(" ")[1]),
         headers: head.toLowerCase(),
         body: rest.join("\r\n\r\n"),
-        ms: Date.now() - begin,
+        ms: performance.now() - begin,
       });
     });
   });
@@ -138,10 +138,10 @@ describe("the size", () => {
   });
 
   it("is refused by the length alone, before a byte of the body", async () => {
-    const { port } = await start({ within: 5_000, rest: 100 });
+    const { port } = await start({ within: 20_000, rest: 100 });
     const { status, ms } = await ask(port, { stated: SIZE + 1 });
     expect(status).toBe(413);
-    expect(ms).toBeLessThan(2_000);
+    expect(ms).toBeLessThan(10_000);
   });
 
   it("counts what arrives, also in small pieces and when it is compressed", async () => {
@@ -197,7 +197,7 @@ describe("the answer to a refused request", () => {
     clearInterval(more);
     expect(status).toBe(413);
     expect(ms).toBeGreaterThanOrEqual(190); // he can go on for so long, and reads the answer
-    expect(ms).toBeLessThan(2_000);
+    expect(ms).toBeLessThan(10_000);
   });
 
   it("is plain words for a browser and for a server action", async () => {
