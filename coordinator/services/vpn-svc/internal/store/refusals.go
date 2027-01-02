@@ -12,7 +12,8 @@ const (
 	RefusedNoKind     = "no_kind" // none of the kind that was asked for
 	RefusedShareUsed  = "share_used"
 	RefusedStopped    = "stopped"
-	RefusedTooManyNew = "too_many_new" // a new number, just after too many others from the same network
+	RefusedTooManyNew = "too_many_new"    // a new number, just after too many others from the same network
+	RefusedNetwork    = "network_stopped" // a new number, and an administrator has stopped those of its network
 	RefusedFault      = "internal_error"
 )
 

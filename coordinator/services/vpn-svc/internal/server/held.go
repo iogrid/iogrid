@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,14 +17,21 @@ import (
 // of itself. Only a healthy one is given to a customer, so it gets no new connection, and those that it
 // has go on. Before it is given to a customer it is asked for once more: it may be paused since its
 // last report. What its internet connection counts as is written down with every report.
+//
+// A computer that may be no exit is written down as "offline", so that nobody gets it and no list has it, also when it said
+// that it is one before that was asked.
 type holding struct {
 	store.Store
 	held     func(providerID string) bool                      // by the last answer
 	heldNow  func(ctx context.Context, providerID string) bool // by an answer of now
 	uplinkOf func(providerID string) (uplink.Uplink, bool)     // by the last answer
+	isExit   func(ctx context.Context, id uuid.UUID) (bool, error)
 }
 
-const stopped = "stopped"
+const (
+	stopped = "stopped"
+	offline = "offline"
+)
 
 func (h holding) state(ctx context.Context, id uuid.UUID, says string) string {
 	// Whoever goes on is not kept waiting until the last answer is old.
@@ -67,14 +76,57 @@ func (h holding) noteUplink(ctx context.Context, id uuid.UUID) error {
 func (h holding) first(ctx context.Context, choose func() (uuid.UUID, error)) (uuid.UUID, error) {
 	for {
 		id, err := choose()
-		if err != nil || !h.isHeld(ctx, id) {
-			return id, err
+		if err != nil {
+			return uuid.Nil, err
+		}
+		exit, err := h.isExit(ctx, id)
+		if err != nil {
+			return uuid.Nil, fmt.Errorf("whose computer %v is: %w", id, err)
+		}
+		if exit && !h.isHeld(ctx, id) {
+			return id, nil
+		}
+		is := stopped
+		if !exit {
+			is = offline
 		}
 		// Written down, so that choose names another one.
-		if err := h.Store.UpdateProviderHealth(ctx, id, stopped, time.Now()); err != nil {
+		if err := h.Store.UpdateProviderHealth(ctx, id, is, time.Now()); err != nil {
 			return uuid.Nil, err
 		}
 	}
+}
+
+// ListRegions leaves out the computers that may be no exit. One of which nobody knows that now stays in the list: before
+// somebody gets it, that is asked again.
+func (h holding) ListRegions(ctx context.Context) ([]*store.RegionSummary, error) {
+	ids, err := h.HealthyProviders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if exit, err := h.isExit(ctx, id); err == nil && !exit {
+			if err := h.Store.UpdateProviderHealth(ctx, id, offline, time.Now()); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return h.Store.ListRegions(ctx)
+}
+
+func (h holding) GetProvidersInRegion(ctx context.Context, region string) ([]*store.ProviderInfo, error) {
+	all, err := h.Store.GetProvidersInRegion(ctx, region)
+	return slices.DeleteFunc(all, func(p *store.ProviderInfo) bool { return h.isNone(ctx, p.ID) }), err
+}
+
+func (h holding) SelectTopProvidersInRegion(ctx context.Context, region string, limit int) ([]*store.ProviderProbe, error) {
+	all, err := h.Store.SelectTopProvidersInRegion(ctx, region, limit)
+	return slices.DeleteFunc(all, func(p *store.ProviderProbe) bool { return h.isNone(ctx, p.ProviderID) }), err
+}
+
+func (h holding) isNone(ctx context.Context, id uuid.UUID) bool {
+	exit, err := h.isExit(ctx, id)
+	return err == nil && !exit
 }
 
 func (h holding) SelectProviderForSession(ctx context.Context, region, kind string) (uuid.UUID, error) {

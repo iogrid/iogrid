@@ -426,6 +426,7 @@ describe("the page", () => {
     const page = await open();
     for (const fact of [
       "2 GB a month are free On each of your devices.",
+      "with a paid month or an account the VPN works there too.",
       "One paid month counts for five devices",
       "You buy it here or in the iPhone app, and use it on the iPhone and Linux with one code.",
       "Your VPN is already encrypted. This adds a second stop.",

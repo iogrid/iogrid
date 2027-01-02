@@ -13,7 +13,9 @@ import {
   type Account, both, type Computer, type Connection, does, kindName, type Network as Net, pageOfComputer, pageOfCustomer, placeName, type Refusal, type UsedUp, useAccounts,
   useComputers, useConnections, useOrders, useUsedUp, useVpnDays, useWorkDays, type VpnCustomer, whose, type WorkOrder,
 } from "./data";
+import { Done } from "../cases";
 import { Days } from "./days";
+import { Stopped, StopNetwork } from "./stop-network";
 import { Table } from "./table";
 
 /** So many rows a table shows before somebody asks for all. */
@@ -136,6 +138,7 @@ export const NO: Record<string, string> = {
   no_kind: "no computer of the kind that was asked for was there",
   share_used: "the free share of the month was used up",
   too_many_new: "too many new numbers came from the same network at once",
+  network_stopped: "we have stopped new free numbers from the network",
   internal_error: "a fault of ours",
 };
 
@@ -161,20 +164,47 @@ function Refused({ all }: { all: Refusal[] }) {
   );
 }
 
-/** The networks that a program may make numbers in. Many people can share one address as well, so nobody is stopped for it. */
+/** The networks that a program may make numbers in. Many people can share one address as well, so a person decides whether to stop it. */
 function ManyNew({ now }: { now: number }) {
   const seen = useUsedUp();
+  const [ask, setAsk] = React.useState<string | null>(null);
+  const [says, setSays] = React.useState<string | null>(null);
+  const done = (what: string) => {
+    setAsk(null);
+    setSays(what);
+    void seen.again();
+  };
+  const stops = seen.data?.stops;
   return (
     <Section title="Many new numbers from one network" more={<Again onClick={() => void seen.again()} />}>
+      {says ? <Done>{says}</Done> : null}
       {seen.error ? <Trouble>The networks could not be loaded: {seen.error}</Trouble> : null}
-      {seen.data ? <Networks all={seen.data.networks} more={seen.data.more} now={now} /> : <Wait of={seen} />}
+      {seen.data ? <Networks all={seen.data.networks} more={seen.data.more} now={now} stopped={stops?.map((s) => s.network)} onStop={setAsk} /> : <Wait of={seen} />}
+      {stops?.length ? <Stopped all={stops} now={now} onDone={done} /> : null}
+      {stops ? (
+        <p style={{ marginTop: 12 }}>
+          <Button small look="line" onClick={() => setAsk("")}>
+            Stop another network
+          </Button>
+        </p>
+      ) : null}
+      <StopNetwork ask={ask} onClose={() => setAsk(null)} onDone={done} />
     </Section>
   );
 }
 
 const networkName = (n: UsedUp) => (n.of === "month" ? "The code of a month" : n.of === "unknown" ? "All whose network nobody can tell" : n.network);
 
-function Networks({ all, more: others, now }: { all: UsedUp[]; more: boolean; now: number }) {
+interface NetworksProps {
+  all: UsedUp[];
+  more: boolean;
+  now: number;
+  /** Undefined: the service does not know how to stop one. */
+  stopped?: string[];
+  onStop: (network: string) => void;
+}
+
+function Networks({ all, more: others, now, stopped, onStop }: NetworksProps) {
   const { rows, more } = useSome(all);
   return (
     <>
@@ -183,7 +213,7 @@ function Networks({ all, more: others, now }: { all: UsedUp[]; more: boolean; no
         counted anew when the service starts again.
       </p>
       {all.length ? (
-        <Table label="Many new numbers from one network" heads={["Network", "First one", "Last one", "New numbers", "Turned away"]} ends={2}>
+        <Table label="Many new numbers from one network" heads={["Network", "First one", "Last one", "New numbers", "Turned away", "New free ones"]} ends={3}>
           {rows.map((n) => (
             <tr key={`${n.of} ${n.network} ${n.since}`} data-testid="many-new">
               <th scope="row">{networkName(n)}</th>
@@ -191,6 +221,17 @@ function Networks({ all, more: others, now }: { all: UsedUp[]; more: boolean; no
               <td>{ago(n.last, now)}</td>
               <td className="n">{n.came.toLocaleString("en-US")}</td>
               <td className="n">{n.turned_away.toLocaleString("en-US")}</td>
+              <td className="n">
+                {!n.network || !stopped ? (
+                  <span className="soft">–</span>
+                ) : stopped.includes(n.network) ? (
+                  "stopped"
+                ) : (
+                  <Button small look="line" onClick={() => onStop(n.network!)} aria-label={`Stop new free numbers from ${n.network}`}>
+                    Stop them
+                  </Button>
+                )}
+              </td>
             </tr>
           ))}
         </Table>

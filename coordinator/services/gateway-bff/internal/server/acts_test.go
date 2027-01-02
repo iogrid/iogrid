@@ -160,6 +160,10 @@ func TestActs(t *testing.T) {
 	// An address can be the home of somebody.
 	call("ADMIN", "GET", "/network/used-up", "", 200, act("GET /network/used-up", none), "vpn GET /v1/vpn/operator/used-up", end(200))
 	call("CUSTOMER", "GET", "/network/used-up", "", 403)
+	stop := `{"network":"203.0.113.7","stopped":true,"for":"week","why":"many_new"}`
+	call("ADMIN", "PUT", "/network/stops", stop, 200, act("PUT /network/stops", map[string]any{"network": "(not kept)", "stopped": true, "for": "week", "why": "many_new"}),
+		"vpn PUT /v1/vpn/operator/network-stops "+stop, end(200))
+	call("CUSTOMER", "PUT", "/network/stops", stop, 403)
 	call("ADMIN", "GET", "/work/health", "", 200, "workloads GET /internal/v1/operator/health")
 	call("ADMIN", "GET", "/ai/health", "", 200, "programs GET /internal/v1/ai/health")
 	call("CUSTOMER", "GET", "/ai/health", "", 403)

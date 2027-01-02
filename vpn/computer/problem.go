@@ -13,6 +13,8 @@ const (
 	ServiceDown Problem = "service_down"
 	Broken      Problem = "broken"
 	Stopped     Problem = "stopped"
+	// NetworkStopped: we give no new free share to this network for a time.
+	NetworkStopped Problem = "network_stopped"
 	// NoWayBeside: another VPN has a way of its own for some of the traffic, or somebody has changed the firewall so that it does not read our rules.
 	NoWayBeside Problem = "no_way_beside"
 	// SignIn: this network lets nobody out before they have signed in on its page (signin.go).
@@ -34,25 +36,29 @@ const (
 
 // The words are those of the iPhone app (mobile/iphone/Shared/Order.swift).
 var words = map[Problem]string{
-	NobodyThere:   "Nobody is there right now. The computer in this place is switched off. Pick another one.",
-	ShareUsed:     "Your free 2 GB are used up. They begin anew on the first of the month.",
-	NoAnswer:      "This place does not answer. Pick another place, or try once more.",
-	Offline:       "You are offline. Look at your network, then try again.",
-	ServiceDown:   "ioGrid does not answer. Try again in a minute.",
-	Broken:        "That did not work. Try once more. If it stays so, restart the computer.",
-	Stopped:       "We have stopped your VPN. Questions? Write to support@iogrid.org.",
-	NoWayBeside:   "The VPN cannot protect this computer. Another VPN or a firewall is in the way. Switch it off, then try again.",
-	SignIn:        "This network wants you to sign in first. You are not protected until then. After that the VPN goes on by itself.",
-	Interrupted:   "The VPN has stopped by itself. You are on your own connection now. Switch it on again.",
-	OtherPerson:   "Another person has sat down at this computer, so the VPN has gone off. Switch it on if you want it.",
-	NoMonth:       "No paid month has this code. Please look at it again.",
-	MonthFull:     "Five devices use this month already. Take one of them off, then this one can use it.",
-	MonthWornOut:  "Ten different devices have used this month, and it takes no more. The next month does.",
-	MonthOver:     "The paid month is over. The next one counts here too, once it is paid. If it has a new code, enter that one.",
-	TakenOff:      "This computer was taken off the month. To bring it back, enter the code again.",
-	NotAllowed:    "Only the person who sits at this computer can do that.",
-	NotUnderstood: "The VPN does not know that.",
+	NobodyThere:    "Nobody is there right now. The computer in this place is switched off. Pick another one.",
+	ShareUsed:      "Your free 2 GB are used up. They begin anew on the first of the month.",
+	NoAnswer:       "This place does not answer. Pick another place, or try once more.",
+	Offline:        "You are offline. Look at your network, then try again.",
+	ServiceDown:    "ioGrid does not answer. Try again in a minute.",
+	Broken:         "That did not work. Try once more. If it stays so, restart the computer.",
+	Stopped:        "We have stopped your VPN. Questions? Write to support@iogrid.org.",
+	NetworkStopped: "No new free share is open from this network. A paid month works here. Or try from another network.",
+	NoWayBeside:    "The VPN cannot protect this computer. Another VPN or a firewall is in the way. Switch it off, then try again.",
+	SignIn:         "This network wants you to sign in first. You are not protected until then. After that the VPN goes on by itself.",
+	Interrupted:    "The VPN has stopped by itself. You are on your own connection now. Switch it on again.",
+	OtherPerson:    "Another person has sat down at this computer, so the VPN has gone off. Switch it on if you want it.",
+	NoMonth:        "No paid month has this code. Please look at it again.",
+	MonthFull:      "Five devices use this month already. Take one of them off, then this one can use it.",
+	MonthWornOut:   "Ten different devices have used this month, and it takes no more. The next month does.",
+	MonthOver:      "The paid month is over. The next one counts here too, once it is paid. If it has a new code, enter that one.",
+	TakenOff:       "This computer was taken off the month. To bring it back, enter the code again.",
+	NotAllowed:     "Only the person who sits at this computer can do that.",
+	NotUnderstood:  "The VPN does not know that.",
 }
+
+// endsWithAMonth: with a paid month it goes on.
+func (p Problem) endsWithAMonth() bool { return p == ShareUsed || p == NetworkStopped }
 
 func (p Problem) Error() string {
 	if w, ok := words[p]; ok {

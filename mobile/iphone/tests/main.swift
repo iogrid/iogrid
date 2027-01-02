@@ -55,6 +55,8 @@ check("503 for a fault: the server has a problem", problem(#"{"code":"unavailabl
 check("503 of what stands before the server: it has a problem", problem("no available server", 503) == .serviceDown)
 check("429: the free share is used up", problem("{}", 429) == .shareUsed)
 check("403 because we have stopped it", problem(#"{"code":"vpn_stopped","error":"We have stopped this VPN: spam"}"#, 403) == .stopped)
+check("403 because no new free share is open from the network", problem(#"{"code":"network_stopped","message":"x"}"#, 403) == .networkStopped)
+check("a paid month ends it, as it ends a share that is used up", Problem.networkStopped.endsWithAMonth && Problem.shareUsed.endsWithAMonth && !Problem.stopped.endsWithAMonth)
 check("any other 403: the server has a problem", problem(#"{"code":"forbidden"}"#, 403) == .serviceDown)
 check("500: the server has a problem", problem("", 500) == .serviceDown)
 check("201 without a way: nobody is there", problem(yes.replacingOccurrences(of: "203.0.113.7:51820", with: ""), 201) == .nobodyThere)

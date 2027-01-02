@@ -266,7 +266,8 @@ gateway-bff GET /api/v1/admin/network fault
 gateway-bff GET /api/v1/admin/network/connections fault
 gateway-bff GET /api/v1/admin/network/traffic fault
 gateway-bff GET /api/v1/admin/network/health fault
-gateway-bff GET /api/v1/admin/network/used-up 200
+gateway-bff GET /api/v1/admin/network/used-up fault
+gateway-bff PUT /api/v1/admin/network/stops fault {"network":"203.0.113.7","stopped":true,"for":"day","why":"trial"}
 gateway-bff GET /api/v1/admin/work/offers fault
 gateway-bff GET /api/v1/admin/work/orders fault
 gateway-bff GET /api/v1/admin/work/days fault

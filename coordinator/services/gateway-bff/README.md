@@ -72,6 +72,7 @@ in `Authorization: Bearer <jwt>`.
 | POST   | `/admin/providers/{id}/removal`     | Takes a machine that is gone out of the list.        |
 | PUT    | `/admin/providers/{id}/stop`        | Gives a machine nothing new, or lets it go on.       |
 | GET, PUT | `/admin/vpn/customers/{id}/stop`  | Whether the VPN of a customer is stopped, by whom and why, and the stops before; stops it, or lets it go on. |
+| PUT    | `/admin/network/stops`              | No new free numbers of the VPN from a network for a time, or again. |
 | GET    | `/admin/requests`                   | Who wants to see or to erase their data.             |
 | GET, POST | `/admin/people/{id}/requests`    | The same of one person; a new one.                   |
 | GET, POST | `/admin/misuse`                  | Who has told us of a misuse, the open ones with `?open=yes`; a new report. |

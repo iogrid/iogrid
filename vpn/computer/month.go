@@ -302,7 +302,7 @@ func (e *Engine) isPaidAfterAll(ctx context.Context) bool {
 // show needs mu.
 func (e *Engine) show(p plan) {
 	e.status.Used, e.status.Free, e.status.PaidUntil = p.Used, p.Free, p.until()
-	if e.status.PaidUntil == "" || e.status.Reason != ShareUsed {
+	if e.status.PaidUntil == "" || !e.status.Reason.endsWithAMonth() {
 		return
 	}
 	if e.wish.isOn && e.status.Since == "" {

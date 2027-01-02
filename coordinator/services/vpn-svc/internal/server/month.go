@@ -164,7 +164,16 @@ func (m monthRoutes) read(w http.ResponseWriter, r *http.Request) (in monthReque
 		respondError(w, http.StatusBadRequest, "api_key and secret (64 hex) are needed; kind is iphone, ipad, mac, windows, android or linux")
 		return in, customer, false
 	}
-	key, err := m.customers.Validate(fromWith(r, m.paid(in.Secret)), in.APIKey)
+	var unpaid error
+	key, err := m.customers.Validate(fromWith(r, m.paid(in.Secret, &unpaid)), in.APIKey)
+	if errors.Is(err, errNetworkStopped) {
+		// A paid month would have been let in from there, so the trouble is the code.
+		if errors.Is(unpaid, errNotPaid) {
+			respondError(w, http.StatusNotFound, "this month is not paid")
+			return in, customer, false
+		}
+		err = unpaid
+	}
 	if err != nil && !errors.Is(err, errInvalidKey) {
 		respondFault(w, r, err)
 		return in, customer, false
@@ -178,15 +187,16 @@ func (m monthRoutes) read(w http.ResponseWriter, r *http.Request) (in monthReque
 }
 
 // paid tells the limit of new numbers whether the month of this secret is paid, and its name there. To ask, it claims the
-// month as open does: the same claim again is the same use, and the month begins only when it is written down here.
-func (m monthRoutes) paid(secret string) func(context.Context) (name string, isPaid bool) {
+// month as open does: the same claim again is the same use, and the month begins only when it is written down here. In why
+// it leaves what billing-svc has said to a month that is not paid.
+func (m monthRoutes) paid(secret string, why *error) func(context.Context) (name string, isPaid bool) {
 	name := opened(secret)
 	return func(ctx context.Context) (string, bool) {
 		if n, err := m.st.MonthsOpened(ctx, []string{name}); err == nil && n > 0 {
 			return name, true
 		}
-		err := m.months.Claim(ctx, fingerprint("open", secret), fingerprint("whose", secret))
-		return name, err == nil || errors.Is(err, errMonthUsed)
+		*why = m.months.Claim(ctx, fingerprint("open", secret), fingerprint("whose", secret))
+		return name, *why == nil || errors.Is(*why, errMonthUsed)
 	}
 }
 

@@ -41,6 +41,7 @@ var kept = map[string]bool{
 	"mail": false, "wants": false, // Wishes, FindPerson
 	"kind": true, "arrived": true, "gives_up": true, "how": true, // RequestsOf and what stands beside it
 	"happened": true, "port": true, "order": true, "address": false, "says": false, // NoteMisuse: a home has the address
+	"network": false, "for": true, "why": true, // Network: the address may be one of a home too
 }
 
 // plain is what a kept value or a part of a path looks like: a number, an id, a version, a time. No sentence, no address.
@@ -166,7 +167,8 @@ func (a *API) Computers(w http.ResponseWriter, r *http.Request) {
 //	GET /api/v1/admin/network/connections[?open=yes&customer=&machine=&before=]
 //	GET /api/v1/admin/network/traffic[?days=]
 //	GET /api/v1/admin/network/health                                             how many connections worked, and how fast
-//	GET /api/v1/admin/network/used-up                                            the networks that very many new numbers came from
+//	GET /api/v1/admin/network/used-up                                            the networks that very many new numbers came from, and those that are stopped
+//	PUT /api/v1/admin/network/stops {"network", "stopped", "for", "why"}          no new free numbers from a network, or again (vpn-svc, MountNetworkStop)
 func (a *API) Network(what string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !mustAdmin(w, r) {
@@ -176,7 +178,7 @@ func (a *API) Network(what string) http.HandlerFunc {
 			writeError(w, http.StatusServiceUnavailable, "vpn_unavailable", "vpn-svc is not configured")
 			return
 		}
-		passOn(w, r, a.at(a.VPNSvcBaseURL), "vpn-svc", http.MethodGet, "/v1/vpn/operator/"+what+asIs(r), nil, nil)
+		passOn(w, r, a.at(a.VPNSvcBaseURL), "vpn-svc", r.Method, "/v1/vpn/operator/"+what+asIs(r), nil, r.Body)
 	}
 }
 

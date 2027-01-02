@@ -45,6 +45,8 @@
     <string name="stopped_advice">Des questions ? Écrivez à support@iogrid.org.</string>
     <string name="many_new">Beaucoup de monde arrive</string>
     <string name="many_new_advice">Réessayez dans quelques minutes, ou passez du Wi-Fi aux données mobiles ou l’inverse.</string>
+    <string name="network_stopped">Pas de nouveaux Go gratuits depuis ce réseau</string>
+    <string name="network_stopped_advice">Un mois payé fonctionne ici. Ou passez du Wi-Fi aux données mobiles ou l’inverse.</string>
     <string name="suggested">Suggéré</string>
     <string name="nearest_hub">Nœud le plus proche</string>
     <string name="kind_home">domicile</string>

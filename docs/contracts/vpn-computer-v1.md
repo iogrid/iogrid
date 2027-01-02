@@ -86,6 +86,7 @@ The words are those of the iPhone app; `iogrid-vpn` says the same.
 | `no_answer` | This place does not answer. Pick another place, or try once more. |
 | `share_used` | Your free 2 GB are used up. They begin anew on the first of the month. |
 | `stopped` | We have stopped your VPN. Questions? Write to support@iogrid.org. |
+| `network_stopped` | No new free share is open from this network. A paid month works here. Or try from another network. |
 | `offline` | You are offline. Look at your network, then try again. |
 | `service_down` | ioGrid does not answer. Try again in a minute. |
 | `many_new` | Many are joining right now. Try again in a few minutes, or from another network. |

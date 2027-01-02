@@ -189,7 +189,7 @@ final class Pass {
 
     private func adopt(_ data: Data) {
         plan = try? JSONDecoder().decode(Plan.self, from: data)
-        if plan?.until != nil, VPN.shared.problem == .shareUsed { VPN.shared.problem = nil }
+        if plan?.until != nil, VPN.shared.problem?.endsWithAMonth == true { VPN.shared.problem = nil }
     }
 
     /// What we send to the two calls of docs/contracts/vpn-month-v1.md.
