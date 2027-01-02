@@ -40,11 +40,13 @@ const books = (available: number, more: object = {}) => ({
   lines: available ? [{ id: 1, at: "2026-12-26T12:51:00Z", kind: "topup", amount: grid(available), test: true }] : [], ...more,
 });
 const MAC = "33333333-3333-4333-8333-333333333333";
+/** It is noon when a test begins, and time goes on from there: no Mac falls silent while the file runs, and no day turns. */
+const NOW = new Date(2027, 0, 2, 12).getTime();
 const mac = (more: object = {}) => ({
   id: { value: MAC },
   displayName: "Mac mini",
   status: "PROVIDER_STATUS_ACTIVE",
-  lastSeenAt: new Date(Date.now() - 4_000).toISOString(),
+  lastSeenAt: new Date(NOW - 4_000).toISOString(),
   hostInfo: { platform: "PLATFORM_MACOS", architecture: "ARCHITECTURE_ARM64", totalMemoryMib: "16384", osVersion: "macOS 26.1", daemonVersion: "0.1.8" },
   capabilities: { supportedWorkloadTypes: ["WORKLOAD_TYPE_IOS_BUILD"], iosBuildEnabled: true },
   buildCheck: { checked: true },
@@ -80,7 +82,7 @@ const del = vi.fn();
 const tellMe = vi.fn();
 
 beforeEach(() => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
   window.localStorage.clear();
   at = "/home";
   person = PERSON;
@@ -366,7 +368,7 @@ describe("an account that is stopped", () => {
 });
 
 describe("what a Mac says", () => {
-  const LATE = { lastSeenAt: new Date(Date.now() - 20 * 60_000).toISOString() };
+  const LATE = { lastSeenAt: new Date(NOW - 20 * 60_000).toISOString() };
   it.each([
     ["ready", mac(), { cannot_build: "" }, "Mac mini is ready. Nobody needs it right now.", "Mac is ready"],
     ["silent", mac(LATE), { cannot_build: "" }, "Mac mini is silent. No sign since", "Mac is silent"],

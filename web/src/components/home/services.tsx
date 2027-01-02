@@ -17,8 +17,9 @@ import type { Phone } from "@/lib/phones";
 import { useWorkspace } from "@/lib/use-workspace";
 import { useFresh } from "@/lib/use-while-seen";
 import { useWishes } from "@/lib/use-wishes";
-import { canAsk, COMING, SERVICES, throughMyHome, type Service, type ServiceKey } from "@/lib/services";
+import { canAsk, COMING, SERVICES, throughMyHome, withoutIPhones, type Service, type ServiceKey } from "@/lib/services";
 import { VPN_HOME, type VpnHome } from "@/lib/vpn";
+import { useWallet } from "@/lib/wallet";
 import { Shot } from "@/outside/cards";
 import { Picture } from "@/outside/pictures";
 import { PlaceList } from "@/outside/world/world";
@@ -45,9 +46,12 @@ export function Services({ macs, phones, lines, link, tellMe }: ServicesProps) {
   const wish = useWish(tellMe);
   const month = running(useMonth(), lines);
   const vpn = useFresh<VpnHome>(VPN_HOME).value;
+  // Which phones are open is another answer for each account. Until it is there nothing is taken back.
+  const kinds = useWallet().phones?.platforms;
+  const onlyAndroid = kinds?.includes("android") && !kinds.includes("ios");
   return (
     <ul className="svcs" aria-label="The five services">
-      {(vpn?.on ? SERVICES.map(throughMyHome) : SERVICES).map((s) => {
+      {SERVICES.map((one) => (vpn?.on ? throughMyHome(one) : one)).map((one) => (onlyAndroid ? withoutIPhones(one) : one)).map((s) => {
         const Sign = SIGNS[s.key];
         const now = runsNow(s.key, macs);
         const open = s.key === "phones" ? (phones?.filter(isOpen).length ?? 0) : 0;

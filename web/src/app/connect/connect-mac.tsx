@@ -39,6 +39,7 @@ import {
   whatItLacks,
 } from "@/lib/this-mac";
 import type { PairingToken, ProviderDashboard } from "@/lib/types";
+import { useAfter } from "@/lib/use-after";
 import { type MachineWatch, PAIRING_PATH, useMachineWatch } from "@/lib/use-machine-watch";
 import { LIVE_MS, useFresh } from "@/lib/use-while-seen";
 import { isWhereNotOffered, VPN_HOME, VPN_PAGE, VPN_SHARES, type VpnHome, type VpnShares } from "@/lib/vpn";
@@ -263,6 +264,7 @@ function Choose({
   );
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<React.ReactNode>(null);
+  const after = useAfter();
 
   // The browser has left for the Mac, and somebody has gone back.
   React.useEffect(() => {
@@ -286,7 +288,7 @@ function Choose({
       }
       onSent({ id, deadline, choice, account: known ? account.email : undefined }, mac);
       leave(doorOf(mac, choice, token));
-      setTimeout(() => setBusy(false), LEAVES_MS);
+      after(LEAVES_MS, () => setBusy(false));
     } catch (err) {
       const another = err instanceof ApiError && err.code === "another_account";
       if (another) router.refresh();

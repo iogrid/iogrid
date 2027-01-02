@@ -66,6 +66,9 @@ export const throughMyHome = (s: Service): Service =>
     ? { ...s, shares: true, page: VPN_PAGE, use: "My iPhone, through my own home", gives: ["Lets my iPhone out", "only if I say yes"] }
     : s;
 
+/** The line of the phones for an account that iPhones are not open for yet: the next page would take it back. */
+export const withoutIPhones = (s: Service): Service => (s.key === "phones" ? { ...s, use: "An Android in my browser, an iPhone later" } : s);
+
 /** The same words said to a stranger: "my browser" is his. */
 export const toYou = (text: string) => text.replace(/\bmy\b/g, "your").replace(/\bMy\b/g, "Your").replace(/\bI say\b/, "you say");
 

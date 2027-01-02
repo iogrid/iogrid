@@ -75,7 +75,7 @@ export const WhatWorksToday = ({ page }: { page?: boolean }) => (
               </Link>
             ) : null}
           </Row>
-          <Row mark="in" title="A phone in your browser" more="Android opens in about 40 seconds, an iPhone in 2 to 3 minutes." />
+          <Row mark="in" title="A phone in your browser" more="An Android today, in about 40 seconds. An iPhone later." />
           <Row mark="in" title="Showing your app to others" more="With a link, without an account.">
             {page ? <How to="show-an-app-in-the-browser" about="to show an app" /> : null}
           </Row>

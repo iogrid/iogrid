@@ -484,11 +484,17 @@ async function main() {
   if (app === "web") {
     check("/proxy says that it is not open yet", (await shown("/proxy")).includes("Internet for companies is not open yet."));
     check("/robots.txt shows the address of this installation", (await shown("/robots.txt")).includes(`${base}/sitemap.xml`));
-    // Only iogrid.org has the server behind this script.
-    const count = "/_m/script.js";
-    const own = await serve({ ...files, AUTH_URL: "https://iogrid.org" });
-    check("the visitor count is loaded on iogrid.org and nowhere else", (await (await fetch(own.base)).text()).includes(count) && !(await shown("/")).includes(count));
-    own.stop();
+    // Only iogrid.org has the server behind this script, and only while it runs.
+    const counts = async (more) => {
+      const site = await serve({ ...files, ...more });
+      const page = await (await fetch(site.base)).text();
+      site.stop();
+      if (!page.includes("</html>")) throw new Error("the start page did not come whole");
+      return page.includes("/_m/script.js");
+    };
+    check("the visitor count is loaded on iogrid.org while it is switched on", await counts({ AUTH_URL: "https://iogrid.org", IOGRID_COUNTS_VISITS: "on" }));
+    check("the visitor count is not loaded on iogrid.org without its setting", !(await counts({ AUTH_URL: "https://iogrid.org" })));
+    check("the visitor count is loaded nowhere else, whatever the setting says", !(await counts({ IOGRID_COUNTS_VISITS: "on" })));
   } else check("/account links to the website of this installation", (await shown("/account")).includes("https://site.example.org"));
 
   await db.changePassword();
