@@ -15,6 +15,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/device"
+	passes "github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/direct"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/server"
 	"github.com/iogrid/iogrid/coordinator/shared/svcauth"
@@ -60,6 +61,11 @@ func buildPrograms(p programParts) (func(chi.Router), func(context.Context, stri
 		ServiceToken: strings.TrimSpace(os.Getenv(svcauth.EnvVar)),
 		QueueToken:   os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
 		Callers:      p.callers,
+	}
+	if p.pool != nil { // the passes to computers are program-gateway's, and settled there
+		given := passes.NewTable(p.pool)
+		p.builds.EndsWith(given.EndWorkspace)
+		p.builds.EndsWithPerson(given.EndPerson)
 	}
 	if !onOff(p.logger, "BUILD_GATEWAY_PROGRAMS") {
 		if p.pool != nil { // what ran before goes with its workspace all the same, and holds back whoever has ordered it

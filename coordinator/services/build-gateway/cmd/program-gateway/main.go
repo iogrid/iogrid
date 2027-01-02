@@ -12,6 +12,7 @@
 //	                                the door for AI need it
 //	PROGRAM_GATEWAY_LINE            on or off (default): the line and the door to a program, see line.go
 //	PROGRAM_GATEWAY_AI              on or off (default): the door for AI, see ai.go
+//	PROGRAM_GATEWAY_DIRECT          on or off (default): passes straight to a computer, see direct.go
 //	PROGRAM_GATEWAY_VPN             on or off (default): the door for the owner's own devices, see vpn.go
 //	PROGRAM_GATEWAY_SIGN_IN_HELP    on or off (default): an iPhone asks the Mac of its own person, see help.go
 //	SIGN_IN_HELP_FIND_TICKETS       the tickets with which an iPhone may find a Mac by itself, see help.go. Empty (default) or wrong: none
@@ -35,6 +36,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/ai"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/auth"
+	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/direct"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/keys"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
@@ -64,6 +66,7 @@ type parts struct {
 	computers *providerauth.Remote
 	tables    *programs.Tables
 	tally     *ai.Tally
+	passes    *direct.Table
 }
 
 func main() {
@@ -93,9 +96,13 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("the line: %w", err)
 	}
-	forAI, err := buildAI(ctx, p, lines)
+	forAI, doorForAI, err := buildAI(ctx, p, lines)
 	if err != nil {
 		return fmt.Errorf("the door for AI: %w", err)
+	}
+	straight, err := buildDirect(ctx, p, doorForAI)
+	if err != nil {
+		return fmt.Errorf("the direct way: %w", err)
 	}
 	vpn, err := buildVPN(ctx, p, lines)
 	if err != nil {
@@ -122,6 +129,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		Mount: func(r chi.Router) {
 			door(r)
 			forAI(r)
+			straight(r)
 			vpn(r)
 			help(r)
 			mountKept(r, p.pool)
@@ -178,14 +186,14 @@ func connect(ctx context.Context, logger *slog.Logger) (parts, error) {
 	if err != nil {
 		return parts{}, err
 	}
-	tables, tally := programs.NewTables(pool), ai.NewTally(pool)
+	tables, tally, passes := programs.NewTables(pool), ai.NewTally(pool), direct.NewTable(pool)
 	if err := errors.Join(tables.EnsureSchema(ctx), line.NewStore(pool).EnsureSchema(ctx),
-		signinhelp.NewStore(pool).EnsureSchema(ctx), tally.EnsureSchema(ctx), store.EnsureClosed(ctx, pool)); err != nil {
+		signinhelp.NewStore(pool).EnsureSchema(ctx), tally.EnsureSchema(ctx), store.EnsureClosed(ctx, pool), passes.EnsureSchema(ctx)); err != nil {
 		pool.Close()
 		return parts{}, err
 	}
 	return parts{
-		logger: logger, pool: pool, tables: tables, tally: tally, closed: store.Closed(pool), settings: keys.Validator(logger),
+		logger: logger, pool: pool, tables: tables, tally: tally, passes: passes, closed: store.Closed(pool), settings: keys.Validator(logger),
 		computers: providerauth.NewRemote(providers, token, providerauth.KindProgram),
 	}, nil
 }
