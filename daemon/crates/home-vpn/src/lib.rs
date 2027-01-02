@@ -21,6 +21,7 @@
 //! - `packet.rs`, `stack.rs`, `tcp.rs`, `bbr.rs`, `buffer.rs`: the inside of the tunnel
 
 mod bbr;
+mod budget;
 mod buffer;
 mod clock;
 mod customers;

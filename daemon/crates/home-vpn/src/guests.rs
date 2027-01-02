@@ -138,7 +138,7 @@ impl Bucket {
     }
 
     /// When there is something again.
-    fn when(&self) -> Time {
+    pub fn when(&self) -> Time {
         self.at + ((1.0 - self.left).max(0.0) / self.a_second * S).ceil() as Time
     }
 }

@@ -16,6 +16,7 @@ use bytes::Bytes;
 use serde_json::json;
 use tokio::sync::{mpsc, watch, Notify};
 
+use crate::budget::{Budget, Strangers};
 use crate::clock::{took, Step};
 use crate::customers::{Customer, OnlyTheDesk};
 use crate::gives_way::GivesWay;
@@ -94,6 +95,8 @@ struct Conn {
     paths: Paths,
     look_at: Time,
     help_at: Time,
+    /// Many sockets have asked there and wait.
+    helped: bool,
     /// The number of our last question, and those of the device that have come.
     asked: u32,
     came: Once,
@@ -142,6 +145,7 @@ struct Device {
     turn: u64,
     /// How often a guest may say where he is.
     says: Bucket,
+    budget: Budget,
 }
 
 impl Device {
@@ -182,6 +186,7 @@ struct Engine {
     /// What our server has heard of that.
     told: Rc<Cell<Takes>>,
     everybody: Rc<Everybody>,
+    strangers: Strangers,
     gives_way: GivesWay,
     turns: u64,
     guest_bytes: u64,
@@ -283,6 +288,7 @@ pub async fn run(
         open,
         told,
         everybody: Everybody::new(crate::helpers),
+        strangers: Strangers::default(),
         gives_way: GivesWay::default(),
         turns: 0,
         guest_bytes,
@@ -595,6 +601,11 @@ impl Engine {
             let public = PublicKey::from(&self.secret);
             Arc::new(RateLimiter::new(&public, GUEST_GREETINGS))
         };
+        // A new introduction does not begin it anew.
+        let budget = match self.devices.get(&device) {
+            Some(known) => known.budget.clone(),
+            None => self.strangers.one_more(),
+        };
         let conn = Conn {
             device: device.clone(),
             who,
@@ -608,9 +619,14 @@ impl Engine {
             confirmed: false,
             ends_at: None,
             heard_at: now,
-            paths: Paths::new(now, stranger, at.parse().ok()),
+            paths: if stranger {
+                Paths::stranger(now, at.parse().ok(), budget.clone())
+            } else {
+                Paths::own(now)
+            },
             look_at: now,
             help_at: now + HELP_AFTER,
+            helped: false,
             asked: 0,
             came: Once::default(),
             message: Vec::new(),
@@ -665,6 +681,7 @@ impl Engine {
             went: 0,
             turn: u64::from(who == Who::Guest),
             says: Bucket::new(10.0, 0.5),
+            budget,
         });
         if who == Who::Own {
             known.name = name;
@@ -818,7 +835,7 @@ impl Engine {
             since: self.since,
             number,
             hard,
-            many: self.help_ends.is_some() && !conn.paths.outside().is_empty(),
+            many: conn.helped,
             addresses,
         };
         let sealed = conn.keys.seal(&words, 0);
@@ -1384,10 +1401,11 @@ impl Engine {
             }
             self.help_ends = None;
             self.close_helpers();
-            for conn in self.conns.values_mut() {
+            for conn in self.conns.values_mut().filter(|c| c.helped) {
                 // Who has found a way gets help at once when it is lost.
                 let found = conn.paths.used().is_some();
                 conn.help_at = now + if found { HELP_AFTER } else { HELP_AGAIN };
+                conn.helped = false;
             }
             return;
         }
@@ -1395,6 +1413,11 @@ impl Engine {
             conn.help_at = now + 2 * S; // looks again then, if it is not needed now
         }
         if wants.is_empty() || !self.addresses(now, false).0 {
+            return;
+        }
+        let may = |id: &u32| (self.conns.get(id)).is_some_and(|c| c.paths.many_may_go(now));
+        let wants: Vec<_> = wants.into_iter().filter(may).collect();
+        if wants.is_empty() {
             return;
         }
         let most = crate::helpers(HELPERS);
@@ -1436,6 +1459,9 @@ impl Engine {
         self.help_ends = Some(now + HELP_HOLDS);
         // The device hears of it and guesses.
         for id in wants {
+            if let Some(conn) = self.conns.get_mut(&id) {
+                conn.helped = true;
+            }
             self.say_where(id);
         }
     }
@@ -1633,10 +1659,8 @@ impl Engine {
         at = at.min(self.stun.over_at.unwrap_or(Time::MAX));
         let line_full = self.line.borrow().as_ref().is_none_or(Line::is_full);
         for conn in self.conns.values() {
-            at = at.min(conn.look_at).min(conn.help_at);
-        }
-        if let Some(ends) = self.help_ends {
-            at = at.min(ends);
+            at = at.min(conn.look_at);
+            at = at.min(self.help_ends.unwrap_or(conn.help_at));
         }
         for device in self.devices.values() {
             if device.conn.is_none() {
