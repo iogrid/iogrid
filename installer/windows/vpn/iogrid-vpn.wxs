@@ -109,20 +109,25 @@
         <CustomAction Id="ShowSigns" Directory="INSTALLDIR" ExeCommand="&quot;[INSTALLDIR]iogrid-vpn-app.exe&quot; sign-all"
                       Execute="deferred" Impersonate="no" Return="ignore"/>
         <!-- Goes on with what was on before. -->
-        <CustomAction Id="StartVpn" Directory="INSTALLDIR" ExeCommand="&quot;[INSTALLDIR]iogrid-vpn.exe&quot; install"
+        <SetProperty Id="StartVpn" Value="&quot;[INSTALLDIR]iogrid-vpn.exe&quot; install" Before="StartVpn" Sequence="execute"/>
+        <CustomAction Id="StartVpn" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
                       Execute="deferred" Impersonate="no" Return="check"/>
         <!-- When something fails after that: a first installation leaves nothing, and after an update Windows puts the old file
              back and starts its service again. -->
-        <CustomAction Id="UndoFirst" Directory="INSTALLDIR" ExeCommand="&quot;[INSTALLDIR]iogrid-vpn.exe&quot; leave"
+        <SetProperty Id="UndoFirst" Value="&quot;[INSTALLDIR]iogrid-vpn.exe&quot; leave" Before="UndoFirst" Sequence="execute"/>
+        <CustomAction Id="UndoFirst" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
                       Execute="rollback" Impersonate="no" Return="ignore"/>
-        <CustomAction Id="UndoUpdate" Directory="INSTALLDIR" ExeCommand="&quot;[System64Folder]net.exe&quot; stop iogrid-vpn"
+        <SetProperty Id="UndoUpdate" Value="&quot;[System64Folder]net.exe&quot; stop iogrid-vpn" Before="UndoUpdate" Sequence="execute"/>
+        <CustomAction Id="UndoUpdate" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
                       Execute="rollback" Impersonate="no" Return="ignore"/>
 
         <CustomAction Id="TakeSigns" Directory="INSTALLDIR" ExeCommand="&quot;[INSTALLDIR]iogrid-vpn-app.exe&quot; leave"
                       Execute="deferred" Impersonate="no" Return="ignore"/>
-        <CustomAction Id="UndoTake" Directory="INSTALLDIR" ExeCommand="&quot;[INSTALLDIR]iogrid-vpn.exe&quot; install"
+        <SetProperty Id="UndoTake" Value="&quot;[INSTALLDIR]iogrid-vpn.exe&quot; install" Before="UndoTake" Sequence="execute"/>
+        <CustomAction Id="UndoTake" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
                       Execute="rollback" Impersonate="no" Return="ignore"/>
-        <CustomAction Id="TakeVpn" Directory="INSTALLDIR" ExeCommand="&quot;[INSTALLDIR]iogrid-vpn.exe&quot; leave --forget=[FORGET]"
+        <SetProperty Id="TakeVpn" Value="&quot;[INSTALLDIR]iogrid-vpn.exe&quot; leave --forget=[FORGET]" Before="TakeVpn" Sequence="execute"/>
+        <CustomAction Id="TakeVpn" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
                       Execute="deferred" Impersonate="no" Return="check"/>
 
         <InstallExecuteSequence>

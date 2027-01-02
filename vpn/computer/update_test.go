@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -36,6 +37,9 @@ type shop struct {
 const shopTeam = "ABCDE12345"
 
 func newShop(t *testing.T) *shop {
+	if runtime.GOOS == "windows" {
+		t.Skip("only a Mac takes its versions by itself")
+	}
 	public, private := newKey(t)
 	dir, err := os.MkdirTemp("", "") // a socket has no room for the name of a test
 	if err == nil {
