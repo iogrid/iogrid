@@ -12,7 +12,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 )
@@ -62,19 +61,6 @@ var Models = []Model{
 // UnitPrice is the row ai_unit of the ledger's table price (docs/contracts/programs-v1.md, section 7). The
 // ledger alone charges by it; here it is for the table that people read.
 const UnitPrice = credit.Grid / 1000
-
-// ChatUnits is what an answer costs, by its tokens. What is begun counts in full.
-func ChatUnits(in, out int) int { return max(begun(in, 1000)+2*begun(out, 1000), 1) }
-
-// TranscriptUnits is what a transcript costs, by the length of its sound.
-func TranscriptUnits(sound time.Duration) int {
-	return max(5*begun(int(sound/time.Millisecond), 60_000), 1)
-}
-
-// SpeechUnits is what speech costs, by the characters of its text.
-func SpeechUnits(characters int) int { return max(10*begun(characters, 1000), 1) }
-
-func begun(n, of int) int { return (max(n, 0) + of - 1) / of }
 
 // Programs reads which model is which program: "gpt-oss-20b=<id> piper=<id>", with spaces or commas between. A
 // model may be there more than once, for example as an image for PCs and as our own program on a Mac.
