@@ -50,6 +50,7 @@ The socket is the one of [`control.rs`](../../daemon/crates/core/src/control.rs)
 | `{"cmd":"switch","module":"iphone","on":true,"agreed":true}` | the same | the same. `agreed`: the person has read every sentence of `means`, and has said yes to that |
 | `{"cmd":"connect"}` | the same | before it one line `say` with the address for the browser. It counts once, for 30 minutes, in a browser of this computer and of the account that has asked. One that root has asked for counts from each account |
 | `{"cmd":"join","token":"…"}` | the same, and only on a Mac | as `modules`, once this Mac is in the account of which that is a pairing token (`POST /api/v1/provide/pairing-tokens`, good once, for half an hour). A Mac of another account moves, and is a new one there |
+| `{"cmd":"sizes"}` | everybody at the computer, and only on a Mac | `{"ok":true,"kept":[…]}`: what could stay here if ioGrid were taken away, [below](#what-stays-on-a-mac) |
 
 The address is `https://iogrid.org/connect#v=1&s=…&system=linux&name=…&memory=…&cpus=…&programs=on|off`, and `&machine=…` when the computer has been in an account before. The page there brings the permission of the account back to `POST http://127.0.0.1:7777/connect`, as on a Mac ([ADR 0011](../adr/0011-a-mac-joins-without-the-terminal.md)). **The address has a secret in it and never stands on a command line:** every account of the computer can read those.
 
@@ -71,6 +72,7 @@ Who may not hears `{"ok":false,"error":"…","why":"not_allowed"}`. A yes to a p
 | `cards` | only at `programs`, and only when it runs. `cannot` says why no program can have that card |
 | `means` | what the person has to read before he switches the part on, a sentence each: what runs here, what it takes, what he gets. Not there: nothing. On a Mac every part has it, on Linux none so far |
 | `cannot` | why the part cannot be switched on here, or what comes first. Not there: it can |
+| `here` | whether what the part downloads is on this computer already, and nothing of it is missing. Not there: it downloads nothing |
 
 **Off counts at once**: what runs for customers in that part is ended within seconds. **On** lets `iogridd` start again when the computer is in an account, and so does the account itself. For a few seconds nobody answers then; that is `starting` and no fault. A computer without an account goes to `needs_account` at once.
 
@@ -160,8 +162,10 @@ On a Mac there is one app, in Swift, and no panel. It runs the program of the VP
 | `parts off <part>` | the same | switches it off. A part that is off already is no error |
 | `parts join` | the same | puts this Mac into the account of the person, without a browser. It reads one line from its standard input, `{"token":"…"}`, a pairing token that the app has got with the sign-in of the person. It ends when the Mac is in the account. The same account again changes nothing; out of another account the Mac moves to this one, and is a new one there |
 | `sudo … parts add` | root | brings the whole ioGrid to a Mac that has the VPN alone. It switches nothing on. Where it is there and answers, nothing happens |
+| `parts sizes` | everybody | what could stay on this Mac if ioGrid were taken away, and how much goes each time |
+| `sudo … parts remove [--keep <word>,<word>] [--forget]` | root | takes the whole ioGrid, the VPN and the app off this Mac, but for what `--keep` names. `--forget` takes the number of the VPN too, and a paid month with it |
 
-Each answer is one line of JSON. They all answer with how everything is then, on standard output, and end with 0. A no is `{"error":"<code>"}` with a code of section 2, on standard error, and the
+Each answer is one line of JSON. All but the last two answer with how everything is then, on standard output, and end with 0. A no is `{"error":"<code>"}` with a code of section 2, on standard error, and the
 command ends with 1. With `"words"` it says more than its code, in a sentence for people.
 
 ```json
@@ -176,8 +180,8 @@ command ends with 1. With `"words"` it says more than its code, in a sentence fo
 | `state`, `words`, `means`, `cannot` | as in section 1. `means` is empty while the whole ioGrid is not here: it says what each part means on this Mac. Then `cannot` tells only whether the Mac itself can |
 | `on` | `state` is another than `off` |
 | `open` | somebody can use this part today, or it is on |
-| `there` | what the part needs is on this Mac |
-| `download_bytes`, `disk_bytes` | at most so much comes over the network, and stays on the disk. Without the whole ioGrid, whose size is in `whole` |
+| `there` | what the part needs is on this Mac, also what it has to download. Without the whole ioGrid: it was kept, and the next ioGrid finds it |
+| `download_bytes`, `disk_bytes` | at most so much comes over the network, 0 when it is here already, and stays on the disk. Without the whole ioGrid, whose size is in `whole` |
 | `account` | the account that this Mac works for. Empty: none, or the one who asks may change nothing |
 | `whole.awaited` | it is there and does not answer. For some seconds after each change that is no fault |
 | `work` | what comes just now. `part` is empty while it is the whole ioGrid. `step`: `fetch`, with `done` and `of` in bytes; `wait`, another installation goes first; `install`, with `done` of 100; `start`; `done`. With `error` it has ended so. An end is shown for a minute, then `work` is empty again |
@@ -188,5 +192,32 @@ the installer signature of our team and that Apple has notarized it. Then its pa
 installer installs it from that same folder. One runs at a time, the next one hears `busy`. Who ends the app, or the command while it fetches, has changed nothing; once Apple's installer has begun, it goes on to its end.
 
 The installer's own script asks nothing and opens nothing then: the app shows how far it is, and it is not started again. The VPN stays as it is, on or off.
+
+### What stays on a Mac
+
+What a person has downloaded for a day he can keep when he takes ioGrid away: the next installation finds it, and nothing comes twice.
+
+```json
+{"kept_can":[{"id":"iphone","name":"Downloads for iPhone apps","bytes":91000000000},{"id":"settings","name":"Settings","bytes":4096}],"always_bytes":61000000}
+```
+
+| `id` | |
+|---|---|
+| `iphone`, `android` | the images for these builds, also one that is half here |
+| `models` | ioGrid's AI models, and what runs them |
+| `settings` | the key of this Mac in the account, and what was chosen. With it the next ioGrid here is in the account at once, as the same Mac |
+
+Only what is here is in the list, also after an earlier removal that has kept it. When `iogridd` does not answer, all four are in it with 0 bytes: nobody could say what is here, and so the person is asked about each. `always_bytes` is the app and the programs.
+An `id` has only small letters. `parts remove` does not know another word, and changes nothing then.
+
+1. **Keep first, delete after.** `iogridd` is ended, and everything that it has started. Then a note says what stays: `kept.json` in the folder of `iogridd` for root, and a copy in `/Library/Application Support/iogrid` for everybody to read. Both are on the disk before
+   the first file goes. When they cannot be written, nothing is deleted, and the person hears why.
+2. What stays is moved nowhere. Its folder belongs to root from then on, and nobody else gets in, because the account of `iogridd` goes too.
+3. The whole ioGrid goes first, the VPN and the app last. Whatever stops it in the middle, the app is there to ask again, and the same once more goes on from there.
+4. An `iogridd` from before this does not know `--keep`. Then nothing is deleted, and it is never asked again without that word.
+5. The next installation gives the folder to the new `iogridd`. **Every part is off then**, also with kept settings: whoever takes ioGrid away has taken back each yes. What was kept of a part that is off is not cleared away as it would be otherwise. That ends when the part is switched on.
+6. Taken away once more without `--keep`, all of it goes, also when only the VPN was installed since.
+
+The app that has asked is not ended. It is gone from the disk, says so, takes its own job out of `launchd` and ends. `iogridd uninstall --keep <word>,<word>` does the same for the whole ioGrid alone; without `--keep` it takes all away, as ever. A yes is answered with `{"kept":["iphone"]}`.
 
 A new field, a new state or a new code may come in this version. What is here keeps its name and its meaning.

@@ -109,6 +109,8 @@ type Part struct {
 	// Means is what the person reads before a yes, and Cannot why there can be none here.
 	Means  []string `json:"means,omitempty"`
 	Cannot string   `json:"cannot,omitempty"`
+	// Here: what it downloads is on this computer already, or is not. nil: it downloads nothing.
+	Here *bool `json:"here,omitempty"`
 }
 
 // The states that decide something here.
@@ -122,6 +124,17 @@ const (
 type Card struct {
 	Name   string `json:"name"`
 	Cannot string `json:"cannot"`
+}
+
+// Kept is something that can stay when ioGrid is taken away, or that has stayed.
+type Kept struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Bytes int64  `json:"bytes"`
+	// Whole: nothing of it is missing.
+	Whole bool `json:"whole"`
+	// Places are its files and folders, from the folder of iogridd on.
+	Places []string `json:"places"`
 }
 
 // Part is the one with this word, or one that is off.
@@ -164,13 +177,22 @@ func (d Daemon) Join(ctx context.Context, token string) (Modules, error) {
 	return d.modules(ctx, joins, map[string]any{"cmd": "join", "token": token})
 }
 
+// Sizes is what could stay here if ioGrid were taken away. Only the iogridd of a Mac knows it.
+func (d Daemon) Sizes(ctx context.Context) ([]Kept, error) {
+	said, err := d.ask(ctx, usual, map[string]any{"cmd": "sizes"})
+	if err == nil && said.Kept == nil {
+		err = ErrTooOld
+	}
+	return said.Kept, err
+}
+
 // Connect is the address with which a browser of this computer connects it to an account. It counts once.
 func (d Daemon) Connect(ctx context.Context) (string, error) {
-	said, _, err := d.ask(ctx, usual, map[string]any{"cmd": "connect"})
+	said, err := d.ask(ctx, usual, map[string]any{"cmd": "connect"})
 	if err != nil {
 		return "", err
 	}
-	for _, line := range said {
+	for _, line := range said.lines {
 		if strings.HasPrefix(line, "https://") {
 			return line, nil
 		}
@@ -179,14 +201,21 @@ func (d Daemon) Connect(ctx context.Context) (string, error) {
 }
 
 func (d Daemon) modules(ctx context.Context, patience time.Duration, question any) (Modules, error) {
-	_, m, err := d.ask(ctx, patience, question)
-	if err == nil && m == nil {
+	said, err := d.ask(ctx, patience, question)
+	if err == nil && said.Modules == nil {
 		err = ErrTooOld
 	}
 	if err != nil {
 		return Modules{}, err
 	}
-	return *m, nil
+	return *said.Modules, nil
+}
+
+// said is what it has answered.
+type said struct {
+	lines   []string
+	Modules *Modules `json:"modules"`
+	Kept    []Kept   `json:"kept"`
 }
 
 const (
@@ -196,43 +225,45 @@ const (
 	joins = 4 * time.Minute
 )
 
-func (d Daemon) ask(ctx context.Context, patience time.Duration, question any) (said []string, m *Modules, err error) {
+func (d Daemon) ask(ctx context.Context, patience time.Duration, question any) (said, error) {
+	var all said
 	ctx, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
 	c, err := new(net.Dialer).DialContext(ctx, "unix", d.Socket)
 	if err != nil {
-		return nil, nil, ErrNotThere
+		return said{}, ErrNotThere
 	}
 	defer func() { _ = c.Close() }()
 	defer context.AfterFunc(ctx, func() { _ = c.Close() })()
 	if err := json.NewEncoder(c).Encode(question); err != nil {
-		return nil, nil, ErrNotThere
+		return said{}, ErrNotThere
 	}
 	lines := bufio.NewScanner(io.LimitReader(c, mostAnswer))
 	lines.Buffer(nil, mostAnswer)
 	for lines.Scan() {
 		var line struct {
-			Say     *string  `json:"say"`
-			OK      *bool    `json:"ok"`
-			Error   string   `json:"error"`
-			Why     Problem  `json:"why"`
-			Modules *Modules `json:"modules"`
+			Say   *string `json:"say"`
+			OK    *bool   `json:"ok"`
+			Error string  `json:"error"`
+			Why   Problem `json:"why"`
+			said
 		}
 		if json.Unmarshal(lines.Bytes(), &line) != nil {
-			return nil, nil, Broken
+			return said{}, Broken
 		}
 		switch {
 		case line.Say != nil:
-			said = append(said, *line.Say)
+			all.lines = append(all.lines, *line.Say)
 		case line.OK != nil && *line.OK:
-			return said, line.Modules, nil
+			line.said.lines = all.lines
+			return line.said, nil
 		case line.Why != "":
-			return nil, nil, line.Why
+			return said{}, line.Why
 		case line.Error == "this iogridd does not know that":
-			return nil, nil, ErrTooOld
+			return said{}, ErrTooOld
 		default:
-			return nil, nil, errors.New(line.Error)
+			return said{}, errors.New(line.Error)
 		}
 	}
-	return nil, nil, ErrNotThere // it ended in the middle, as it does when it starts again
+	return said{}, ErrNotThere // it ended in the middle, as it does when it starts again
 }

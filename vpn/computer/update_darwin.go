@@ -21,6 +21,9 @@ var _ renewed = (*mac)(nil)
 //go:embed uninstall
 var removes string
 
+// Removal is the script that takes the VPN and the app off a Mac.
+func Removal() string { return removes }
+
 // newUpdates: this service takes the next versions by itself.
 func newUpdates(folder string) *updates {
 	often, err := time.ParseDuration(pace)

@@ -1,31 +1,38 @@
 #!/bin/sh
-# Takes the VPN off this Mac. The menu starts it ("Remove the VPN from this Mac"), or an administrator in the Terminal:
+# Takes the VPN off this Mac. "Uninstall ioGrid…" in the app does it last of all (vpn/grow/remove.go), or an administrator in
+# the Terminal:
 #
-#   sudo "/Library/Application Support/iogrid-vpn/uninstall" [--forget]
+#   sudo "/Library/Application Support/iogrid-vpn/uninstall" [--forget] [--app-ends-itself]
 #
 # Only the number of this Mac stays, in a file for the system alone: a month that is paid now belongs to it, and goes on
 # when the VPN is installed again. For a later month its code is needed again, and the device that paid shows it. --forget
-# takes the number too, and the month with it.
+# takes the number too, and the month with it. With --app-ends-itself the app that has asked is not ended: it still says how
+# it went.
 set -eu
 [ "$(id -u)" = 0 ] || {
     echo "Only an administrator can do that: sudo \"$0\"" >&2
     exit 1
 }
-case "${1:-}" in
-    "" | --forget) ;;
-    *)
-        echo "usage: sudo \"$0\" [--forget]" >&2
-        exit 2
-        ;;
-esac
+forget=
+ends_itself=
+for word; do
+    case "$word" in
+        --forget) forget=--forget ;;
+        --app-ends-itself) ends_itself=1 ;;
+        *)
+            echo "usage: sudo \"$0\" [--forget] [--app-ends-itself]" >&2
+            exit 2
+            ;;
+    esac
+done
 cd /
 
 # The service puts the network back as it was and removes its own files. The folder goes when nothing else is in it.
 program=/Library/PrivilegedHelperTools/io.iogrid.vpn
 folder="/Library/Application Support/iogrid-vpn"
-[ ! -x "$program" ] || "$program" uninstall ${1:+"$1"}
-rm -rf "$folder/package" "$folder/update" "$folder/uninstall"
-[ -z "${1:-}" ] || rm -rf "$folder"
+[ ! -x "$program" ] || "$program" uninstall ${forget:+"$forget"}
+rm -rf "$folder/package" "$folder/update" "$folder/earn" "$folder/uninstall" /var/run/iogrid-vpn-earn.json
+[ -z "$forget" ] || rm -rf "$folder"
 rmdir "$folder" 2>/dev/null || true
 pkgutil --forget io.iogrid.vpn >/dev/null 2>&1 || true
 
@@ -45,6 +52,7 @@ for home in /Users/*; do
         signs="$signs $number"
     fi
 done
+[ -z "$ends_itself" ] || exit 0
 # At the very end: this also ends the menu that has started this script.
 for number in $signs; do
     launchctl bootout "gui/$number/io.iogrid.statusbar" 2>/dev/null || true

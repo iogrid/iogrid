@@ -34,7 +34,10 @@ func TestThePartsForTheApp(t *testing.T) {
 		"on iphone":          `{"error":"broken"}`,
 		"on iphone --agreed": `{"error":"broken"}`,
 		"add":                `{"error":"not_allowed"}`,
+		"remove":             `{"error":"not_allowed"}`,
 		"join":               `{"error":"broken","words":"This command reads one line from its input: {\"token\":\"...\"}"}`,
+
+		"remove --keep iphone,settings --forget": `{"error":"not_allowed"}`,
 	} {
 		out.Reset()
 		no.Reset()
@@ -47,8 +50,26 @@ func TestThePartsForTheApp(t *testing.T) {
 			t.Errorf("%q: %q %v", line, got, err)
 		}
 	}
+	out.Reset()
+	no.Reset()
+	if err := parts(t.Context(), m, false, []string{"sizes"}, nothing, &out, &no); err != nil || out.String() != `{"kept_can":[],"always_bytes":0}`+"\n" {
+		t.Errorf("%v %q %q", err, out.String(), no.String())
+	}
+	var ran string
+	m.Removes = "the script"
+	m.Run = func(_ context.Context, _ func(string), command ...string) error {
+		ran = strings.Join(command[3:], " ")
+		return nil
+	}
+	if err := parts(t.Context(), m, true, []string{"remove", "--keep", "iphone,settings"}, nothing, &out, &no); err != nil || ran != "uninstall --app-ends-itself" {
+		t.Errorf("%v %q %q", err, ran, no.String())
+	}
+	if !strings.HasSuffix(out.String(), `{"kept":["iphone","settings"]}`+"\n") {
+		t.Error(out.String())
+	}
 	// It runs as root, so nothing but these words means anything.
-	for _, args := range []string{"on", "on iphone --agreed --yes", "on --agreed iphone", "off iphone --agreed", "on /etc", "add /tmp/iogrid.pkg", "add --from http://x", "join a-token", "iphone on", "-"} {
+	for _, args := range []string{"on", "on iphone --agreed --yes", "on --agreed iphone", "off iphone --agreed", "on /etc", "add /tmp/iogrid.pkg", "add --from http://x", "join a-token", "iphone on", "-",
+		"sizes /", "remove iphone", "remove --keep", "remove --keep iphone,", "remove --keep iphone,../x", "remove --forget --keep iphone", "remove --forget /"} {
 		out.Reset()
 		no.Reset()
 		if err := parts(t.Context(), m, true, strings.Fields(args), nothing, &out, &no); !errors.Is(err, errUsage) || out.Len()+no.Len() > 0 {

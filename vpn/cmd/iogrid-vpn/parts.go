@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -31,7 +32,8 @@ func parts(ctx context.Context, m *grow.Mac, isRoot bool, args []string, in io.R
 	return json.NewEncoder(out).Encode(answer)
 }
 
-var errUsage = errors.New("usage: parts | parts on <part> [--agreed] | parts off <part> | parts join | parts add")
+var errUsage = errors.New("usage: parts | parts on <part> [--agreed] | parts off <part> | parts join | parts add | parts sizes | " +
+	"parts remove [--keep <word>,<word>] [--forget]")
 
 func part(ctx context.Context, m *grow.Mac, isRoot bool, args []string, in io.Reader) (any, error) {
 	words := strings.Join(args, " ")
@@ -58,8 +60,39 @@ func part(ctx context.Context, m *grow.Mac, isRoot bool, args []string, in io.Re
 			return nil, err
 		}
 		return m.Parts(ctx), nil
+	case words == "sizes":
+		return m.Sizes(ctx), nil
+	case len(args) > 0 && args[0] == "remove":
+		keep, forget, err := whatStays(args[1:])
+		if err != nil {
+			return nil, err
+		}
+		if !isRoot {
+			return nil, earn.NotAllowed
+		}
+		goesOn()
+		if err := m.Remove(ctx, keep, forget); err != nil {
+			return nil, err
+		}
+		return map[string][]string{"kept": keep}, nil
 	}
 	return nil, errUsage
+}
+
+// whatStays reads what follows "remove". A word that it does not know ends it before anything is gone.
+func whatStays(args []string) (keep []string, forget bool, err error) {
+	keep = []string{}
+	if len(args) > 1 && args[0] == "--keep" {
+		keep = strings.Split(args[1], ",")
+		args = args[2:]
+	}
+	if len(args) == 1 && args[0] == "--forget" {
+		forget, args = true, nil
+	}
+	if len(args) > 0 || slices.ContainsFunc(keep, func(id string) bool { return !grow.CanStay(id) }) {
+		return nil, false, errUsage
+	}
+	return keep, forget, nil
 }
 
 // tokenFrom reads {"token":"..."}. On the command line every program of this Mac could read it.

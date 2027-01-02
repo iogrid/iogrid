@@ -26,7 +26,7 @@ func init() {
 func thisMac() *grow.Mac {
 	return &grow.Mac{
 		Root: "/", Own: version, Daemon: earn.Daemon{Socket: earn.Socket}, Whole: computer.NewWhole(version, grow.Folder), Looks: looks,
-		Open: earn.Open, Run: grow.Order, Pause: 500 * time.Millisecond, Starts: time.Minute,
+		Open: earn.Open, Run: grow.Order, Removes: computer.Removal(), Pause: 500 * time.Millisecond, Starts: time.Minute,
 	}
 }
 

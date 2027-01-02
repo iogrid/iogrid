@@ -54,6 +54,8 @@ type Mac struct {
 	Open func(ctx context.Context) []string
 	// Run does one command of macOS, and hands on each line that it says.
 	Run func(ctx context.Context, heard func(line string), command ...string) error
+	// Removes is the script that takes the VPN and the app away.
+	Removes string
 	// Between two looks, and how long iogridd may take to come up.
 	Pause, Starts time.Duration
 
@@ -175,6 +177,10 @@ func (m *Mac) answer(now earn.Modules, err error, open []string) Answer {
 		There: isInstalled, Awaited: isInstalled && err != nil, Version: now.Version, Mine: now.Mine, Connected: now.Connected, DownloadBytes: PackageBytes,
 	}}
 	looks := m.Looks()
+	var kept []earn.Kept
+	if !isInstalled {
+		kept, _ = m.noted(public)
+	}
 	for _, k := range kinds {
 		p := Part{ID: k.id, There: isInstalled, State: earn.StateOff, Means: []string{}, DownloadBytes: k.download * gb, DiskBytes: k.disk * gb}
 		switch {
@@ -190,10 +196,20 @@ func (m *Mac) answer(now earn.Modules, err error, open []string) Answer {
 			if k.id == "internet" && !now.Connected {
 				p.Cannot = ""
 			}
+			if is.Here != nil {
+				p.There = p.There && *is.Here
+			}
+			if is.Here != nil && *is.Here {
+				p.DownloadBytes = 0
+			}
 		case isInstalled:
 			p.State = earn.StateStarting
 		default:
 			p.Cannot = k.cannot(looks)
+			// It was kept when ioGrid was taken away, and the next one finds it.
+			if slices.ContainsFunc(kept, func(one earn.Kept) bool { return one.ID == k.id && one.Whole }) {
+				p.There, p.DownloadBytes = true, 0
+			}
 		}
 		p.On = p.State != earn.StateOff && !a.Whole.Awaited
 		p.Open = p.On || slices.Contains(open, k.id)
