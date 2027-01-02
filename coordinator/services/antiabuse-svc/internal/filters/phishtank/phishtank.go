@@ -64,6 +64,7 @@ type Backend struct {
 	refresh time.Duration
 	client  *http.Client
 	least   int
+	open    filters.Opened
 	enabled bool
 
 	mu       sync.RWMutex
@@ -89,6 +90,8 @@ type Options struct {
 	// quarter of what it had at the start of 2027). With fewer, the
 	// feed from before stays.
 	Least int
+	// Open are domains that it closes never, nor a page there.
+	Open filters.Opened
 }
 
 // New constructs the backend. It does NOT block on the first feed
@@ -100,6 +103,7 @@ func New(opts Options) *Backend {
 		refresh: opts.Refresh,
 		client:  opts.Client,
 		least:   opts.Least,
+		open:    opts.Open,
 		urls:    map[string]struct{}{},
 		enabled: true,
 	}
@@ -128,13 +132,17 @@ func (b *Backend) Name() string { return Name }
 // Enabled is true when the backend is configured to operate.
 func (b *Backend) Enabled() bool { return b.enabled }
 
-// Disable forces the backend into no-op mode.
+// Disable forces the backend into no-op mode. Before Start it loads
+// nothing at all.
 func (b *Backend) Disable() { b.enabled = false }
 
 // Start launches the background refresh loop. It performs one
 // immediate fetch and then re-fetches every Options.Refresh interval.
 // Returns immediately; cancelling ctx stops the loop.
 func (b *Backend) Start(ctx context.Context) {
+	if !b.enabled {
+		return
+	}
 	// Without a key PhishTank gives the list about 25 times a day.
 	go filters.KeepFresh(ctx, Name, b.refresh, time.Hour, b.Refresh)
 }
@@ -158,7 +166,7 @@ func (b *Backend) Refresh(ctx context.Context) error {
 	next := map[string]struct{}{}
 	var all []string
 	err = eachURL(resp.Body, func(url string) {
-		if u := normalizeURL(url); filters.IsURL(u) {
+		if u := normalizeURL(url); filters.IsURL(u) && !b.open.Has(u) {
 			next[u] = struct{}{}
 			all = append(all, u)
 		}
@@ -166,7 +174,7 @@ func (b *Backend) Refresh(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("phishtank decode: %w", err)
 	}
-	hosts, err := filters.HostsOf(all, b.least)
+	hosts, err := filters.HostsOf(all, b.least, b.open)
 	if err != nil {
 		return fmt.Errorf("phishtank fetch: %w", err)
 	}

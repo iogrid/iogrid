@@ -19,11 +19,12 @@ import (
 // closes its whole host.
 type Hosts []string
 
-// HostsOf takes them from a list. With fewer than least, something has answered that is not the whole list.
-func HostsOf(addresses []string, least int) (Hosts, error) {
+// HostsOf takes them from a list, without those that are opened. With fewer than least, something has answered that is not
+// the whole list.
+func HostsOf(addresses []string, least int, open Opened) (Hosts, error) {
 	var all Hosts
 	for _, address := range addresses {
-		if host := closes(address); host != "" {
+		if host := closes(address); host != "" && !open.Has(host) {
 			all = append(all, host)
 		}
 	}

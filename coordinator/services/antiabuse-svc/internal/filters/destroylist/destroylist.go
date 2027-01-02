@@ -34,12 +34,16 @@ type Options struct {
 	FeedURL string
 	// Least is how many hosts it has at least. With fewer, the one from before stays.
 	Least int
+	// Open are domains that it closes never.
+	Open filters.Opened
 }
 
 // Feed is that list. It implements filters.Backend.
 type Feed struct {
 	url    string
 	least  int
+	open   filters.Opened
+	off    bool
 	client *http.Client
 
 	mu      sync.RWMutex
@@ -55,11 +59,17 @@ func New(o Options) *Feed {
 	if o.Least <= 0 {
 		o.Least = least
 	}
-	return &Feed{url: o.FeedURL, least: o.Least, client: &http.Client{Timeout: time.Minute}}
+	return &Feed{url: o.FeedURL, least: o.Least, open: o.Open, client: &http.Client{Timeout: time.Minute}}
 }
+
+// Disable switches it off, before Start: it loads nothing and closes nothing.
+func (f *Feed) Disable() { f.off = true }
 
 // Start keeps it fresh until ctx ends.
 func (f *Feed) Start(ctx context.Context) {
+	if f.off {
+		return
+	}
 	go filters.KeepFresh(ctx, name, 12*time.Hour, time.Hour, f.Refresh)
 }
 
@@ -81,7 +91,7 @@ func (f *Feed) Refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	hosts, err := filters.HostsOf(names, f.least)
+	hosts, err := filters.HostsOf(names, f.least, f.open)
 	if err != nil {
 		return err
 	}
@@ -122,8 +132,8 @@ func read(from io.Reader) ([]string, time.Time, error) {
 // Name is what the log and the report call it.
 func (f *Feed) Name() string { return name }
 
-// Enabled is always so: it needs no key.
-func (f *Feed) Enabled() bool { return true }
+// Enabled is so until Disable: it needs no key.
+func (f *Feed) Enabled() bool { return !f.off }
 
 // Hosts are the hosts that it closes, and none before it has come.
 func (f *Feed) Hosts() filters.Hosts {

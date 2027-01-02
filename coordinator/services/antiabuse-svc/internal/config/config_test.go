@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"slices"
 	"testing"
 	"time"
 )
@@ -89,5 +90,23 @@ func TestLoad_InvalidNumbersFallBack(t *testing.T) {
 	}
 	if c.PhishTankRefresh != 24*time.Hour {
 		t.Errorf("PhishTankRefresh = %v, want fallback 24h", c.PhishTankRefresh)
+	}
+}
+
+func TestTheSettingsOfTheLists(t *testing.T) {
+	if c := Load(); !c.PhishTankOn || !c.DestroylistOn || len(c.AllowDomains) != 0 {
+		t.Errorf("without a setting: %v, %v, %v", c.PhishTankOn, c.DestroylistOn, c.AllowDomains)
+	}
+	t.Setenv("ALLOW_DOMAINS", " Shop.example, ,other.example")
+	for written, on := range map[string]bool{"false": false, "False": false, " off ": false, "no": false, "0": false, "": true, "true": true, "on": true} {
+		t.Setenv("PHISHTANK_ENABLED", written)
+		if c := Load(); c.PhishTankOn != on || !c.DestroylistOn || !slices.Equal(c.AllowDomains, []string{"shop.example", "other.example"}) {
+			t.Errorf("%q: %v, %v, %v", written, c.PhishTankOn, c.DestroylistOn, c.AllowDomains)
+		}
+	}
+	t.Setenv("PHISHTANK_ENABLED", "")
+	t.Setenv("DESTROYLIST_ENABLED", "false")
+	if c := Load(); !c.PhishTankOn || c.DestroylistOn {
+		t.Errorf("one switch turns both: %v, %v", c.PhishTankOn, c.DestroylistOn)
 	}
 }

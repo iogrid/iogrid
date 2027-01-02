@@ -74,6 +74,8 @@ spec:
             # antiabuse-svc-config (DB-backed loader in Phase 1).
             - name: BLOCK_DOMAINS
               value: ""
+          # Here stand ALLOW_DOMAINS, PHISHTANK_ENABLED and DESTROYLIST_ENABLED when a list closes an honest site (README of
+          # the service). An entry under env would win over them, so they have none.
           envFrom:
             - configMapRef:
                 name: antiabuse-svc-config

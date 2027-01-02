@@ -11,16 +11,16 @@ func TestAListClosesItsHosts(t *testing.T) {
 		"http://203.0.113.7:8080/x", "https://dots.example.:443/", "evil.example", "www.evil.example", "github.io", "https://bit.ly/x",
 	}
 	want := Hosts{"203.0.113.7", "dots.example", "evil.example", "evil.pages.dev", "login.bank.example", "www.evil.example", "xn--bcher-kva.example"}
-	got, err := HostsOf(list, 7)
+	got, err := HostsOf(list, 7, nil)
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("got %v, %v", got, err)
 	}
 	// The same host often, and one that is shared, make no list longer.
-	if few, err := HostsOf(list, 8); err == nil || few != nil {
+	if few, err := HostsOf(list, 8, nil); err == nil || few != nil {
 		t.Errorf("with one too few it is %v, %v", few, err)
 	}
 	for _, none := range [][]string{nil, {"https://bit.ly/x", "com", ""}} {
-		if got, err := HostsOf(none, 0); err == nil {
+		if got, err := HostsOf(none, 0, nil); err == nil {
 			t.Errorf("%v is a list: %v", none, got)
 		}
 	}

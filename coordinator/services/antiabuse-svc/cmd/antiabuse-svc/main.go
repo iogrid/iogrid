@@ -140,13 +140,27 @@ func build(cfg config.Config, logger *slog.Logger) (*handler.Service, *guests.Li
 		Logger:        logger,
 	}).Start(pruneCtx)
 
+	open, not := filters.OpenedBy(cfg.AllowDomains)
+	if len(not) > 0 {
+		logger.Warn("some entries of ALLOW_DOMAINS open nothing: each has to be a domain of its own", slog.Any("entries", not))
+	}
+	logger.Info("the lists of bad addresses", slog.Bool("phishtank", cfg.PhishTankOn), slog.Bool("destroylist", cfg.DestroylistOn),
+		slog.Any("never_closed", open))
+	if !cfg.PhishTankOn || !cfg.DestroylistOn {
+		logger.Warn("a list of bad addresses is switched off: customers are checked without it, and no home lets in a guest")
+	}
+
 	// Reputation backends. Each one Start()s its own refresh goroutine.
 	ptCtx, ptCancel := context.WithCancel(context.Background())
 	addCleanup(ptCancel)
 	pt := phishtank.New(phishtank.Options{
 		APIKey:  cfg.PhishTankAPIKey,
 		Refresh: cfg.PhishTankRefresh,
+		Open:    open,
 	})
+	if !cfg.PhishTankOn {
+		pt.Disable()
+	}
 	if cfg.PhishTankAPIKey == "" {
 		logger.Warn("PHISHTANK_API_KEY unset; using public unauthenticated feed",
 			slog.String("impact", "about 25 downloads a day for one address"))
@@ -155,7 +169,10 @@ func build(cfg config.Config, logger *slog.Logger) (*handler.Service, *guests.Li
 
 	dlCtx, dlCancel := context.WithCancel(context.Background())
 	addCleanup(dlCancel)
-	dl := destroylist.New(destroylist.Options{})
+	dl := destroylist.New(destroylist.Options{Open: open})
+	if !cfg.DestroylistOn {
+		dl.Disable()
+	}
 	dl.Start(dlCtx)
 
 	gs := gsb.New(gsb.Options{APIKey: cfg.GSBAPIKey, ClientID: "iogrid", ClientVersion: serviceVersion})

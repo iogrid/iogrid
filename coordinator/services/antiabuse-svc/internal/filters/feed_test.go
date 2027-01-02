@@ -61,19 +61,21 @@ func TestAListThatIsTooShortIsNone(t *testing.T) {
 	type feed interface {
 		filters.Backend
 		Refresh(context.Context) error
+		Start(context.Context)
+		Disable()
 		Hosts() filters.Hosts
 		LastSync() time.Time
 	}
 	for name, c := range map[string]struct {
-		open                    func(url string, least int) feed
+		open                    func(url string, least int, open ...string) feed
 		before, row, mid, after string
 		least                   int
 	}{
-		"phishtank": {func(url string, least int) feed {
-			return phishtank.New(phishtank.Options{FeedURL: url, Least: least})
+		"phishtank": {func(url string, least int, open ...string) feed {
+			return phishtank.New(phishtank.Options{FeedURL: url, Least: least, Open: open})
 		}, "[", `{"url":"https://h%d.example/x"}`, ",", "]", 3_000},
-		"destroylist": {func(url string, least int) feed {
-			return destroylist.New(destroylist.Options{FeedURL: url, Least: least})
+		"destroylist": {func(url string, least int, open ...string) feed {
+			return destroylist.New(destroylist.Options{FeedURL: url, Least: least, Open: open})
 		}, "# Destroylist | 2027-01-01 20:15 UTC\n", "h%d.example", "\n", "\n", 30_000},
 	} {
 		var hosts atomic.Int64
@@ -106,6 +108,22 @@ func TestAListThatIsTooShortIsNone(t *testing.T) {
 		if f = c.open(srv.URL, 1); f.Refresh(t.Context()) != nil {
 			t.Errorf("%s: a test cannot ask for less", name)
 		}
+		// What the operator opens, and a list that is switched off.
+		f = c.open(srv.URL, 1, "h7.example")
+		if err := f.Refresh(t.Context()); err != nil || closed() || f.CheckURL(t.Context(), "https://h7.example/x").Match || len(f.Hosts()) != c.least-2 {
+			t.Errorf("%s: h7.example is opened, and it has %d: %v", name, len(f.Hosts()), err)
+		}
+		f = c.open(srv.URL, 1)
+		f.Disable()
+		asked := srv.Config.Handler
+		srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Errorf("%s is switched off, and it is loaded", name)
+			asked.ServeHTTP(w, r)
+		})
+		if f.Start(t.Context()); f.Enabled() || closed() {
+			t.Errorf("%s is switched off, and it closes", name)
+		}
+		time.Sleep(50 * time.Millisecond)
 		srv.Close()
 	}
 }

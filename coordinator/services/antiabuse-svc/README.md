@@ -66,6 +66,7 @@ when `NATS_URL` is unset.
 | `LISTEN_ADDR` | `:8080` | HTTP bind address |
 | `PHISHTANK_API_KEY` | _empty_ | Registered-app key for unthrottled PhishTank feed; empty falls back to the public feed, about 25 downloads a day (warning logged) |
 | `PHISHTANK_REFRESH` | `24h` | Cache refresh cadence |
+| `PHISHTANK_ENABLED`, `DESTROYLIST_ENABLED` | on | `false` switches that list off (see below) |
 | `GSB_API_KEY` | _empty_ | Google Safe Browsing v4 lookup API key; empty disables the backend |
 | `PHOTODNA_API_KEY` | _empty_ | NCMEC PhotoDNA key; empty puts the backend in stub mode (warning logged on first call) |
 | `REDIS_URL` | _empty_ | Redis connection URL for rate limiting; empty uses in-memory fallback (NOT safe for multi-replica deploys) |
@@ -75,6 +76,7 @@ when `NATS_URL` is unset.
 | `PHOTODNA_BLOOM_REFRESH` | `168h` | Cadence at which the NCMEC published-hash bloom filter is rebuilt (7 days matches NCMEC's export cycle) |
 | `HIGH_VALUE_TARGETS` | `linkedin.com,facebook.com,twitter.com,google.com,instagram.com` | Comma-separated destinations under the 10 RPS-per-provider cap |
 | `BLOCK_DOMAINS` | _empty_ | Comma-separated operator deny-list (glob patterns supported). Matches return `FILTER_DECISION_BLOCK` with `reason=destination_blocked`. Intended for staging / e2e fixtures (`malware.test,known-bad.test,*.evil.example`); in prod the same list lives in the DB-backed loader (issue #72) |
+| `ALLOW_DOMAINS` | _empty_ | Comma-separated domains that neither PhishTank nor Destroylist closes, each with everything below it (see below). `iogrid.org` and `openova.io` are always among them |
 | `DEFAULT_CUSTOMER_RPS` | `100` | Per-customer aggregate cap |
 | `PREMIUM_CUSTOMER_RPS` | `1000` | Premium-tier per-customer cap |
 | `HIGH_VALUE_PROVIDER_RPS` | `10` | Per-provider per-destination cap for high-value targets |
@@ -115,7 +117,27 @@ The backend refreshes the cache every `PHISHTANK_REFRESH`. To force a
 refresh out-of-band, restart the Pod or send the binary a SIGHUP (TODO:
 SIGHUP handler — for now Pod restart is the documented path).
 
-### Disabling a backend at runtime
+### A list closes an honest site
+
+Open it, with everything below it, or switch the whole list off. Both
+are settings in the config map `antiabuse-svc-config` and need no new
+image. The values stand there and not in the Deployment, where the next
+delivery would take them back:
+
+```bash
+kubectl -n iogrid create configmap antiabuse-svc-config   # only when it is not there
+kubectl -n iogrid patch configmap antiabuse-svc-config --type merge -p '{"data":{"ALLOW_DOMAINS":"shop.example,other.example"}}'
+kubectl -n iogrid patch configmap antiabuse-svc-config --type merge -p '{"data":{"DESTROYLIST_ENABLED":"false"}}'
+kubectl -n iogrid rollout restart deployment/antiabuse-svc
+```
+
+The log says at the start what holds. `ALLOW_DOMAINS` opens nothing that
+another rule closes: banks, .gov, `BLOCK_DOMAINS`, Google Safe Browsing.
+It holds for the homes too. Without one of the two lists `/v1/bad-hosts`
+answers 503, so two days later no home lets in a guest: a home is open
+on both or not at all.
+
+### Disabling another backend
 
 There is no live toggle. Set the relevant `*_API_KEY` env var to empty
 and restart. The orchestrator handles a disabled backend transparently:
