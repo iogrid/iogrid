@@ -1,0 +1,167 @@
+# direct-v1: from the customer's program straight to the computer
+
+Version 1, 2027-01-02. Refs #1222. Why: [ADR 0038](../adr/0038-every-service-goes-directly.md). Nothing of it is switched on.
+It adds to [`vpn-way-v1.md`](./vpn-way-v1.md) (the way), [`line-v1.md`](./line-v1.md) section 5 (the form of a request) and
+[`programs-v1.md`](./programs-v1.md) section 7 (the units). What is not said here is as it is said there.
+
+**Words.** The *door* is our program beside the customer's program. The *computer* is the provider's, with `iogridd`. The
+*desk* is the part of `iogridd` that answers the door. A *pass* lets one door to one computer. A *receipt* says what the door owes.
+
+`direct-v1/vectors.json` comes with the first library (it is not there yet): for each format good and bad examples with fixed keys. Go and Rust both test against it.
+
+## 1. The door asks for a pass
+
+First, once and without a key: `GET /v1/direct/start` → `{"stun": ["host:port", "host:port"], "oldest_door": "1.0"}`. With these it measures `reach` and `v6`.
+
+Then `POST /v1/direct/passes`, with the customer's API key as today (`Authorization: Bearer iog_...`). All of `/v1/direct` is program-gateway's, at `https://build.iogrid.org`.
+
+```json
+{"kind": "ai", "model": "whisper-small.en", "key": "<WireGuard key>", "signs": "<Ed25519 key>", "reach": "usual", "v6": false, "not": ["<jti>"]}
+```
+
+| Field | |
+|---|---|
+| `kind` | `ai` with `model`; `program` with `program`; `build` with `build`; later `web` with `country` |
+| `key`, `signs` | public keys that the door made at its start and holds only in memory; base64url without padding, 32 bytes |
+| `reach`, `v6` | section 3 |
+| `not` | passes whose computer did not answer: choose another one. At most 8 |
+
+`201`:
+
+```json
+{"pass": "<text>", "computer": "<WireGuard key>", "way": "wss://api.iogrid.org/v1/vpn/way", "run": "<run>", "expires_at": "2027-01-02T15:10:00Z", "most": 1000}
+```
+
+| Answer | Reason in `error` | The door |
+|---|---|---|
+| `400` | `bad_request`; `door_too_old` | says it and stops |
+| `401`, `402`, `403`, `429` | as the same call says today (`programs-v1.md` section 6) | passes it on |
+| `403` | `receipts_missing`: three passes in 24 hours ended without their receipts | passes it on |
+| `503` | `model_not_ready`, `model_busy`: as today | passes it on |
+| `503` | `no_direct_way`: computers are there, none can be reached from this network. `"through": true` says that the old way is still there | takes the old address while `through` is true, else passes it on |
+
+At most 4 standing passes for one API key and one `kind`. Nothing of this answer names the computer or its owner.
+
+## 2. The pass
+
+A JWT with Ed25519. Its head is compared byte for byte: `{"alg":"EdDSA","kid":"<kid>","typ":"iogrid-direct+jwt"}`. At most 2,048
+characters. Any other field, a field twice, or a missing one: refused.
+
+| Field | |
+|---|---|
+| `iss` | `iogrid` |
+| `jti` | 32 hex digits; it is the number of the call in the ledger too |
+| `iat`, `exp` | seconds; `exp - iat` at most 600; a clock may be 60 s wrong |
+| `from`, `signs` | the two keys of the door |
+| `to` | the WireGuard key of the computer |
+| `kind`, `run` | what the door may ask there, and for which run. For `web`, `run` is empty |
+| `most` | units (`ai`), bytes (`web`), 0 where time is charged (`program`, `build`) |
+| `own` | true: the customer's own computer. Free, no receipts |
+| `for` | the mark of the customer that the computer gets today as `Iogrid-For` |
+
+The public keys: `GET /v1/direct/keys`, a JWK set, `Cache-Control: max-age=600`. A reader keeps the last good set for 24 hours.
+**Whoever checks a pass** checks head, signature, time, `to` = own key, and that the other end has proved `from` (the WireGuard
+handshake does that). A pass for other keys is worth nothing to whoever finds it.
+
+**Renewed** at 5 minutes, or when 80 of 100 of `most` are signed: the door asks for another pass with the same `key` and `signs`
+and lays it down through the tunnel (section 5). The tunnel stays. Each pass has its own account and its own receipts.
+
+## 3. The introduction (added to `vpn-way-v1`)
+
+The door opens `way` with `Authorization: Bearer <pass>`. vpn-svc checks the pass and brings it to the computer with the key `to`.
+
+| Word | From | New fields |
+|---|---|---|
+| `home` | computer | `reach`, `v6`; `customers` = true: its owner has agreed (ADR 0038); `carries` = true: it passes on for others |
+| `device` | device, guest, door | `reach`, `v6` |
+| `meet` | us to the computer | `pass`: the whole text. The computer checks it again itself |
+| `via` | us to both ends | `conn`, `leg`, `psk`: another way for `conn`, over a computer that passes on |
+| `carry` | us to that computer | `legs`: two of `{leg, psk}`, `until` |
+| `no` | us | `why` also `no_direct_way`, `pass` |
+
+`reach` is measured with the two STUN addresses of today: `usual` = the same outer port for both, `hard` = a port for each,
+`none` = no answer. `v6` = it has a public IPv6 address. Without the field: `usual`, `false`.
+
+| The two ends | How |
+|---|---|
+| both `v6`; or not both `hard`, and none is `none` | directly |
+| both `hard` | over a computer that passes on |
+| one is `none` | not at all: `no_direct_way`. A network without UDP is told so when the door starts |
+| said directly, and not open after 5 s | over a computer that passes on; the direct way is tried again as in `vpn-way-v1` |
+
+**Our server carries no packets.** In binary messages it passes on only what begins with `iog1` after the head of 6 bytes, each at
+most 1,024 bytes, at most 64 KB a minute for one `conn`. The rest is dropped and counted in `vpn_way_refused_total`. The one exception is our
+own visit (`vpn-way-v1` section 7). This is so for doors from the first day, and for own devices and guests before `VPN_DIRECT` goes on.
+
+## 4. A computer that passes on
+
+It opens one UDP socket for each `carry` and makes the way to each end as a home does today: the same sealed words, with `leg` and
+its `psk` in place of `conn`. When both are open, it sends each datagram from one end that does not begin with `iog1` to the
+other, unchanged. It answers nothing to an address that has not shown the right tag.
+
+- It has no key of the tunnel, so it can neither read nor change anything. It sees two addresses, sizes and times.
+- At most 4 pairs, 20 Mbit/s together, 50 GB a month, each up to `until` (10 minutes, renewed by `carry`).
+- It never belongs to the owner of one of the two ends. It earns nothing in version 1.
+- A guest who hides (`hide`) always goes over such a computer, and never directly.
+
+## 5. What the door says to the desk
+
+HTTP/1.1 inside the tunnel, to `198.18.111.1:80`. Nothing else is open to this door there; only with `kind` `web` does the computer
+make ways into the internet too, with the lists and limits of guests.
+
+| Request | |
+|---|---|
+| `PUT /v1/pass` | the text of the next pass: `204`, or `403` with the reason. It must name the same `from`, `to`, `kind` and `run` |
+| `ANY /v1/runs/<run>/http/<path>` | as in `line-v1` section 5, with its limits; for `ai` and `program`. Another run than the one of the pass: `404` |
+| `PUT /v1/receipt` | section 6: `204`; `409` when it is lower than one before; `400` when it is not signed right |
+| `GET /v1/status` | `{"jti", "counted", "signed", "expires_at"}` |
+| `PUT /v1/builds/<run>/source` | with `Content-Range`; `HEAD` says how much is there. At most 300 MB, SHA-256 as ordered |
+| `GET /v1/builds/<run>/artifacts/<name>` | with `Range`; `202` while it is not there yet |
+
+Without a pass that is still good: `401 pass_over`. Running answers are finished for 60 more seconds.
+
+## 6. The receipt
+
+```text
+1.<jti>.<amount>.<signature, base64url>      signed: "iogrid receipt 1" 00 | jti, 16 bytes | amount, 8 bytes, big endian
+```
+
+`amount` is everything that was used under this pass up to now, never only the last call. So a lost receipt costs nothing: the
+highest one counts.
+
+**The door** signs what it has counted itself, right after each answer. It counts with the units of `programs-v1` section 7: characters
+that it sent, length of the sound that it sent, and for an answer in words what the computer says, but never more than one
+token for each byte in or out and 256 tokens of its own for each call. It never signs more than `most`.
+
+**The computer** counts too. While an answer that ended more than 5 seconds ago is not in a receipt, it takes no new one: `402
+receipt_missing`. For `web` the measure is 16 MB instead of 5 seconds. At `most` it takes nothing new: `402 pass_used_up`.
+
+**The computer hands in** the highest receipt: `POST /v1/direct/receipts` at program-gateway with the computer's own credential,
+`{"receipts": [{"receipt": "1...", "counted": 41, "ended": false}]}` → `204`. Once a minute while the amount grows, and at the end of
+each pass with `ended`. Until it is taken it is tried again, up to 15 minutes after `exp`, also after a start.
+
+**program-gateway** opens one hold in the ledger for each pass (`jti`, `most`) before it signs the pass, and closes it with the highest amount
+that is signed by `signs`: at `ended`, or 15 minutes after `exp`. Without any receipt it closes with 0. Who gets how much
+of it is as today.
+
+## 7. How the door looks to the customer's program
+
+`iogrid-door` listens on `127.0.0.1:8087`, `IOGRID_DOOR_LISTEN` changes that, and never on an address that others reach unless it is
+told so. It has no key of its own: each request brings its `Authorization`, as today.
+
+| Before | With the door |
+|---|---|
+| `https://build.iogrid.org/v1/ai/...` | `http://127.0.0.1:8087/v1/ai/...`: same paths, same bodies, same answers |
+| `https://build.iogrid.org/v1/programs/<id>/http/...` | `http://127.0.0.1:8087/v1/programs/<id>/http/...` |
+| `iogrid build` | the same command; the door is in it |
+
+- `GET /v1/ai/models` and the orders of programs it passes on to us: that is no content.
+- Every answer has `Iogrid-Way: direct`, `passed-on` or `through`. `GET /healthz` says whether UDP works here and how many ways stand.
+- It keeps a tunnel for 10 minutes after the last call. With more than 4 calls a minute it holds a pass for a second computer ready. When the first
+  does not answer before the first byte of an answer, the call goes once to the second, as our server does today.
+- For one API key and one model it uses one computer as long as that answers.
+
+## 8. Versions
+
+The door says `Iogrid-Door: <version>` with each question for a pass. A computer whose `home` has no `customers` gets no door. New fields may come in `201`,
+`home`, `device` and `meet`, and are passed over by whoever does not know them. A change of the pass or of the receipt is version 2.
