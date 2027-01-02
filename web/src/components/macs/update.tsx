@@ -59,7 +59,7 @@ export function NewVersion({ mac, switches, again }: { mac: HomeMac; switches: b
       <Section>
         <div className="card">
           <h2 className="h3">A new version of ioGrid is there for it.</h2>
-          <p className="soft">It brings a switch for each thing that it may do. Run this line once in its Terminal. Nothing is switched on by it.</p>
+          <p className="soft">It brings a switch for each thing that it may do. The one that it has now passes on the internet traffic of others as long as it runs. Run this line once in its Terminal. Nothing is switched on by it.</p>
           <div className="mt-3 grid justify-items-start gap-3">
             <CopyLine text={installLine(mac)} small />
           </div>

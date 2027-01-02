@@ -23,7 +23,7 @@ test.describe("Public marketing routes", () => {
     for (const name of ["What you can use.", "Your computer can earn.", "Your computer stays yours."]) {
       await expect(page.getByRole("heading", { name, level: 2, exact: true })).toBeVisible();
     }
-    for (const name of ["Go online from another country.", "An iPhone or Android in your browser.", "Your code becomes a finished app.", "Answers, pictures and speech.", "A home for your website or bot."]) {
+    for (const name of ["Go online from another country.", "An Android in your browser, an iPhone later.", "Your code becomes a finished app.", "Answers, pictures and speech.", "A home for your website or bot."]) {
       await expect(page.getByRole("heading", { name, level: 3, exact: true })).toBeVisible();
     }
     for (const href of ["/vpn", "/providers", "/prices", "/today", "/help", "/soon/gpu"]) {

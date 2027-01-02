@@ -69,6 +69,7 @@ beforeEach(() => {
   home = { on: true, not_offered_in: ["AE", "OM"], gb_a_day: 10, computers: [study()], devices: [] };
   vi.stubGlobal("fetch", fetched);
   on(IPHONE);
+  isAt("Europe/Berlin"); // whoever runs this can sit in a country of the list
   Object.assign(HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) {
       this.open = true;
@@ -81,6 +82,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   for (const name of Object.keys(IPHONE)) Reflect.deleteProperty(navigator, name);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -167,7 +169,7 @@ describe("the page", () => {
     await says("We do not offer the VPN where you are.");
     offersNothing();
     cleanup();
-    vi.restoreAllMocks();
+    isAt("Europe/Berlin");
     home!.computers = [study({ offered: false })];
     render(<ThroughHome />);
     await says("We do not offer the VPN where your computer is.");
@@ -323,6 +325,20 @@ describe("the page", () => {
     expect([...new FormData(form).entries()]).toEqual([["name", "Pocket"], ["computer", STUDY]]);
     expect(screen.getByText("Now install it.").closest("[role=status]")).toHaveTextContent("Profile Downloaded");
     expect(asked.every((a) => a === "GET /api/v1/vpn/home")).toBe(true);
+  });
+
+  it("asks again when the file has come, and no more once the page is left", async () => {
+    render(<ThroughHome />);
+    await says("Study is ready.");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    expect(asked).toHaveLength(1);
+    fireEvent.submit(document.querySelector("form")!);
+    await act(async () => void vi.advanceTimersByTime(2_500));
+    expect(asked).toHaveLength(2);
+    fireEvent.submit(document.querySelector("form")!);
+    cleanup();
+    vi.advanceTimersByTime(60_000);
+    expect(asked).toHaveLength(2);
   });
 
   it("lets one choose between two computers", async () => {

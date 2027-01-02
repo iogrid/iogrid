@@ -1,4 +1,7 @@
 /** What the tools have ordered, and the keys. With a made-up service; web/tests has the real one. */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import { act, cleanup, fireEvent, render as draw, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +17,7 @@ import { settles } from "./settles";
 const WORKSPACE = "18c9fd5d-0000-4000-8000-000000000001";
 const KEY = "9a2b0000-0000-4000-8000-000000000002";
 const NOTES = "d".repeat(32);
+const GUIDES = ["Guide for iPhone apps", "Guide for Android apps"];
 
 vi.mock("@/lib/use-workspace", () => ({ useWorkspace: () => ({ id: WORKSPACE, error: null, all: [] }), useWorkspaceLink: () => (href: string) => href, NOT_YOURS: "" }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => "/builds" }));
@@ -136,6 +140,21 @@ describe("builds", () => {
     expect(await screen.findByText("None yet")).toBeVisible();
   });
 
+  it("leads whoever has none yet to the guide for his tool, and nobody else", async () => {
+    render(<Builds />);
+    for (const name of GUIDES) {
+      const way = await screen.findByRole("link", { name });
+      const file = way.getAttribute("href")!.replace("https://github.com/iogrid/iogrid/blob/main/", "");
+      // It is in this repository, and names this page for the key.
+      expect(readFileSync(path.resolve(__dirname, "../../..", file), "utf8")).toContain("https://iogrid.org/builds");
+    }
+    cleanup();
+    builds = [build()];
+    render(<Builds />);
+    expect(await screen.findByRole("list", { name: "Builds" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: GUIDES[0] })).toBeNull();
+  });
+
   it("puts the app that he comes with on the new phone", async () => {
     render(<NewPhone from={{ build_id: NOTES, artifact: "Notes.apk" }} />);
     expect((await screen.findAllByText(/Notes/))[0]).toBeVisible();
@@ -201,6 +220,7 @@ describe("keys", () => {
     expect(sent("POST /api-keys")[0]!.body).toEqual({ workspace_id: WORKSPACE, label: "my computer" });
     const once = await screen.findByRole("group", { name: "The key “my computer”" });
     expect(once).toHaveTextContent("iog_ab-the-whole-key");
+    expect(within(once).queryByRole("link"), "the guides are for builds").toBeNull();
     await press("Copy", once);
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith("iog_ab-the-whole-key");
     expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain("the-whole-key");
@@ -227,6 +247,8 @@ describe("keys", () => {
     fireEvent.change(most, { target: { value: "30.5" } });
     await press("Make a key");
     expect(sent("POST /api-keys")[0]!.body).toEqual({ workspace_id: WORKSPACE, label: "shop", scope: "builds", daily_limit: "30500000000" });
+    const once = await screen.findByRole("group", { name: "The key “shop”" });
+    expect(within(once).getAllByRole("link").map((a) => a.textContent)).toEqual(GUIDES);
     expect(await screen.findByRole("list", { name: "Keys" })).toHaveTextContent("For builds, at most 30.5 GRID in 24 hours. iog_…-key");
     fireEvent.change(screen.getByLabelText("What is the new key for?"), { target: { value: "without a limit" } });
     await press("Make a key");
