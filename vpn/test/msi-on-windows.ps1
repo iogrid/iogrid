@@ -4,6 +4,8 @@
 #
 # An administrator with a home folder runs it. Beside this folder lie old and new, which installer/windows/vpn/programs.sh has
 # filled with two versions, 0.0.1 and 0.0.2, and from the repository installer and vpn/app/panel/icon.png.
+# standin.exe (./test/standin) lies there too: it plays our server for the sign-in, and the VPN goes on with SIGN_IN (helpers.ps1).
+# Without SIGN_IN it stays off, and everything else is tried all the same.
 # at-the-screen.ps1 is the person at the screen. The pictures come in lines "PICTURE <name> <base64>".
 # Each line of a check begins with "ok " or "WRONG ", and the last line is ENDED. Plain ASCII, for Windows PowerShell 5.1.
 $ErrorActionPreference = 'Continue'
@@ -29,6 +31,14 @@ function Version_ { if (Test-Path $vpn) { (Get-Item $vpn).VersionInfo.ProductVer
 function NothingLeft {
     -not (Service_) -and -not (Test-Path $home_) -and -not (Test-Path 'HKLM:\SOFTWARE\ioGrid VPN') -and -not (Apps).Count -and
     -not (Get-NetAdapter -IncludeHidden -Name 'ioGrid VPN' -ErrorAction SilentlyContinue)
+}
+$goes = $(if ($env:SIGN_IN) { 'on' } else { 'off' })
+# The sign-in goes with the package, so each time it is a new one.
+function On_ {
+    if ($goes -eq 'off') { Say 'NOT RUN with the VPN on: SIGN_IN is not set'; return }
+    Show (Typed $email, '123456')
+    Show (& $vpn on 2>&1)
+    Check 'on' (Until 'on' 60)
 }
 function OldIogrid { New-Item -ItemType Directory -Force $iogrid | Out-Null; Set-Content "$iogrid\iogridd.exe" 'without a version, as it was before it knew the VPN' }
 # The program itself knows an ioGrid by its service.
@@ -87,6 +97,9 @@ Show $r.lines 120
 Check 'all of that' ($r.code -eq 0)
 Check 'and nothing is left' (NothingLeft)
 
+StandIns
+AskAt $(if ($env:SIGN_IN) { $real } else { $played })
+
 Part 'the line for PowerShell'
 $port = 8765
 $from = "http://127.0.0.1:$port"
@@ -130,32 +143,31 @@ Remove-Item $iogrid -Recurse
 $r = Line_
 Check 'it installs' ($r.code -eq 0 -and (Service_).State -eq 'Running' -and (Version_) -eq '0.0.1' -and (State) -eq 'off'); Show $r.lines
 Check 'and leaves no file of its own' (-not (Get-ChildItem $env:ProgramFiles | Where-Object { $_.Name -like 'ioGrid VPN.*' }))
-Show (& $vpn on 2>&1)
-Check 'on' (Until 'on' 60)
-$place = (Status).place
+On_
+$place = (Status).place; $has = (Status).signed_in
 Offer $newer
 Watched { $r = Line_; Check 'the same line again is the update' ($r.code -eq 0 -and (Version_) -eq '0.0.2'); Show $r.lines }
-Check 'the VPN is on again, at the same place' ((Until 'on' 60) -and (Status).place -eq $place)
-Check 'a website sees that country' ((Seen).country -eq $place.Substring(0, 2))
-Watched { Check 'taken away while it is on' ((Msi /x $newer) -in 0, 3010) }
+Check "the VPN is $goes again, at the same place" ((Until $goes 60) -and (Status).place -eq $place)
+Check "whoever was signed in still is: $has" ((Status).signed_in -eq $has)
+if ($goes -eq 'on') { Check 'a website sees that country' ((Seen).country -eq $place.Substring(0, 2)) }
+Watched { Check "taken away while it is $goes" ((Msi /x $newer) -in 0, 3010) }
 Check 'the own internet is back' ((Seen).ip -eq $at.ip)
-Check 'the number stays, and nothing else' (((Get-ChildItem $home_ -Recurse -Force | ForEach-Object { $_.Name }) -join ' ') -eq 'Data state.json')
+Check 'nothing stays, and no number' (NothingLeft)
 
 Part 'when it fails'
 # The package can be told to go on beside an older ioGrid all the same. Then the program itself refuses, after everything is
 # there already.
 OldService
-Remove-Item $home_ -Recurse -Force
 Check 'a first installation' ((Msi /i $newer 'IOGRIDD_BESIDE_VPN=1') -eq 1603)
 Check 'leaves nothing' (NothingLeft)
 NoIogrid
 Check 'the older one, without that' ((Msi /i $old) -eq 0)
-Show (& $vpn on 2>&1); Check 'on' (Until 'on' 60)
+On_
 $place = (Status).place
 OldService
 Watched { Check 'an update' ((Msi /i $newer 'IOGRIDD_BESIDE_VPN=1') -eq 1603) }
 Check 'the older one is there again, and its service runs' ((Version_) -eq '0.0.1' -and (Service_).State -eq 'Running')
-Check 'the VPN is on again, at the same place' ((Until 'on' 90) -and (Status).place -eq $place)
+Check "the VPN is $goes again, at the same place" ((Until $goes 90) -and (Status).place -eq $place)
 Check 'its switch can come' ((Test-Path $app) -and (Get-Item $app).VersionInfo.ProductVersion -eq '0.0.1')
 NoIogrid
 Check 'taken away with its number' ((Msi /x $old 'FORGET=1') -in 0, 3010)
@@ -183,17 +195,17 @@ Check 'taken away' ((Msi /x $newer 'FORGET=1') -in 0, 3010)
 Check 'nothing is left of it' (NothingLeft)
 Stage 'msi-first' 400 $old
 Check 'the older one' ((Version_) -eq '0.0.1')
-Show (& $vpn on 2>&1); Check 'on' (Until 'on' 60)
+On_
 $place = (Status).place
 Stage 'msi-update' 300 $newer
-Check 'the newer one, and the VPN is on again at the same place' ((Version_) -eq '0.0.2' -and (Until 'on' 60) -and (Status).place -eq $place)
+Check "the newer one, and the VPN is $goes again at the same place" ((Version_) -eq '0.0.2' -and (Until $goes 60) -and (Status).place -eq $place)
 Stage 'msi-away' 400 $newer
 Check 'nothing is left' (NothingLeft)
 Check 'nothing is left in the home of the person' (-not (Test-Path "$env:SystemDrive\Users\person\AppData\Local\ioGrid VPN"))
 Check 'the older one once more' ((Msi /i $old) -eq 0)
-Show (& $vpn on 2>&1); Check 'on' (Until 'on' 60)
+On_
 Stage 'line' 300
-Check 'the line is the update too, and the VPN is on' ((Version_) -eq '0.0.2' -and (Until 'on' 60))
+Check "the line is the update too, and the VPN is $goes" ((Version_) -eq '0.0.2' -and (Until $goes 60))
 Check 'taken away' ((Msi /x $newer 'FORGET=1') -in 0, 3010)
 Check 'nothing is left of that' (NothingLeft)
 Check 'the own internet is back' ((Seen).ip -eq $at.ip)

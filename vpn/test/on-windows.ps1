@@ -1,6 +1,9 @@
 # The VPN for a whole computer, tried on a Windows that is thrown away afterwards, against the live service.
 # It changes the system and uses less than 100 MB of somebody's line at home, so never on a computer that is used.
-# An administrator runs it. Beside this folder lie iogrid-vpn.exe, wintun.dll and computer.test.exe (go test -c ./computer).
+# An administrator runs it. Beside this folder lie iogrid-vpn.exe, wintun.dll, standin.exe (./test/standin) and the tests of three
+# folders: computer.test.exe (go test -c ./computer), account.test.exe and secret.test.exe.
+# The sign-in is tried against a server that is played. What needs the tunnel needs SIGN_IN as well (helpers.ps1), and without it
+# the trial says so and ends there.
 # In this folder may lie iogridd.test.exe (daemon: cargo test --no-run -p iogrid-routing --test past_the_vpn).
 # The addresses that it sees are homes: it says "same" or "another" and the country, and hides every address in what it
 # prints. Each line of a check begins with "ok " or "WRONG ", and the last line is ENDED.
@@ -108,8 +111,8 @@ function Looked($lines) {
     foreach ($l in $lines) { $at, $a = $l.Split(' '); if ($a -ne $was) { $all += "$a from $at s"; $was = $a } }
     $all -join ', '
 }
-function OwnTest($what, $name, $not = '^none$') {
-    $out = & (Join-Path $here 'computer.test.exe') '-test.run' $name '-test.skip' $not '-test.v' '-test.timeout' '400s' 2>&1
+function OwnTest($what, $name, $not = '^none$', $file = 'computer.test.exe') {
+    $out = & (Join-Path $here $file) '-test.run' $name '-test.skip' $not '-test.v' '-test.timeout' '400s' 2>&1
     $good = $LASTEXITCODE -eq 0
     Show ($out | Where-Object { "$_" -notmatch '^=== (RUN|PAUSE|CONT)' }) 200
     Check $what $good
@@ -197,7 +200,9 @@ Part 'what needs a tunnel of the test''s own'
 OwnTest 'nobody comes in through the tunnel, and the rest of system_windows_test.go' 'OnWindows' 'InternetSharing'
 AsBefore
 Part 'the tests of the folder, on Windows'
-OwnTest 'they pass' 'Test([^O]|O[^n]|On[^W])' '^TestSecondKey$|^TestTheSocket$/^the_contract$' # these read files of the repository
+OwnTest 'they pass' 'Test([^O]|O[^n]|On[^W])' '^TestSecondKey$|^TestTheRefusalsOfTheRealServer$|^TestOneScriptTakesItAway$|^TestTheSocket$/^the_contract$' # these read files of the repository
+OwnTest 'those of the sign-in' '.' '^none$' 'account.test.exe'
+OwnTest 'those of what Windows seals' '.' '^none$' 'secret.test.exe'
 
 Part 'install'
 $r = RunAs 'visitor' $new 'install' $word
@@ -214,6 +219,45 @@ $r = RunAs 'visitor' "$env:SystemRoot\System32\cmd.exe" "/c type `"$data\state.j
 Check 'another account does not read the number' ($r.code -ne 0)
 AsBefore 'nothing of the network has changed'
 Show (& $vpn places | Select-Object -First 50) 50
+
+Part 'the sign-in, with our server played here'
+$session = "$env:LOCALAPPDATA\ioGrid VPN\session"
+StandIns
+AskAt $played
+Turn $played
+$r = & $vpn on 2>&1; $rc = $LASTEXITCODE; Show $r
+Check 'nobody is signed in: it does not go on, and names the command' ($rc -eq 1 -and "$r" -match 'Sign in first: iogrid-vpn sign-in')
+$r = Typed 'somebody', $email, '000000', '', '123456'; $rc = $LASTEXITCODE; Show $r
+Check 'a wrong address and a wrong code have their sentence' ("$r" -match 'not an email address' -and "$r" -match 'That is not the code')
+Check 'then somebody is signed in, and has 2 GRID' ($rc -eq 0 -and "$r" -match "Signed in as $email" -and "$r" -match '2\.00 GRID')
+for ($i = 0; $i -lt 40 -and (Status).available -ne '2000000000'; $i++) { Start-Sleep -Milliseconds 500 }
+$s = Status; Check 'the service says so too, and has asked our server' ($s.signed_in -and $s.available -eq '2000000000')
+Check 'nobody reads the key, not even with the rights of an administrator' ((Test-Path "$data\state.json") -and -not (Readable "$data\state.json" 'iog_'))
+Check 'nor who it is and the sign-in' ((Test-Path $session) -and -not (Readable $session $email, 'renews-', 'opens-'))
+$r = RunAs 'visitor' "$env:SystemRoot\System32\cmd.exe" "/c type `"$session`"" $word
+Check 'another account does not read that file at all' ($r.code -ne 0)
+$r = Typed; Show $r; Check 'once more: it only says who it is' ($LASTEXITCODE -eq 0 -and "$r" -match "Signed in as $email" -and "$r" -notmatch 'Email: ')
+Check 'the GRID is used up' (Happens 'used-up')
+$r = & $vpn on 2>&1; $rc = $LASTEXITCODE; Show $r
+Check 'it says so, and does not go on' ($rc -eq 1 -and "$r" -match 'Your GRID is used up' -and (Status).signed_in)
+Check 'there is some again, and this computer is signed out on another device' ((Happens 'given') -and (Happens 'signed-out'))
+$r = & $vpn on 2>&1; $rc = $LASTEXITCODE; Show $r
+Check 'it says so, and does not go on with anything else' ($rc -eq 1 -and "$r" -match 'sign' -and -not (Status).signed_in)
+$r = Typed $email, '123456'; Show $r; Check 'signed in again' ($LASTEXITCODE -eq 0 -and (Status).signed_in)
+Restart-Service iogrid-vpn; Check 'the service starts anew: still' ((Until 'off' 20) -and (Status).signed_in)
+$r = & $vpn sign-out 2>&1; Show $r; Check 'signed out' ($LASTEXITCODE -eq 0 -and -not (Status).signed_in -and -not (Test-Path $session))
+AsBefore 'nothing of the network has changed by that'
+
+Part 'the real VPN'
+Turn ''
+if (-not $env:SIGN_IN) {
+    Say 'NOT RUN everything that needs the tunnel: SIGN_IN is not set'
+    Show (& $vpn uninstall --forget 2>&1); Check 'nothing is left' ($LASTEXITCODE -eq 0 -and -not (Service_) -and -not (Test-Path $data))
+    Write-Output 'ENDED'; return
+}
+AskAt $real
+$r = Typed $email, '123456'; $rc = $LASTEXITCODE; Show $r
+Check 'signed in, with the key of a test account' ($rc -eq 0 -and (Status).signed_in)
 
 Part 'on'
 $k = Begin $keeper 'kept.txt' @($own)
@@ -488,6 +532,14 @@ AsBefore
 Part 'the person at the screen'
 if (SignIn 'person' $word) {
     Say 'signed in'
+    # The one before has signed in to the VPN, and this one has not.
+    $r = RunAs 'person' $vpn 'status --json'
+    Check 'nobody uses the GRID of the one before' ($r.code -eq 0 -and -not ("$($r.lines)" | ConvertFrom-Json).signed_in)
+    $r = RunAs 'person' $vpn "on $First"
+    Show $r.lines; Check 'so it does not go on' ($r.code -eq 1 -and "$($r.lines)" -match 'Sign in first')
+    Set-Content "$dir\typed.txt" $email, '123456' -Encoding Ascii
+    $r = RunAs 'person' $vpn "sign-in < $dir\typed.txt"
+    Show $r.lines; Check 'this one signs in' ($r.code -eq 0)
     foreach ($what in 'status', "on $First", 'off') {
         $r = RunAs 'person' $vpn $what
         Show $r.lines; Check "may: $($what.Split(' ')[0])" ($r.code -eq 0)
@@ -535,15 +587,21 @@ for ($began = Get-Date; -not (Test-Path "$PSScriptRoot\knock.stop") -and ((Get-D
 Part 'uninstall while it is on'
 function Number { (Get-Content "$data\state.json" | ConvertFrom-Json).number }
 Show (& $vpn on $First 2>&1); Check 'on' ($LASTEXITCODE -eq 0)
-$was = Number; Copy-Item "$data\service.log" "$dir\service.log"
+Copy-Item "$data\service.log" "$dir\service.log"
 $began = Get-Date; Show (& $vpn uninstall 2>&1); Check 'uninstalled' ($LASTEXITCODE -eq 0); Say "after $(Since $began)"
 Check 'the own address' ((Seen).ip -eq $own)
 AsBefore
 Check 'no card is left' (-not (HasCard))
-Check 'only the number is left' ((@(Get-ChildItem $home_ -Recurse -File | ForEach-Object { $_.Name }) -join ' ') -eq 'state.json')
+Check 'nothing is left of who was signed in, and no number' (-not (Test-Path $data))
 Show (& $new install 2>&1); Start-Sleep 1
-Check 'installed again: the same number, and off' ($was -and (Number) -eq $was -and (State) -eq 'off')
+Check 'installed again: nobody is signed in, and it is off' (-not (Status).signed_in -and (State) -eq 'off')
+$was = Number
 Show (& $new install 2>&1); Check 'installed over it' ($LASTEXITCODE -eq 0 -and (Number) -eq $was)
+PaidMonth
+Show (& $vpn uninstall 2>&1)
+Check 'while a month is paid on it: only the number is left' ((@(Get-ChildItem $home_ -Recurse -File | ForEach-Object { $_.Name }) -join ' ') -eq 'state.json')
+Show (& $new install 2>&1); Start-Sleep 1
+Check 'installed again: the same number, and off' ($was -and (Number) -eq $was -and (Status).state -eq 'off')
 New-Item -ItemType Directory -Force "$dir\copy" | Out-Null; Copy-Item $new "$dir\copy"
 Show (& "$dir\copy\iogrid-vpn.exe" uninstall --forget 2>&1); Check 'uninstalled by a copy that lies alone in another folder, with the number' ($LASTEXITCODE -eq 0)
 Check 'no file is left' (-not (Test-Path $home_)); Show (Get-ChildItem $home_ -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })

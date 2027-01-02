@@ -1,7 +1,8 @@
 # The switch beside the clock, tried on a Windows that is thrown away afterwards, against the live service.
 # It changes the system and uses less than 100 MB of somebody's line at home, so never on a computer that is used.
-# An administrator runs it. Beside this folder lie iogrid-vpn.exe, wintun.dll, iogrid-vpn-app.exe and app.test.exe
-# (go test -c ./app). at-the-screen.ps1 is the person at the screen. The pictures come in lines "PICTURE <name> <base64>".
+# An administrator runs it. Beside this folder lie iogrid-vpn.exe, wintun.dll, iogrid-vpn-app.exe, standin.exe (./test/standin) and
+# app.test.exe (go test -c ./app). The sign-in is tried against a server that is played; what needs the tunnel needs SIGN_IN as well
+# (helpers.ps1). at-the-screen.ps1 is the person at the screen. The pictures come in lines "PICTURE <name> <base64>".
 # Each line of a check begins with "ok " or "WRONG ", and the last line is ENDED. Plain ASCII.
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
@@ -38,7 +39,13 @@ function Way($when) {
 function Log { Say 'the log of the service'; Show (Get-Content "$home_\Data\service.log" | Select-Object -Last 40) }
 Say "LOOK Windows calls this network $($net.NetworkCategory); $([int]((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)) GB; $(Busy)"
 Call 'Private'
-Way 'before anybody sits there'
+StandIns
+if ($env:SIGN_IN) {
+    AskAt $real
+    $r = Typed $email, '123456'; Show $r; Check 'signed in, with the key of a test account' ($LASTEXITCODE -eq 0)
+    Way 'before anybody sits there'
+    & $vpn sign-out 2>&1 | Out-Null
+}
 $word = People
 if (-not (SignIn 'person' $word)) { Write-Output "WRONG nobody could be signed in at the screen: $((& query.exe session 2>&1) -join ' | ')"; Write-Output 'ENDED'; return }
 
@@ -52,7 +59,23 @@ $r = AtScreen 'person' $tests 200
 Show ($r.lines | Where-Object { "$_" -notmatch '^=== (RUN|PAUSE|CONT)' }) 150
 Check 'they pass' ($r.code -eq 0)
 
+Part 'the person signs in, with our server played here'
+AskAt $played
+Turn $played
+Stage 'sign-in' 400
+Turn ''
+if (-not $env:SIGN_IN) {
+    Say 'NOT RUN everything that needs the tunnel: SIGN_IN is not set'
+    Show (& $vpn uninstall --forget 2>&1); Check 'the service is uninstalled' ($LASTEXITCODE -eq 0)
+    Pictures
+    Write-Output 'ENDED'; return
+}
+
 Part 'the person at the screen'
+AskAt $real
+Set-Content "$dir\typed.txt" $email, '123456' -Encoding Ascii
+$r = AtScreen 'person' "`"$vpn`" sign-in < $dir\typed.txt" 60
+Show $r.lines; Check 'signed in by the command: the window knows it below' ($r.code -eq 0)
 Way 'with somebody at the screen'
 Stage 'first' 900
 Log

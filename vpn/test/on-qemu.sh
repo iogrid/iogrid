@@ -12,6 +12,7 @@ shift
 if [ $# = 0 ]; then
   set -- bash test/on-linux.sh
   [ "$which" != debian ] || set -- env NAMES=file "$@"
+  [ -z "${SIGN_IN:-}" ] || set -- env SIGN_IN=/root/trial/sign-in "$@" # test/on-linux.sh says what that is
 fi
 firmware=${QEMU_EFI_AARCH64:-/usr/share/qemu-efi-aarch64/QEMU_EFI.fd}
 host=10.0.2.2 # this machine, as the other one sees it
@@ -45,7 +46,9 @@ mkdir -p build "$work/www"
 CGO_ENABLED=0 GOARCH=arm64 go build -trimpath -ldflags "-X main.version=trial" -o build/iogrid-vpn-arm64 ./cmd/iogrid-vpn
 CGO_ENABLED=0 GOARCH=arm64 go test -c -o build/on-linux-arm64 ./computer
 CGO_ENABLED=0 GOARCH=arm64 go build -o build/open-arm64 test/open.go
-tar -czf "$work/www/trial.tar.gz" build/{iogrid-vpn,on-linux,open}-arm64 test
+CGO_ENABLED=0 GOARCH=arm64 go build -o build/standin-arm64 ./test/standin
+if [ -n "${SIGN_IN:-}" ]; then (umask 077; cp "$SIGN_IN" "$work/sign-in"); fi
+tar -czf "$work/www/trial.tar.gz" build/{iogrid-vpn,on-linux,open,standin}-arm64 test ${SIGN_IN:+-C "$work" sign-in}
 curl -fsSL --retry 3 -o "$work/disk" "$image"
 case ${#sum} in
 64) sha256sum --quiet -c <<<"$sum  $work/disk" ;;

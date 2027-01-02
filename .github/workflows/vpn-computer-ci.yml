@@ -4,9 +4,19 @@ name: vpn-computer-ci
 # menu and the package with it (installer/macos). Only by hand, for somebody who has no machines: ours do the same before a push, and
 # a release does not need it, because installer-ci.yml builds the VPN itself. The trial on a real Mac against the live VPN,
 # vpn/test/on-a-mac.sh, runs on a Mac of ioGrid. That of the container is here, and uses a part of the free amount.
+#
+# The trials on a real Windows run alone, because they use the same test account as the one on a Mac:
+#
+#   gh workflow run vpn-computer-ci.yml --ref <branch> -f what=windows
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      what:
+        description: everything but Windows, or Windows alone
+        type: choice
+        options: [the-rest, windows]
+        default: the-rest
 
 permissions:
   contents: read
@@ -18,6 +28,7 @@ concurrency:
 jobs:
   service:
     name: the service and the switch, for every system
+    if: inputs.what != 'windows'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -50,6 +61,7 @@ jobs:
 
   container:
     name: the container, in Docker and Podman, against the live VPN (${{ matrix.system }})
+    if: inputs.what != 'windows'
     strategy:
       fail-fast: false
       matrix:
@@ -83,6 +95,7 @@ jobs:
 
   mac:
     name: the menu and the package of a Mac
+    if: inputs.what != 'windows'
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
@@ -102,6 +115,7 @@ jobs:
 
   mac-parts:
     name: one app of a Mac grows and goes
+    if: inputs.what != 'windows'
     runs-on: macos-latest
     timeout-minutes: 75
     env:
@@ -131,6 +145,7 @@ jobs:
 
   mac-wrong-packages:
     name: wrong packages on a Mac
+    if: inputs.what != 'windows'
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
@@ -140,3 +155,59 @@ jobs:
           go-version-file: vpn/go.mod
           cache-dependency-path: vpn/go.sum
       - run: installer/test/mac-wrong-packages.sh
+
+  windows-programs:
+    name: what the trials on Windows need
+    if: inputs.what == 'windows'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: vpn/go.mod
+          cache-dependency-path: vpn/go.sum
+      - run: vpn/test/for-windows.sh trial
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-trial
+          path: trial
+          if-no-files-found: error
+          retention-days: 3
+
+  windows:
+    name: Windows, ${{ matrix.trial }}
+    needs: windows-programs
+    runs-on: windows-2025
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 1 # one test account
+      matrix:
+        trial: [on-windows, switch-on-windows, msi-on-windows]
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-trial
+          path: trial
+      # Our server for the sign-in is played there. With the test account the real VPN goes on too; without it the trial says
+      # what it has not tried.
+      - name: The trial
+        shell: powershell
+        env:
+          LINE: ${{ secrets.MAC_TRIAL_SIGN_IN }}
+        run: |
+          if ($env:LINE) { $env:SIGN_IN = "$env:RUNNER_TEMP\sign-in"; [IO.File]::WriteAllText($env:SIGN_IN, $env:LINE) }
+          Remove-Item Env:LINE -ErrorAction SilentlyContinue
+          & .\trial\test\${{ matrix.trial }}.ps1 | Where-Object { "$_" -notlike 'PICTURE *' } | Tee-Object -Variable said
+          $wrong = @($said | Where-Object { "$_" -like 'WRONG *' })
+          "$($wrong.Count) wrong"; $wrong
+          if ($wrong.Count -or "$($said | Select-Object -Last 1)" -ne 'ENDED') { exit 1 }
+          exit 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: pictures-${{ matrix.trial }}
+          path: C:\Windows\Temp\iogrid-vpn-trial\pictures
+          if-no-files-found: ignore
+          retention-days: 14

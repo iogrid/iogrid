@@ -106,6 +106,7 @@ function Part_($id, $h = (Panel_)) { # of the page, by its id
     try { (Of $h).FindFirst([Windows.Automation.TreeScope]::Descendants, $c) } catch { }
 }
 function Title { $e = Part_ 'title'; if ($e) { $e.Current.Name } }
+function Reads($words) { [bool](All (Of (Panel_)) | Where-Object { $_.Current.Name -like $words -and -not $_.Current.IsOffscreen } | Select-Object -First 1) } # anywhere on the page
 function Press($e, [bool]$isRight = $false) {
     if (-not $e) { return $false }
     $r = $e.Current.BoundingRectangle
@@ -193,6 +194,59 @@ function App_ { @(Get-Process iogrid-vpn-app -ErrorAction SilentlyContinue | Whe
 
 New-Item -ItemType Directory -Force $pictures | Out-Null
 switch ($Stage) {
+    'sign-in' { # our server is played, and the service asks it too
+        $played, $session = $env:IOGRID_VPN_SERVER, "$env:LOCALAPPDATA\ioGrid VPN\session"
+        function Enter_ { # the address, and then the code
+            Press (Within 10 { Part_ 'email' }) | Out-Null
+            Keys '^a'; Keys "$email{ENTER}"
+            if (-not (Within 20 { (Title) -eq 'Enter the code' })) { Note "LOOK its title is '$(Title)'"; return $false }
+            Keys '123456'
+            [bool](Within 30 { (Title) -eq 'Where to?' })
+        }
+        Check 'the desktop is there' ([bool](Within 150 { Window_ 'Shell_TrayWnd' }))
+        Check 'it is the played server that is asked' ($played -and (Happens 'given'))
+        Start-Process $app
+        Check 'nobody is signed in: the window asks for the email' ([bool](Within 90 { (Title) -eq 'Sign in' -and (Part_ 'email') }))
+        Start-Sleep 4; PictureOf 'sign-in-email' (Panel_)
+        Press (Part_ 'email') | Out-Null
+        Keys 'somebody{ENTER}'
+        Check 'that is no address: it says so' ([bool](Within 10 { Reads 'That is not an email address.' }))
+        Keys '^a'; Keys "$email{ENTER}"
+        Check 'it asks for the code' ([bool](Within 20 { (Title) -eq 'Enter the code' }))
+        [Windows.Forms.SendKeys]::SendWait('%{F4}'); Start-Sleep 2; Start-Process $app
+        Check 'the window was closed meanwhile: it still does' ([bool](Within 40 { (Title) -eq 'Enter the code' }))
+        Press (Within 10 { Part_ 'digits' }) | Out-Null
+        Keys '000000'
+        Check 'a wrong code: it says so' ([bool](Within 10 { Reads 'That is not the code.*' }))
+        PictureOf 'sign-in-wrong-code' (Panel_)
+        Keys '^a'; Keys '123456'
+        Check 'then the switch is there' ([bool](Within 30 { (Title) -eq 'Where to?' }))
+        Check 'and the 2 GRID' ([bool](Within 10 { Reads '*2 GRID*' }))
+        PictureOf 'signed-in' (Panel_)
+        $s = Status; Check 'the service has its key' ($s.signed_in -and $s.device)
+        Check 'nobody reads the sign-in' (-not (Readable $session $email, 'renews-', 'opens-'))
+
+        Check 'the GRID is used up' (Happens 'used-up')
+        Press (Part_ 'switch') | Out-Null
+        Check 'it says so' ([bool](Within 40 { (Title) -eq 'Your GRID is used up' }))
+        PictureOf 'used-up' (Panel_)
+        Check 'there is some again, and this computer is signed out on another device' ((Happens 'given') -and (Happens 'signed-out'))
+        Press (Part_ 'switch') | Out-Null
+        Check 'it asks for the email again' ([bool](Within 40 { (Title) -eq 'Sign in' }))
+        Check 'and says why' ([bool](Within 5 { Reads '*This computer was signed out*' }))
+        PictureOf 'signed-out' (Panel_)
+
+        Check 'signed in again' (Enter_)
+        Press (Within 10 { Part_ 'to-account' }) | Out-Null
+        Check 'the account says who it is' ([bool](Within 10 { Reads "*$email*" }))
+        PictureOf 'account' (Panel_)
+        Press (Within 5 { Part_ 'leave' }) | Out-Null
+        Press (Within 5 { Part_ 'leave-yes' }) | Out-Null
+        Check 'signed out: it asks for the email' ([bool](Within 30 { (Title) -eq 'Sign in' }))
+        Check 'and nothing of the sign-in is left' (-not (Status).signed_in -and -not (Test-Path $session))
+        & $app end | Out-Null
+        Check 'the window ends' ([bool](Within 20 { (App_).Count -eq 0 }))
+    }
     'first' {
         Check 'the desktop is there' ([bool](Within 150 { Window_ 'Shell_TrayWnd' }))
         Say "LOOK the sizes of this screen: $([Hand]::Size(1920, 1080))"
@@ -394,13 +448,13 @@ switch ($Stage) {
         PictureOf 'msi-done' (Page_)
         Check 'the VPN is off' ((State) -eq 'off')
         Button 'Finish' | Out-Null
-        Check '"Finish" opens the panel' ([bool](Within 60 { (Title) -eq 'Where to?' }))
+        Check '"Finish" opens the panel, where one signs in' ([bool](Within 60 { (Title) -eq 'Sign in' }))
         Check 'one program has the sign and the panel' ((App_).Count -eq 1)
         Start-Sleep 3; PictureOf 'msi-panel' (Panel_)
         $known = Within 30 { Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue | Where-Object { $_.GetValue('ExecutablePath') -like '*iogrid-vpn-app.exe' } }
         Check 'Windows knows the sign' ([bool]$known)
     }
-    'msi-update' { # with the panel open and the VPN on
+    'msi-update' { # with the panel open, and the VPN on where there is a test account
         Check 'the panel is open before' ([bool](Panel_))
         $before = (App_).Id
         Open_
@@ -414,20 +468,20 @@ switch ($Stage) {
         Start-Sleep 5
         Check 'without the tick the panel stays closed' (-not (Panel_) -and (App_).Count -eq 1)
     }
-    'msi-away' { # with the panel open and the VPN on
+    'msi-away' { # with the panel open, and the VPN on where there is a test account
+        $was = State
         Start-Process $app
         Check 'the panel is open before' ([bool](Within 60 { Title }))
         Open_
         Check 'the package knows that it is there' (Page 'ioGrid VPN is on this computer' 60)
         Button 'Repair' | Out-Null
-        Check '"Repair" repairs it, and the VPN goes on' ((Page 'is repaired' 120) -and (Until 'on' 60) -and (App_).Count -eq 1)
+        Check "`"Repair`" repairs it, and the VPN is $was as before" ((Page 'is repaired' 120) -and (Until $was 60) -and (App_).Count -eq 1)
         Button 'Finish' | Out-Null
         Start-Process $app
         Check 'the panel is open again' ([bool](Within 60 { Title }))
         Open_
         Page 'ioGrid VPN is on this computer' 60 | Out-Null
         Say "its words: $(Words)"
-        Press (Within 10 { Seen_ | Where-Object { $_.Current.Name -like 'Also forget*' } | Select-Object -First 1 }) | Out-Null
         PictureOf 'msi-there' (Page_)
         $began = Get-Date
         Button 'Remove' | Out-Null

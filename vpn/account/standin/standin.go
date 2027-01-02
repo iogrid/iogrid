@@ -32,11 +32,20 @@ type Server struct {
 	Devices map[string]string
 	// Names are what the devices are called.
 	Names map[string]string
+	// Real, when it is there, is the device that everybody gets and nobody ends: its key is good at our real server.
+	Real Device
 
 	mails  map[string]string // the address by the secret of the program that has asked
 	opens  map[string]bool
 	renews map[string]bool // once each
 	n      int
+}
+
+// Device is one of an account, as the line with which the service hears of it ("do":"sign-in").
+type Device struct {
+	ID       string `json:"device"`
+	Customer string `json:"customer"`
+	Key      string `json:"key"`
 }
 
 // Customer is the account of everybody.
@@ -85,7 +94,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) answer(r *http.Request, what string) (status int, answer any) {
-	var asks struct{ Email, Browser, Code, Refresh_token, Name string } //nolint:revive // as it stands in the question
+	var asks struct{ Email, Browser, Code, Refresh_token, Name, API_key string } //nolint:revive // as it stands in the question
 	_ = json.NewDecoder(r.Body).Decode(&asks)
 	switch what {
 	case "POST /v1/auth/code":
@@ -106,8 +115,19 @@ func (s *Server) answer(r *http.Request, what string) (status int, answer any) {
 	case "POST /v1/auth/sign-out":
 		delete(s.renews, asks.Refresh_token)
 		return http.StatusNoContent, nil
-	}
-	if strings.HasPrefix(what, "GET /v1/vpn/customers/"+Customer+"/plan") {
+	// What the service asks with the key of the device. Nobody is there who would let anything through.
+	case "GET /v1/vpn/regions":
+		return http.StatusOK, map[string]any{"regions": []any{map[string]any{"region": "gb-london", "healthy_providers": 1}}}
+	case "POST /v1/vpn/sessions/mobile":
+		switch purse := map[string]string{"available": s.Available, "price_per_gb": "1000000000"}; {
+		case !s.knows(asks.API_key):
+			return http.StatusUnauthorized, nil
+		case s.Available == "0":
+			return http.StatusPaymentRequired, map[string]any{"code": "balance_empty", "balance": purse}
+		default:
+			return http.StatusServiceUnavailable, map[string]any{"code": "no_provider", "balance": purse}
+		}
+	case "GET /v1/vpn/customers/" + Customer + "/plan":
 		if !s.knows(r.Header.Get("X-API-Key")) {
 			return http.StatusUnauthorized, nil
 		}
@@ -132,15 +152,20 @@ func (s *Server) answer(r *http.Request, what string) (status int, answer any) {
 		return http.StatusOK, map[string]any{"devices": list}
 	case what == "POST "+all:
 		s.n++
-		id, key := fmt.Sprintf("0b9c0000-0000-4000-8000-%012d", s.n), fmt.Sprintf("iog_stand_in_%020d", s.n)
-		s.Devices[id], s.Names[id] = key, asks.Name
-		return http.StatusCreated, map[string]string{"id": id, "name": asks.Name, "created_at": "2027-01-01T10:00:00Z", "key": key, "customer_id": Customer}
+		d := Device{fmt.Sprintf("0b9c0000-0000-4000-8000-%012d", s.n), Customer, fmt.Sprintf("iog_stand_in_%020d", s.n)}
+		if s.Real.Key != "" {
+			d = s.Real
+		}
+		s.Devices[d.ID], s.Names[d.ID] = d.Key, asks.Name
+		return http.StatusCreated, map[string]string{"id": d.ID, "name": asks.Name, "created_at": "2027-01-01T10:00:00Z", "key": d.Key, "customer_id": d.Customer}
 	case strings.HasPrefix(what, "DELETE "+all+"/"):
 		id := strings.TrimPrefix(r.URL.Path, all+"/")
 		if _, isThere := s.Devices[id]; !isThere {
 			return http.StatusNotFound, nil
 		}
-		delete(s.Devices, id)
+		if id != s.Real.ID {
+			delete(s.Devices, id)
+		}
 		return http.StatusNoContent, nil
 	}
 	return http.StatusNotFound, nil

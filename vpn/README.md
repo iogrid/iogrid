@@ -284,7 +284,13 @@ bash test/on-qemu.sh debian                                                 # wi
 bash test/on-qemu.sh alma-9 build/on-linux-arm64 -test.v -test.run OnLinux  # only the tests in a network of their own
 ```
 
-[`test/on-windows.ps1`](./test/on-windows.ps1) does it on a Windows that is thrown away afterwards, as administrator. [`test/switch-on-windows.ps1`](./test/switch-on-windows.ps1) does it for the switch and [`test/msi-on-windows.ps1`](./test/msi-on-windows.ps1) for the package, both with the mouse of a person at the screen, and with pictures.
+Both need `SIGN_IN` for the VPN itself, as the trials on Windows below.
+
+[`test/on-windows.ps1`](./test/on-windows.ps1) does it on a Windows that is thrown away afterwards, as administrator. [`test/switch-on-windows.ps1`](./test/switch-on-windows.ps1) does it for the switch and [`test/msi-on-windows.ps1`](./test/msi-on-windows.ps1) for the package, both with the mouse of a person at the screen, and with pictures. [`test/for-windows.sh`](./test/for-windows.sh) fills a folder with all that they need. The sign-in is tried against our server as [`test/standin`](./test/standin) plays it; the VPN itself goes on where `SIGN_IN` is a file with the sign-in line of a test account of ours ([`test/helpers.ps1`](./test/helpers.ps1)), and without it they say what they have not tried. All three at GitHub:
+
+```
+gh workflow run vpn-computer-ci.yml --ref <branch> -f what=windows
+```
 
 [`app/walk.mjs`](./app/walk.mjs) goes through the panel in Chromium: every state, light and dark, with the keys alone, with what axe finds, and with a hostile website in the same browser. [`app/stranger.mjs`](./app/stranger.mjs) lets somebody else take the port, also in the middle of a sign-in. Our server is played ([`account/standin`](./account/standin)). In a folder with `npm install playwright @axe-core/playwright` and a copy of the two:
 
