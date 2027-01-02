@@ -169,7 +169,7 @@ func (m monthRoutes) read(w http.ResponseWriter, r *http.Request) (in monthReque
 	if errors.Is(err, errNetworkStopped) {
 		// A paid month would have been let in from there, so the trouble is the code.
 		if errors.Is(unpaid, errNotPaid) {
-			respondError(w, http.StatusNotFound, unpaid.Error())
+			respondError(w, http.StatusNotFound, "this month is not paid")
 			return in, customer, false
 		}
 		err = unpaid

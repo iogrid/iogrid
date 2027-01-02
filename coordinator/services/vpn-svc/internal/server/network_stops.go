@@ -29,7 +29,9 @@ type NetworkStops interface {
 
 // errNetworkStopped is an answer of 403: an app that does not know its code says that ioGrid does not answer, and with 429
 // it would say that the free share is used up.
-var errNetworkStopped = errors.New("no new free share is open from your network: a number from before goes on, and a paid month works here")
+var errNetworkStopped = errors.New(networkStopped)
+
+const networkStopped = "no new free share is open from your network: a number from before goes on, and a paid month works here"
 
 // CodeNetworkStopped is what the apps know that answer by.
 const CodeNetworkStopped = "network_stopped"
