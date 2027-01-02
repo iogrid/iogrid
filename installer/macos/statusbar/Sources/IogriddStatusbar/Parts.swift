@@ -8,12 +8,14 @@ struct Part: Identifiable, Equatable {
     var isThere = true, isOn = false
     /// Somebody can use it today.
     var isOpen = true
-    /// What the person agrees to, a sentence each.
+    /// What the person agrees to, a sentence each. Empty while ioGrid does not know it, as before its first download.
     var means: [String] = []
     /// Why it cannot be switched on here, or what comes first.
     var cannot = ""
     /// How it is, when there is something to say.
     var words = ""
+    /// It is on and does not run.
+    var isBroken = false
     /// What comes over the network, and what it takes on the disk.
     var download: Int64 = 0, disk: Int64 = 0
 
@@ -39,7 +41,8 @@ extension Part {
         func text(_ name: String) -> String { fields[name] as? String ?? "" }
         func bytes(_ name: String) -> Int64 { max(0, (fields[name] as? NSNumber)?.int64Value ?? 0) }
         self.init(id: id, isThere: fields["there"] as? Bool ?? false, isOn: fields["on"] as? Bool ?? false, isOpen: fields["open"] as? Bool ?? false,
-                  means: fields["means"] as? [String] ?? [], cannot: text("cannot"), words: text("words"), download: bytes("download_bytes"), disk: bytes("disk_bytes"))
+                  means: fields["means"] as? [String] ?? [], cannot: text("cannot"), words: text("words"), isBroken: text("state") == "broken",
+                  download: bytes("download_bytes"), disk: bytes("disk_bytes"))
     }
 }
 
@@ -52,8 +55,8 @@ func sizeText(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCoun
 struct Helper {
     enum Answer {
         case said([String: Any])
-        /// A code of the contract, or `cancelled`.
-        case refused(String)
+        /// A code of the contract, or `cancelled`, and sometimes a sentence that says more.
+        case refused(_ code: String, words: String = "")
     }
 
     /// The person has closed the password question.
@@ -97,7 +100,7 @@ struct Helper {
         it.waitUntilExit()
         if text.contains("(-128)") { return .refused(cancelled) }
         let fields = object(text)
-        if let code = fields["error"] as? String, !code.isEmpty { return .refused(code) }
+        if let code = fields["error"] as? String, !code.isEmpty { return .refused(code, words: fields["words"] as? String ?? "") }
         return it.terminationStatus == 0 ? .said(fields) : .refused("broken")
     }
 
@@ -139,13 +142,15 @@ final class Parts: ObservableObject {
     @Published private(set) var work: Work?
     /// The part that is being switched on or off here.
     @Published private(set) var busy: String
-    /// Why the last order for a part was not carried out.
+    /// Why the last order for a part was not carried out, in a sentence.
     @Published private(set) var refused: [String: String]
     /// The person reads first what this one means.
     @Published var asked: Part?
 
     /// The program that does the work is on this Mac, and how much it is if not.
     private(set) var hasWhole = true
+    /// It starts, and does not answer yet.
+    private var isAwaited = false
     private var wholeBytes: Int64 = 0
     /// That program works for an account.
     private var hasOwner = false
@@ -173,6 +178,7 @@ final class Parts: ObservableObject {
         guard case .said(let fields) = await helper.run(["parts"]), let list = fields["parts"] as? [[String: Any]] else { return }
         let whole = fields["whole"] as? [String: Any] ?? [:]
         hasWhole = whole["there"] as? Bool ?? true
+        isAwaited = whole["awaited"] as? Bool ?? false
         wholeBytes = (whole["download_bytes"] as? NSNumber)?.int64Value ?? 0
         hasOwner = !(fields["account"] as? String ?? "").isEmpty
         let now = list.compactMap(Part.init)
@@ -184,7 +190,10 @@ final class Parts: ObservableObject {
         let new = isGoing ? Work(part: part, step: step, done: number("done"), of: number("of")) : nil
         if new != work { work = new }
         // It has failed after the order for it was taken.
-        if !error.isEmpty, !part.isEmpty, busy.isEmpty, refused[part] != error { refused[part] = error }
+        if !error.isEmpty, !part.isEmpty, busy.isEmpty {
+            let why = Self.words(error, doing["words"] as? String ?? "")
+            if refused[part] != why { refused[part] = why }
+        }
     }
 
     func ask(_ part: Part) {
@@ -192,7 +201,17 @@ final class Parts: ObservableObject {
         asked = part
     }
 
-    /// The person has read what it means, and agreed.
+    /// How a part is, as soon as ioGrid can say what it means here.
+    private func known(_ part: Part) async -> Part? {
+        for _ in 0..<60 {
+            if !isAwaited, let now = all.first(where: { $0.id == part.id }), !now.means.isEmpty { return now }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            await look()
+        }
+        return nil
+    }
+
+    /// The person has read what stands in `part`, and agreed to that. When there is more to read, it asks again.
     func switchOn(_ part: Part, for account: Account) async {
         asked = nil
         guard busy.isEmpty else { return }
@@ -203,9 +222,14 @@ final class Parts: ObservableObject {
             why = await order(["parts", "add"], prompt: "ioGrid adds “\(part.name)”.")
             await look()
         }
+        if why.isEmpty {
+            guard let now = await known(part) else { return refused[part.id] = Self.words("broken") }
+            guard now.cannot.isEmpty else { return }
+            guard now.means == part.means else { return asked = now }
+        }
         // Another account may have had this Mac, and its name here is cut short. So each sign-in joins it anew.
         if why.isEmpty, !hasOwner || !account.hasJoined {
-            if let permission = await account.permission() { why = await order(["parts", "join"], input: permission) } else { why = "offline" }
+            if let permission = await account.permission() { why = await order(["parts", "join"], input: permission) } else { why = Self.words("offline") }
             if why.isEmpty { account.join() }
         }
         if why.isEmpty { why = await order(["parts", "on", part.id, "--agreed"]) }
@@ -228,12 +252,14 @@ final class Parts: ObservableObject {
         return !isSharing
     }
 
+    /// Empty: it is done. Else `cancelled`, or why it is not, in a sentence.
     private func order(_ words: [String], input: String = "", prompt: String? = nil) async -> String {
-        if case .refused(let code) = await helper.run(words, input: input, prompt: prompt) { return code }
-        return ""
+        guard case .refused(let code, let more) = await helper.run(words, input: input, prompt: prompt) else { return "" }
+        return code == Helper.cancelled ? code : Self.words(code, more)
     }
 
-    static func words(_ code: String) -> String {
+    static func words(_ code: String, _ more: String = "") -> String {
+        if !more.isEmpty { return more }
         switch code {
         case "coming": return "Not open yet."
         case "offline": return "No answer. Look at your network, then try again."

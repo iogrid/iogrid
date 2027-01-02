@@ -252,20 +252,23 @@ func parts(_ words: [String]) -> Never {
                 keep()
             }
         }
+        // After it has come, the whole ioGrid needs a moment until it answers.
+        let isAwaited = Date().timeIntervalSince1970 - (it["added"] as? Double ?? 0) < 1
         let there = names("there"), on = names("on"), open = names("open")
         let all = ["internet", "models", "programs", "iphone", "android", "tomorrow"].map { (id: String) -> [String: Any] in
             let isThere = isWhole && (sizes[id] == nil || there.contains(id)), size = sizes[id] ?? 0
             let cannot = id == "programs" && !on.contains("models") ? "Switch on AI models first." : ""
-            return ["id": id, "there": isThere, "on": on.contains(id), "open": open.contains(id), "means": ["\(id) means this.", "And that."], "cannot": cannot, "words": "",
-                    "download_bytes": size, "disk_bytes": size]
+            let means = isWhole && !isAwaited ? ["\(id) means this.", "And that."] : []
+            return ["id": id, "there": isThere, "on": on.contains(id), "open": open.contains(id), "state": on.contains(id) ? "on" : "off", "means": means, "cannot": cannot,
+                    "words": "", "download_bytes": size, "disk_bytes": size]
         }
-        let whole: [String: Any] = ["there": isWhole, "download_bytes": 15_000_000]
+        let whole: [String: Any] = ["there": isWhole, "awaited": isAwaited, "download_bytes": 15_000_000]
         say(["parts": all, "whole": whole, "account": it["account"] as? String ?? "", "work": work])
     case "add":
         (it["fetches"], it["since"]) = ("", Date().timeIntervalSince1970)
         keep()
         usleep(UInt32(takes * 1_000_000))
-        (it["fetches"], it["whole"]) = (nil, true)
+        (it["fetches"], it["whole"], it["added"]) = (nil, true, Date().timeIntervalSince1970)
         keep()
         say([:])
     case "join":

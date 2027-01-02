@@ -62,10 +62,10 @@ private struct PartRow: View {
                 if let work = parts.progress(of: part) {
                     ProgressView(value: work.share) { EmptyView() }.progressViewStyle(.linear).accessibilityLabel("Progress")
                     line(work.words, look.soft).monospacedDigit()
-                } else if let code = parts.refused[part.id] {
-                    line(Parts.words(code), look.trouble)
+                } else if let why = parts.refused[part.id] {
+                    line(why, look.trouble)
                 } else {
-                    line(part.isOn && !part.words.isEmpty ? part.words : !part.isOn && !part.cannot.isEmpty ? part.cannot : part.about, look.soft)
+                    line(part.isOn && !part.words.isEmpty ? part.words : !part.isOn && !part.cannot.isEmpty ? part.cannot : part.about, part.isBroken ? look.trouble : look.soft)
                 }
             }
             Spacer(minLength: 12)
@@ -109,7 +109,7 @@ struct Agreement: View {
             HStack {
                 Spacer()
                 Button("Cancel", action: no).keyboardShortcut(.cancelAction)
-                Button(part.means.isEmpty ? "Switch on" : "Agree and switch on", action: yes).keyboardShortcut(.defaultAction)
+                Button(part.means.isEmpty ? "Continue" : "Agree and switch on", action: yes).keyboardShortcut(.defaultAction)
             }
         }
         .padding(22)

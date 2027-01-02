@@ -43,6 +43,7 @@ final class PartsTests: Trial {
         return account
     }
 
+    @MainActor
     private func part(_ id: String, in parts: Parts) throws -> Part { try XCTUnwrap(parts.all.first { $0.id == id }) }
 
     // MARK: what is there
@@ -68,7 +69,8 @@ final class PartsTests: Trial {
 
     // MARK: on and off
 
-    /// On a Mac with the VPN alone: it comes over the network, joins the account and goes on, and nobody opens a browser.
+    /// On a Mac with the VPN alone: ioGrid comes over the network, then the person reads what the part means, and it goes
+    /// on. Nobody opens a browser.
     @MainActor
     func testOnForTheFirstTime() throws {
         let parts = Parts(helper: try begin(["open": ["internet", "iphone"]])), account = try person()
@@ -86,6 +88,13 @@ final class PartsTests: Trial {
         let looks = Task { while !Task.isCancelled { await parts.look(); try? await Task.sleep(nanoseconds: 200_000_000) } }
         defer { looks.cancel() }
         done { await parts.switchOn(iphone, for: account) }
+        XCTAssertEqual(iphone.means, [])
+        XCTAssertNil(kept()["on"], "nobody agrees to what he has not read")
+        XCTAssertNil(kept()["joins"])
+        XCTAssertEqual(parts.busy, "")
+        let read = try XCTUnwrap(parts.asked)
+        XCTAssertEqual(read.means, ["iphone means this.", "And that."])
+        done { await parts.switchOn(read, for: account) }
         XCTAssertNil(parts.asked)
         XCTAssertEqual(parts.refused, [:])
         XCTAssertEqual(try part("iphone", in: parts).isOn, true)
@@ -119,26 +128,28 @@ final class PartsTests: Trial {
     func testWhatDoesNotGoOn() throws {
         let parts = Parts(helper: try begin(["open": ["internet"], "refuse": ["add": "no_room"]])), account = try person()
         done { await parts.look() }
-        let internet = try part("internet", in: parts)
         func on() -> String? {
-            done { await parts.switchOn(internet, for: account) }
+            done {
+                await parts.look()
+                await parts.switchOn(try! self.part("internet", in: parts), for: account)
+            }
             return parts.refused["internet"]
         }
-        XCTAssertEqual(on(), "no_room")
+        XCTAssertEqual(on(), "There is not enough free space.")
         XCTAssertFalse(parts.isSharing)
         XCTAssertEqual(parts.busy, "")
         XCTAssertNil(kept()["joins"])
         try write(["refuse": ["join": "offline"], "whole": true])
-        XCTAssertEqual(on(), "offline")
+        XCTAssertEqual(on(), "No answer. Look at your network, then try again.")
         try write(["refuse": ["on": "not_allowed"]])
-        XCTAssertEqual(on(), "not_allowed")
+        XCTAssertEqual(on(), "Only an administrator of this Mac can do that.")
         try write(["refuse": ["off": "broken"]])
         XCTAssertNil(on())
         var isOff = true
         done { isOff = await parts.switchAllOff() }
         XCTAssertFalse(isOff, "it is still on, and nobody says otherwise")
-        XCTAssertEqual(parts.refused["internet"], "broken")
-        parts.ask(internet)
+        XCTAssertEqual(parts.refused["internet"], "That did not work. Try again.")
+        parts.ask(try part("internet", in: parts))
         XCTAssertEqual(parts.refused, [:])
     }
 
@@ -158,11 +169,12 @@ final class PartsTests: Trial {
         func say(_ script: String) -> String {
             let helper = Helper(program: "", asRoot: { _, _, _ in ["/usr/bin/osascript", "-e", script] })
             var heard = ""
-            done { if case .refused(let code) = await helper.run(["parts", "add"], prompt: "") { heard = code } else { heard = "done" } }
+            done { if case .refused(let code, let words) = await helper.run(["parts", "add"], prompt: "") { heard = words.isEmpty ? code : words } else { heard = "done" } }
             return heard
         }
         XCTAssertEqual(say("do shell script \"echo '{\\\"error\\\":\\\"no_room\\\"}' >&2; exit 1\""), "no_room")
         XCTAssertEqual(say("do shell script \"echo '{\\\"error\\\":\\\"busy\\\"}'; exit 1\""), "busy")
+        XCTAssertEqual(say("do shell script \"echo '{\\\"error\\\":\\\"no_room\\\",\\\"words\\\":\\\"16 GB are missing.\\\"}' >&2; exit 1\""), "16 GB are missing.")
         XCTAssertEqual(say("error number -128"), Helper.cancelled)
         XCTAssertEqual(say("do shell script \"exit 3\""), "broken")
         XCTAssertEqual(say("do shell script \"echo '{\\\"step\\\":\\\"fetch\\\"}'; echo '{}'\""), "done")
@@ -277,7 +289,7 @@ final class PartsTests: Trial {
         let scenes: [(String, Parts)] = [
             ("mac", Parts(helper: nobody, all: [internet, models, programs, iphone])),
             ("mac-adding", Parts(helper: nobody, all: [internet, models, programs, iphone], work: Parts.Work(part: "", step: "fetch", done: 9_300_000, of: 15_000_000), busy: "iphone")),
-            ("mac-refused", Parts(helper: nobody, all: [internet, models, programs, iphone], refused: ["iphone": "no_room"])),
+            ("mac-refused", Parts(helper: nobody, all: [internet, models, programs, iphone], refused: ["iphone": Parts.words("no_room")])),
         ]
         let items = [Removal.Item(id: "iphone", name: "Downloads for iPhone apps", bytes: 91_000_000_000), Removal.Item(id: "models", name: "AI models", bytes: 5_200_000_000),
                      Removal.Item(id: "settings", name: "Settings", bytes: 4096)]

@@ -68,9 +68,9 @@ final class Removal: ObservableObject {
         defer { isWorking = false }
         let more = stays.isEmpty ? ["--forget"] : ["--keep", stays.map(\.id).sorted().joined(separator: ",")]
         switch await helper.run(["parts", "remove"] + more, prompt: "ioGrid takes itself off this Mac.") {
-        case .refused(Helper.cancelled): break
-        case .refused("not_allowed"): wrong = Parts.words("not_allowed")
-        case .refused: wrong = "That did not work, and ioGrid is still here. Try again."
+        case .refused(Helper.cancelled, _): break
+        case .refused("broken", ""): wrong = "That did not work, and ioGrid is still here. Try again."
+        case .refused(let code, let words): wrong = Parts.words(code, words)
         case .said:
             // The key of this Mac ends at our server too. Without the network it stays in the list of devices.
             await account.leave()
