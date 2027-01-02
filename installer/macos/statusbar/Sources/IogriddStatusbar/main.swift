@@ -203,6 +203,13 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         try? it.run()
     }
 
+    /// The uninstall has deleted them, and this app has written them again since, because it was still running.
+    static func forgetSettings(of name: String) {
+        UserDefaults.standard.removePersistentDomain(forName: name)
+        CFPreferencesAppSynchronize(name as CFString)
+        try? FileManager.default.removeItem(at: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences/\(name).plist"))
+    }
+
     @objc private func quitAll(_ sender: Any?) {
         panel.close()
         NSApp.terminate(nil)
@@ -211,6 +218,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
     /// The end of this app is the end of the whole ioGrid: nobody could switch it off without the sign.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if window.isGone {
+            Self.forgetSettings(of: Bundle.main.bundleIdentifier ?? "org.iogrid.statusbar")
             forgetJob()
             return .terminateNow
         }

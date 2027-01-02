@@ -65,7 +65,7 @@ type pack struct {
 }
 
 var theVPN = pack{packageName, mostPackage, needed, payload, nextOne, nextApp, "io.iogrid.vpn",
-	func(answer string, want release) bool { return strings.TrimSpace(answer) == want.String() }, nil, nil}
+	func(answer string, want release) bool { return strings.TrimSpace(answer) == want.String() }, readsTicket, nil}
 
 // updates gets the next version of this program ready; handover.go gives the service to it (docs/adr/0035).
 type updates struct {

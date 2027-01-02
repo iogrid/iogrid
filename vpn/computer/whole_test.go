@@ -175,6 +175,12 @@ func TestTheTicketInThePackageCounts(t *testing.T) {
 	if _, err := w.Fetch(t.Context(), func(float64) {}); err != nil {
 		t.Error(err)
 	}
+	// The next version of the VPN too, though what spctl answers is not what counts there.
+	s.put(t, "kit/accepted", "3")
+	s.offer("0.1.23", says("0.1.23"))
+	if n, err := s.look(t.Context(), number3("0.1.22")); err != nil || n == nil {
+		t.Error(n, err)
+	}
 }
 
 // Without a yes of macOS nothing is even unpacked.

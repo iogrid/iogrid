@@ -89,6 +89,13 @@ func isAccepted(ctx context.Context, u *updates, file string) error {
 	return nil
 }
 
+// readsTicket asks the same for the sake of the ticket alone. What counts for the package of the VPN is what pkgutil says next, as
+// it always was.
+func readsTicket(ctx context.Context, u *updates, file string) error {
+	hear(ctx, u.tool(spctl), "--assess", "--type", "install", file)
+	return nil
+}
+
 // hasOurPapers: these names are what macOS installs the parts of it under. The one that we publish is without the VPN, and
 // one with it (installer/macos/Makefile) is ours too.
 func hasOurPapers(folder string, want release) error {

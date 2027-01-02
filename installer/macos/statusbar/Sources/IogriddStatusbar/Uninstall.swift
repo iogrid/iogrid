@@ -20,6 +20,8 @@ final class Removal: ObservableObject {
     @Published var kept: Set<String>
     @Published private(set) var isWorking: Bool
     @Published private(set) var wrong: String
+    /// What is done, but for this: only the person can take it away.
+    @Published private(set) var rest = ""
 
     /// What goes each time: the app and its programs.
     private var always: Int64
@@ -81,7 +83,8 @@ final class Removal: ObservableObject {
         case .refused(Helper.cancelled, _): break
         case .refused("broken", ""): wrong = "That did not work, and ioGrid is still here. Try again."
         case .refused(let code, let words): wrong = Parts.words(code, words)
-        case .said:
+        case .said(let fields):
+            rest = fields["words"] as? String ?? ""
             // The key of this Mac ends at our server too. Without the network it stays in the list of devices.
             await account.leave()
             step = .done
@@ -143,7 +146,7 @@ struct Wizard: View {
                                 if isKept { removal.kept.insert(item.id) } else { removal.kept.remove(item.id) }
                             }))
                             Spacer()
-                            Text(sizeText(item.bytes)).foregroundStyle(look.soft).monospacedDigit()
+                            Text(item.bytes > 0 ? sizeText(item.bytes) : "").foregroundStyle(look.soft).monospacedDigit()
                         }
                     }
                 }
@@ -189,6 +192,7 @@ struct Wizard: View {
             Image(systemName: "checkmark.circle.fill").font(.system(size: 52)).foregroundStyle(look.sun).accessibilityHidden(true)
             title("ioGrid is uninstalled")
             if !removal.stays.isEmpty { Text("Kept: \(removal.stays.map(\.name).joined(separator: ", "))").foregroundStyle(look.soft).multilineTextAlignment(.center) }
+            if !removal.rest.isEmpty { Text(removal.rest).font(.system(size: 12)).foregroundStyle(look.soft).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
         }
     }
 

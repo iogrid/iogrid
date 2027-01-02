@@ -220,6 +220,22 @@ final class PartsTests: Trial {
         XCTAssertEqual(removed(), "remove --forget")
     }
 
+    /// As at the end of the app: nothing of its settings stays, also not what it has written after the uninstall.
+    @MainActor
+    func testTheSettingsGoWithTheApp() throws {
+        let name = "org.iogrid.statusbar.trial-\(UUID().uuidString)"
+        let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences/\(name).plist")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let own = try XCTUnwrap(UserDefaults(suiteName: name))
+        own.set(true, forKey: "opened")
+        CFPreferencesAppSynchronize(name as CFString)
+        XCTAssertNotNil(UserDefaults.standard.persistentDomain(forName: name))
+        IogriddStatusbarAppDelegate.forgetSettings(of: name)
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertNil(UserDefaults.standard.persistentDomain(forName: name))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
     @MainActor
     func testAnUninstallThatDoesNotHappen() throws {
         let account = try person(), helper = try begin(["whole": true, "refuse": ["remove": "broken"]])
