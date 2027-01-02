@@ -362,6 +362,22 @@ func TestDownloadsWithoutANote(t *testing.T) {
 	}
 }
 
+// A place that is the folder itself. Nobody goes by such a note: it would take all or nothing, and stop each removal.
+func TestANoteWithTheWholeFolder(t *testing.T) {
+	t.Parallel()
+	for _, place := range []string{"", ".", "tart/.."} {
+		m := withKept(t)
+		m.removes(never)
+		m.lay(t, state+note, `{"kept":[{"id":"settings","places":["`+place+`"]},{"id":"iphone","places":["tart"]}]}`)
+		if gone, err := m.Remove(t.Context(), []string{"iphone"}, false); err != nil || !slices.Equal(gone.Kept, []string{"iphone"}) {
+			t.Errorf("%q: %v %v", place, gone, err)
+		}
+		if got := m.all(t, state); !slices.Equal(got, []string{marks, state + note, robot, images}) {
+			t.Errorf("%q: %q", place, got)
+		}
+	}
+}
+
 // Only root looks into the folder with the downloads.
 func TestAFolderThatNobodyMayOpen(t *testing.T) {
 	t.Parallel()

@@ -526,3 +526,12 @@ func TestACommandOfTheSystem(t *testing.T) {
 		t.Errorf("%q %v", said, err)
 	}
 }
+
+// A line that is too long to be read. Its command would wait for somebody who reads on.
+func TestACommandWithALongLine(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	if err := Order(ctx, nil, "/bin/sh", "-c", "head -c 300000 /dev/zero; echo; echo more"); err != nil {
+		t.Error(err)
+	}
+}
