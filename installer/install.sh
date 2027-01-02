@@ -3169,7 +3169,8 @@ put_app() {
         # Versions before this one have not noted it. Their file for launchd says it too.
         if as_person test -e "$PERSON_HOME/$ICON"; then touch "$PUBLIC/icon"; fi
         if [ -e "$PUBLIC/icon" ] || [ "$PERSON" = root ]; then return 0; fi
-        icon_file >"$file" || return 1
+        # Whatever came in the package under this name: nothing is written through it.
+        rm -f "$file" && icon_file >"$file" || return 1
     fi
     # The signature says nothing of who may write to a file.
     if ! { chown -R root:wheel "$new" && chmod -R ug-s,go-w "$new" && rm -rf "$app" && mv "$new" "$app" && [ ! -e "$app/iogridd.app" ]; }; then
