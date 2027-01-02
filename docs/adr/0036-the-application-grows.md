@@ -1,6 +1,6 @@
 # ADR 0036 — One application: the VPN comes first, and the rest grows on it
 
-Date: 2027-01-02. Refs #1207. Builds on [ADR 0032](./0032-the-vpn-for-a-computer.md) (the VPN as a service of the system),
+Date: 2027-01-02. Refs #1207, #1222. Builds on [ADR 0032](./0032-the-vpn-for-a-computer.md) (the VPN as a service of the system),
 [ADR 0011](./0011-a-mac-joins-without-the-terminal.md) (the browser connects a computer, and only its owner switches something on),
 [ADR 0014](./0014-programs-on-somebodys-computer.md) (customers' programs) and [ADR 0029](./0029-a-linux-computer-updates-itself.md)
 (whose program it is). What the parts say to each other: [`earn-computer-v1.md`](../contracts/earn-computer-v1.md).
@@ -73,6 +73,22 @@ For CAP: without our server nothing can be added, and everything that is there c
 A part that the installed `iogridd` does not know is not on the page. So `internet` appears with the version that brings it. The graphics
 card has no switch of its own: the settings have none, and a card without programs does nothing.
 
+### On a Mac
+
+There it is one app, in Swift, that the person knows already from the top of his screen. The points above hold, but for these (Refs #1222):
+
+- **1, 2:** No panel. The app asks `iogrid-vpn parts`, which is the VPN's own program as the person himself, and only `parts add` and `parts remove` are root's, each once,
+  behind macOS's question for the administrator. The VPN's service still installs nothing.
+- **3:** `parts add` takes no word at all. It fetches the package of exactly the version that it has itself, into a folder of root, and macOS says whose it is before anything of it is unpacked:
+  Apple's notarization, and our team. Then Apple's installer puts it in place. The signed list of ADR 0035 is not asked: it is for versions that come while nobody looks, and here a person has asked.
+- **7:** Three more questions. `join` puts this Mac into an account, `sizes` says what could stay, and a yes to a part needs `agreed`.
+- **10:** No browser. The person is signed in to the app, so the app gets a pairing token for his account, good once and for half an hour. It goes over the standard input and the socket,
+  and never stands on a command line or in a log. *Pattern: a one-time permission instead of a shared secret.*
+- **11:** No note of what was added: the whole ioGrid is one package, and it is there or not. Taking away is one question for all of it, the VPN and the app too.
+  It offers to keep what took a day to download, and the key of this Mac in the account. A note of what stays is on the disk before the first file goes; nothing is moved.
+  *Pattern: a write-ahead note. Keep first, delete after: whatever stops it in the middle loses nothing that was to stay.*
+- **12:** The package brings the VPN's program and the app too, in the same version. The VPN stays on or off as it was.
+
 ### One way through it, on Linux
 
 1. The person turns on "Programs of customers", reads what that means and presses "Yes, add it".
@@ -101,6 +117,10 @@ Without a desktop: `sudo iogrid-vpn earn programs on` does the same, says the sa
 | Taking away takes what belongs to somebody | The note of point 11 holds only what was not there and came this way. Beside an ioGrid that came in another way, "take away" refuses |
 | Somebody answers in the place of our service that a part is open | Only over TLS as `api.iogrid.org`. Even then it only shows a switch: the packages are still those that our key has signed |
 | The power goes in the middle | Point 11. The disk is written out before the packages come, so the note and the packages are whole. Afterwards the person's own package manager works again, but for a package that was there before (below) |
+| A person without rights takes ioGrid off a Mac, or reads what was kept | `parts remove` is root's. What was kept is in a folder that only root opens, until the next installation |
+| Somebody puts something else in the place of what was kept | He would have to be root. The next installation gives only our own names to the new `iogridd`, follows no link, and leaves a file with a second name to root. An image is used only when its sum is right, as ever |
+| A yes from before comes back with the settings that were kept | Every part is off after a new installation, and sharing the internet connection needs its yes again |
+| The one-time token for the account is read by another account of the Mac | It stands on no command line and in no log. The socket takes it only from root and from who set ioGrid up |
 
 When an administrator types his password for somebody else, that person has set it up, and it is his account.
 
@@ -108,7 +128,9 @@ When an administrator types his password for somebody else, that person has set 
 
 - The computer with a package manager other than apt or dnf. The page says that in one sentence, and the command of the website is still there.
 - No part comes by itself. A newer version comes with the updates of the system, and on a Mac as [ADR 0035](./0035-the-vpn-takes-its-next-version-itself.md) says.
-- A Mac and a Windows computer: the contract has their side, the program comes next.
+- A Windows computer: the contract has its side, the program comes next.
+- On a Mac nothing takes only the big one away and leaves the VPN. `iogridd uninstall` in the Terminal does.
+- A removal on a Mac that was stopped after its note: `iogridd` does not run again until the same removal goes on, or ioGrid is installed anew.
 - The power goes while the packages come, or during "take away", and then the person sets ioGrid up again with the package alone, not with the website's command:
   a later "take away" takes that for ours, with its service. After a cut during "take away" that includes the account and the identity of the computer.
 - The package `iogrid` was there before, and the power goes while this way brings its newer version. It is never taken away. The next "on" puts it right; who does

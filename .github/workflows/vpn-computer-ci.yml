@@ -97,4 +97,5 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: The package
+        if: ${{ !cancelled() }}
         run: installer/test/vpn-package.sh

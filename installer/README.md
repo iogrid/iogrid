@@ -177,6 +177,9 @@ Good to know:
   command for it. In a folder of a person it removes with the rights of that person, never
   as root; so does Linux. If `~/.iogrid` is a link to a folder of another account, the link
   goes and what is in that folder stays.
+  With `--keep iphone,android,models,settings`, or some of them, those stay where they are. `kept.json` in the
+  state folder says so before anything is deleted, the folder is root's from then on, and `install.sh`
+  gives it to the account of the next installation ([the contract](../docs/contracts/earn-computer-v1.md#what-stays-on-a-mac)).
 - **No `sudo` for your own folder.** `sudo` keeps `HOME` on a Mac, so root refuses `run`,
   `pair`, `configure` and `ios-image` when the state folder is in the folder of a person.
 - **VPN exit:** where `ip` or `iptables` is missing (the Red Hat family, small images), the installer
