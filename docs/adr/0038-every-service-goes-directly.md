@@ -90,7 +90,7 @@ The signing key lies as a file in `program-gateway` alone, with a next and a pre
 | A server that calls our address | works until the old way for AI is closed; then `410` with the name of the door |
 | A device of the VPN | an older one at hard routers waited for packets through us: it finds no way now. The direct way is switched off in the base settings, so INFERRED nobody has that |
 
-Each old way is closed for itself: after all its computers say `customers`, and 14 days without a call on it. Until then `"through": true` keeps a door working where no direct way is open.
+Each old way is closed for itself, as soon as all its computers say `customers` and nobody has used it for a day: we know who uses it, and they are moved, not waited for. Until then `"through": true` keeps a door working where no direct way is open.
 
 ## Order
 
