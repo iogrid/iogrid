@@ -109,17 +109,19 @@ export const VPN = {
   androidNeeds: "Android 10 or later.",
   /** As installer/windows/vpn asks for it. */
   windowsNeeds: "Windows 10 or 11, with a processor of Intel or AMD.",
-  /** What everybody has in a month without paying (vpn-svc has it). */
+  /** What a device that is not signed in has in a month (vpn-svc has it). */
   freeGB: 2,
-  /** What a month without a limit costs, in GRID (billing-svc has it, item vpn_month). */
-  monthPrice: 60,
+  /** What a GB costs somebody who has signed in, in GRID (billing-svc has it, item vpn_gb). */
+  gbPrice: 1,
+  /** What they get once, in GRID (billing-svc has it, vpnStart). */
+  start: 2,
 } as const;
 /**
  * Whether the program for the Mac that people get today takes the code of a paid month: 0.1.23 and 0.1.24 did. From 0.1.25
  * on a person signs in there and pays by the gigabyte.
  */
 export const MAC_USES_MONTH: boolean = false;
-export const VPN_MONTH = `A month without a limit costs ${VPN.monthPrice} GRID`;
+export const VPN_PRICE = `1 GB costs ${VPN.gbPrice} GRID`;
 
 /**
  * Whose the computers are that the VPN leads through: one sentence for the page about privacy, for that of the app and
@@ -177,7 +179,7 @@ export const SOON = {
     opens: "the VPN opens for more devices",
     more: [
       ["The iPhone has it already", "By invitation, with places all over the world."],
-      ["One month for all of them", "A paid month counts for five devices, whichever they are."],
+      ["One balance for all of them", "You sign in on each, and they pay from the same GRID."],
       ["No date yet", "We say it when we know it."],
     ],
   },
