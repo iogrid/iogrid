@@ -58,10 +58,14 @@ type pack struct {
 	identifier   string
 	// isOf says whether its program has answered "version" as the one of this version does.
 	isOf func(answer string, want release) bool
+	// further is asked before anything is taken out of it, and papers when everything is: for a package that no list of ours
+	// names (whole.go).
+	further func(ctx context.Context, u *updates, file string) error
+	papers  func(folder string, want release) error
 }
 
 var theVPN = pack{packageName, mostPackage, needed, payload, nextOne, nextApp, "io.iogrid.vpn",
-	func(answer string, want release) bool { return strings.TrimSpace(answer) == want.String() }}
+	func(answer string, want release) bool { return strings.TrimSpace(answer) == want.String() }, nil, nil}
 
 // updates gets the next version of this program ready; handover.go gives the service to it (docs/adr/0035).
 type updates struct {
@@ -204,8 +208,8 @@ var errFull = errors.New("the disk is full")
 // get brings a package, and what is in it into the folder "new" beside it. The list first, so that nothing is loaded that we
 // have not released. tell hears how much of the package is here: from 0 to 1.
 func (u *updates) get(ctx context.Context, p pack, want release, tell func(share float64)) (file string, err error) {
-	if free, err := u.free(filepath.Dir(u.folder)); err != nil || free < p.needed {
-		return "", errors.Join(errFull, err)
+	if err := u.hasRoom(p); err != nil {
+		return "", err
 	}
 	address := u.from + "/v" + want.String() + "/"
 	list, err := u.read(ctx, address+listName)
@@ -219,11 +223,23 @@ func (u *updates) get(ctx context.Context, p pack, want release, tell func(share
 	if err := released(list, signature, u.keys, want); err != nil {
 		return "", err
 	}
+	return u.bring(ctx, p, want, tell)
+}
+
+func (u *updates) hasRoom(p pack) error {
+	if free, err := u.free(filepath.Dir(u.folder)); err != nil || free < p.needed {
+		return errors.Join(errFull, err)
+	}
+	return nil
+}
+
+// bring loads the package of a version, and proves it.
+func (u *updates) bring(ctx context.Context, p pack, want release, tell func(share float64)) (file string, err error) {
 	if err := errors.Join(u.remove(u.folder), os.MkdirAll(u.folder, 0o700)); err != nil {
 		return "", err
 	}
 	file = filepath.Join(u.folder, p.name)
-	if err := u.load(ctx, address+p.name, file, p.most, tell); err != nil {
+	if err := u.load(ctx, u.from+"/v"+want.String()+"/"+p.name, file, p.most, tell); err != nil {
 		return "", err
 	}
 	return file, u.unpack(ctx, p, file, want)
@@ -328,8 +344,18 @@ func (u *updates) unpack(ctx context.Context, p pack, file string, want release)
 	if code != 0 || !isFrom(u.team, words) {
 		return notOurs("the package is not signed by us. macOS says: " + whyNot(words))
 	}
+	if p.further != nil {
+		if err := p.further(ctx, u, file); err != nil {
+			return err
+		}
+	}
 	if words, code = hear(ctx, u.tool(pkgutil), "--expand-full", file, filepath.Join(u.folder, "new")); code != 0 {
 		return errors.New("it was not unpacked: " + whyNot(words))
+	}
+	if p.papers != nil {
+		if err := p.papers(filepath.Join(u.folder, "new"), want); err != nil {
+			return err
+		}
 	}
 	program, app := filepath.Join(u.folder, p.program), filepath.Join(u.folder, p.app)
 	for _, one := range [][2]string{{p.identifier, program}, {"org.iogrid.statusbar", app}} {

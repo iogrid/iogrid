@@ -26,6 +26,7 @@ const (
 	NotAllowed  Problem = "not_allowed"
 	NotSigned   Problem = "not_signed"
 	NoDialog    Problem = "no_dialog"
+	ReadFirst   Problem = "read_first"
 	Broken      Problem = "broken"
 )
 
@@ -39,6 +40,7 @@ var words = map[Problem]string{
 	NotAllowed:  "Only an administrator can do that.",
 	NotSigned:   "What came from the network does not carry our signature. Nothing was installed.",
 	NoDialog:    "This desktop cannot ask for the administrator. In a terminal: sudo iogrid-vpn earn programs on",
+	ReadFirst:   "Read first what this part means for your computer, and agree to it.",
 	Broken:      "That did not work, and nothing was switched on.",
 }
 
@@ -104,6 +106,9 @@ type Part struct {
 	State string `json:"state"`
 	Words string `json:"words"`
 	Cards []Card `json:"cards,omitempty"`
+	// Means is what the person reads before a yes, and Cannot why there can be none here.
+	Means  []string `json:"means,omitempty"`
+	Cannot string   `json:"cannot,omitempty"`
 }
 
 // The states that decide something here.
@@ -147,6 +152,11 @@ func (d Daemon) Modules(ctx context.Context) (Modules, error) {
 // Switch answers with how it is afterwards.
 func (d Daemon) Switch(ctx context.Context, part string, on bool) (Modules, error) {
 	return d.modules(ctx, map[string]any{"cmd": "switch", "module": part, "on": on})
+}
+
+// Agree switches a part on for a person who has read what it means.
+func (d Daemon) Agree(ctx context.Context, part string) (Modules, error) {
+	return d.modules(ctx, map[string]any{"cmd": "switch", "module": part, "on": true, "agreed": true})
 }
 
 // Connect is the address with which a browser of this computer connects it to an account. It counts once.

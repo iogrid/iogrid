@@ -13,16 +13,16 @@ panel ── 1. which parts, how are they, on, off, connect ──> iogridd
 | | Linux | macOS | Windows |
 |---|---|---|---|
 | The socket of `iogridd` | `/run/iogrid/iogridd.sock` | `/Library/Application Support/iogrid/run/iogridd.sock`, there since ADR 0011 | next |
-| Who installs | `/usr/bin/iogrid-vpn earn` | next: the signed package | next: the signed installer |
+| Who installs | `/usr/bin/iogrid-vpn earn` | `/Library/PrivilegedHelperTools/io.iogrid.vpn parts add`, [section 4](#4-what-the-app-of-a-mac-asks-iogrid-vpn-parts) | next: the signed installer |
 | The question for the administrator | polkit, action `org.iogrid.vpn.earn` | of the system | of the system |
-| What was added here | `/var/lib/iogrid-vpn/added.json`, for root alone | next | next |
+| What was added here | `/var/lib/iogrid-vpn/added.json`, for root alone | no note: there is one package, and it is there or not | next |
 
 ## The parts
 
 | Word | What | Where |
 |---|---|---|
 | `internet` | Share my internet: people of the VPN go out through this home | Linux, macOS, Windows, from the version on that has ADR 0033 |
-| `programs` | Programs of customers, each locked in, with the graphics card if a program needs one | Linux with systemd. On a Mac `others` of today |
+| `programs` | Programs of customers, each locked in, with the graphics card if a program needs one | Linux with systemd, a Mac with an Apple chip and macOS 26 |
 | `models` | ioGrid's AI models | a Mac with an Apple chip |
 | `iphone`, `android` | Builds and phones | a Mac with an Apple chip |
 
@@ -109,6 +109,7 @@ The panel runs the same file as root, through the system's question, with one mo
 | `other_iogrid` | ioGrid was set up on this computer in another way already. It stays as it is: switch it on your page on iogrid.org. Also when something is to be taken away. |
 | `not_allowed` | Only an administrator can do that. |
 | `not_signed` | What came from the network does not carry our signature. Nothing was installed. |
+| `read_first` | Read what this part means, then say yes. Only on a Mac so far. |
 | `no_dialog` | This desktop cannot ask for the administrator. In a terminal: sudo iogrid-vpn earn programs on. Only the panel says it. |
 | `broken` | That did not work, and nothing was switched on. |
 
@@ -145,6 +146,45 @@ Beside `/ask` of the VPN, behind the same door:
 
 `can` is false where the system can have no part, and `why` is a code from above. `there`: whether `iogridd` answers. `awaited`: it does not, and it is on, so it is just starting. A part that was off before comes back off, and the page shows it so. `offers`: the parts that this computer can have. `ready`: those of them for which a switch is enough; with the others the page first says what will be fetched. `open`: the parts that are open today, asked anew every 30 seconds while the page is open; `null` while our service has not answered for the first time. `work` is there while something is being added or taken away; one at a time. Its first step is `ask`: the system's question for the administrator stands on the screen. Whoever closes that question has changed nothing, and that is no trouble. `trouble`: the code with which the last one ended.
 
-Where no part can be added yet, as on a Mac and on Windows today, the answer is `{}`, and the page leads to iogrid.org.
+Where no part can be added yet, as on Windows today, the answer is `{}`, and the page leads to iogrid.org. A Mac has no such page: its app asks what follows.
+
+## 4. What the app of a Mac asks: `iogrid-vpn parts`
+
+On a Mac there is one app, in Swift, and no panel. It runs the program of the VPN, `/Library/PrivilegedHelperTools/io.iogrid.vpn`:
+
+| Command | Who | |
+|---|---|---|
+| `parts` | everybody | how everything is |
+| `parts on <part> --agreed` | who set ioGrid up here | switches it on. Without `--agreed`, which says that the person has read every sentence of `means`: `read_first` |
+| `parts off <part>` | the same | switches it off. A part that is off already is no error |
+| `sudo … parts add` | root | brings the whole ioGrid to a Mac that has the VPN alone. It switches nothing on. Where it is there and answers, nothing happens |
+
+Each answer is one line of JSON. The first three commands and `add` answer with how everything is then, on standard output, and end with 0. A no is `{"error":"<code>"}` with a code of section 2, on standard error, and the
+command ends with 1. With `"words"` it says more than its code, in a sentence for people.
+
+```json
+{"parts":[{"id":"iphone","there":true,"on":false,"open":true,"state":"off","means":["…"],"cannot":"","words":"","download_bytes":69000000000,"disk_bytes":85000000000}],
+ "account":"somebody@example.org",
+ "whole":{"there":true,"awaited":false,"version":"0.1.25","mine":true,"connected":true,"download_bytes":15000000},
+ "work":{"part":"","step":"","done":0,"of":0,"error":""}}
+```
+
+| Field | |
+|---|---|
+| `state`, `words`, `means`, `cannot` | as in section 1. `means` is empty while the whole ioGrid is not here: it says what each part means on this Mac. Then `cannot` tells only whether the Mac itself can |
+| `on` | `state` is another than `off` |
+| `open` | somebody can use this part today, or it is on |
+| `there` | what the part needs is on this Mac |
+| `download_bytes`, `disk_bytes` | at most so much comes over the network, and stays on the disk. Without the whole ioGrid, whose size is in `whole` |
+| `account` | the account that this Mac works for. Empty: none, or the one who asks may change nothing |
+| `whole.awaited` | it is there and does not answer. For some seconds after each change that is no fault |
+| `work` | what comes just now. `part` is empty while it is the whole ioGrid. `step`: `fetch`, with `done` and `of` in bytes; `wait`, another installation goes first; `install`, with `done` of 100; `start`; `done`. With `error` it has ended so. An end is shown for a minute, then `work` is empty again |
+
+**How a package comes on a click.** Our list of versions is not asked, because this is no update that comes by itself ([ADR 0035](../adr/0035-the-vpn-takes-its-next-version-itself.md)): a person has asked, and has given his
+password. What counts is macOS. The package is that of the version that this program has, from our own address. It is fetched into a folder that only root opens, and there, before anything of it is unpacked, macOS has to say that it carries
+the installer signature of our team and that Apple has notarized it. Then its papers have to name our identifier and exactly this version, and the programs in it our team. Anything else is `not_signed`, and it is deleted. Apple's
+installer installs it from that same folder. One runs at a time, the next one hears `busy`. Who ends the app, or the command while it fetches, has changed nothing; once Apple's installer has begun, it goes on to its end.
+
+The installer's own script asks nothing and opens nothing then: the app shows how far it is, and it is not started again. The VPN stays as it is, on or off.
 
 A new field, a new state or a new code may come in this version. What is here keeps its name and its meaning.

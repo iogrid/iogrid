@@ -49,10 +49,15 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
-		fmt.Fprintln(os.Stderr, "iogrid-vpn:", err)
+		if !errors.Is(err, errSaid) {
+			fmt.Fprintln(os.Stderr, "iogrid-vpn:", err)
+		}
 		os.Exit(1)
 	}
 }
+
+// errSaid: whoever has asked has read already what is wrong.
+var errSaid = errors.New("it was said")
 
 var usage = `iogrid-vpn join <code>       once, with the code from your page: the way home from the road
   iogrid-vpn up                until it is ended with Ctrl-C

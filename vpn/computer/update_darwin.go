@@ -43,6 +43,10 @@ func newUpdates(folder string) *updates {
 	}
 }
 
+// NewWhole gets the package of the whole ioGrid of this version into a folder below that one, which belongs to the system
+// alone.
+func NewWhole(own, folder string) *Whole { return &Whole{newUpdates(folder), own} }
+
 func freeAt(folder string) (uint64, error) {
 	var disk unix.Statfs_t
 	err := unix.Statfs(folder, &disk)

@@ -69,10 +69,18 @@ here=$(dirname "$0")
 echo "$*" >>"$here/asked"
 case "$4" in *"$(cat "$here/strange")") exit 3 ;; esac
 `,
-		"kit/plutil":  "#!/bin/sh\ncat \"$4\"\n",
-		"kit/said":    saidOurs,
-		"kit/code":    "0",
-		"kit/strange": "nobody",
+		"kit/spctl": `#!/bin/sh
+here=$(dirname "$0")
+echo "spctl $*" >>"$here/asked"
+cat "$here/accepts"
+exit "$(cat "$here/accepted")"
+`,
+		"kit/accepts":  "iogrid.pkg: accepted\nsource=Notarized Developer ID\norigin=Developer ID Installer: Somebody (ABCDE12345)\n",
+		"kit/accepted": "0",
+		"kit/plutil":   "#!/bin/sh\ncat \"$4\"\n",
+		"kit/said":     saidOurs,
+		"kit/code":     "0",
+		"kit/strange":  "nobody",
 	} {
 		s.put(t, name, text)
 	}
