@@ -33,6 +33,7 @@ bytes = { workspace = true }
 rand = "0.8"
 uuid = { workspace = true }
 chrono = { workspace = true }
+iogrid-routing = { workspace = true }
 iogrid-scheduler = { workspace = true }
 futures = { workspace = true }
 parking_lot = { workspace = true }

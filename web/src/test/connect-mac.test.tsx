@@ -204,7 +204,7 @@ describe("/connect", () => {
     expect(document.body).toHaveTextContent("It is in your account a@example.org.");
     expect(document.body).toHaveTextContent(/It does nothing for others, so it earns nothing\..*iogridd connect/);
     expect(screen.queryByTestId("last-customers")).toBeNull();
-    expect(kept()!.mac.secret, "it has done its work").toBe("");
+    expect(kept(), "it has done its work").toMatchObject({ mac: { secret: "" }, done: true });
   });
 
   it("asks for the yes in the words of the installer, before it connects", async () => {
@@ -705,7 +705,7 @@ describe("/connect", () => {
 
   it("without a Mac says how one gets here, at any time", async () => {
     await open("");
-    expect(heading()).toBe("Connect a Mac");
+    expect(heading()).toBe("Connect a computer");
     expect(document.body).toHaveTextContent(/click the ioGrid icon at the top of the screen.*iogridd connect.*any other day/);
 
     // Half an hour is over. The same words, and the icon brings a new secret.
@@ -713,7 +713,7 @@ describe("/connect", () => {
     vi.useFakeTimers({ now: Date.now() + 31 * 60_000 });
     cleanup();
     render(<ConnectMac account={of("a@example.org")} leave={leave} />);
-    expect(heading()).toBe("Connect a Mac");
+    expect(heading()).toBe("Connect a computer");
     vi.useRealTimers();
     await open(facts());
     expect(heading()).toBe("Connect this Mac?");

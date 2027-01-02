@@ -50,20 +50,6 @@ createrepo_c --quiet --no-database --simple-md-filenames --general-compress-type
 cp "$work"/rpm/repodata/* "$folder"
 sign --armor --detach-sign --output "$folder/repomd.xml.asc" "$folder/repomd.xml"
 
-# What a person puts on his computer: one file for apt, with the key in it, and one for dnf. dnf takes
-# the key from the source code on main and not from the release: who can only change a release cannot
-# bring a key of his own. A fault of ours must not stop the updates of the whole system.
-{
-    printf 'Types: deb\nURIs: %s\nSuites: latest/\nSigned-By:\n' "$url"
-    sed -e 's/^$/./' -e 's/^/ /' "$public"
-} >"$folder/iogrid.sources"
-cat >"$folder/iogrid.repo" <<EOF
-[iogrid]
-name=ioGrid
-baseurl=$url/latest
-enabled=1
-gpgcheck=1
-repo_gpgcheck=1
-gpgkey=$url/iogrid.asc
-skip_if_unavailable=1
-EOF
+# What a person puts on his computer. dnf takes the key from the source code on main and not from the
+# release: who can only change a release cannot bring a key of his own.
+URL=$url "$(dirname "$0")/entries.sh" "$folder" "$public" "$url/iogrid.asc"

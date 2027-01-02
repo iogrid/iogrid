@@ -31,6 +31,7 @@
 mod vpn_listener;
 pub use vpn_listener::VpnListener;
 
+pub mod beside_vpn;
 pub mod egress;
 
 mod stun;

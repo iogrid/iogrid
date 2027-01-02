@@ -10,5 +10,17 @@ if [ -d /run/systemd/system ]; then
     # shellcheck disable=SC2086 # one word or three
     systemctl $what iogrid-vpn.service || true
 fi
+# Whoever takes the application away does not want a part of it to go on without a word. A service that somebody else has
+# written lies in /etc and stays as it is.
+if [ -f /var/lib/iogrid-vpn/added.json ] && [ -d /run/systemd/system ]; then
+    stopped=
+    for earns in iogridd.service iogrid-programs.service; do
+        [ "$(systemctl show -p FragmentPath --value "$earns")" = "/usr/lib/systemd/system/$earns" ] || continue
+        systemctl disable --quiet --now "$earns" || true
+        stopped=yes
+    done
+    [ "$1" = remove ] && tool=apt || tool=dnf
+    [ -z "$stopped" ] || echo "[iogrid] This computer does not earn any more. To take the programs for that away too: sudo $tool remove iogrid-programs iogrid"
+fi
 # The computer is on its own internet again, whatever the service has managed itself. The number of this computer stays.
 /usr/bin/iogrid-vpn put-back --off || true

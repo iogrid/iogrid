@@ -1,5 +1,5 @@
 //! What this machine does for others and for its owner, for the programs that show it beside the clock: the menu of a Mac
-//! (`installer/macos/statusbar`) and the sign of the VPN on Linux (`vpn/app/others_linux.go`). Both warn when it is not what
+//! (`installer/macos/statusbar`) and the sign of the VPN on Linux (`vpn/app/others.go`). Both warn when it is not what
 //! the person has seen there the last time, because any program in his account can have changed it. So whatever an owner
 //! can switch on has a name here, and words there.
 

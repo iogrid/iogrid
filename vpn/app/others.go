@@ -1,3 +1,5 @@
+//go:build linux || windows
+
 package app
 
 import (
@@ -17,7 +19,7 @@ import (
 // What ioGrid's own program does here for others, beside the clock, as the menu on the Mac has it. Any program in this
 // person's account can have switched something on there, so the sign says when it is not what the person has read here the
 // last time. That program often runs in an account of its own, and says it at an address that only this computer reaches
-// (daemon/crates/core/src/does.rs).
+// (daemon/crates/core/src/does.rs). On Windows it does not say it yet, so nobody asks there.
 const doesAt = "http://127.0.0.1:7777/does"
 
 // services are the names of that program, and our words. The same as in installer/macos/statusbar, IPC.swift.

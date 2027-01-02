@@ -110,6 +110,12 @@ type Config struct {
 	// address ends here too, also where builds are on.
 	BuildsOff bool `env:"BUILDS_OFF"`
 
+	// Earning -------------------------------------------------------------
+
+	// EarnOpen are the parts with which a computer can earn today, by their words in
+	// docs/contracts/earn-computer-v1.md. The application offers no other one.
+	EarnOpen []string `env:"IOGRID_EARN_OPEN" envSeparator:","`
+
 	// SSE -----------------------------------------------------------------
 
 	// SSEKeepAliveInterval is how often the BFF emits a keep-alive comment

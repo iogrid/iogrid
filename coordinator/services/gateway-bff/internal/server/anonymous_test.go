@@ -56,6 +56,7 @@ func TestAPIRoutesRefuseAnonymous(t *testing.T) {
 		"GET /api/v1/payments/{id}":                    true, // the two ids of an order, which nobody can guess, are the credential
 		"POST /api/v1/ask":                             true, // somebody without an invitation asks for one
 		"POST /api/v1/tell-me":                         true, // or wants to hear when something opens
+		"GET /api/v1/earn/open":                        true, // a setting of ours, the same for all
 		"POST /api/v1/wallet-proofs":                   true, // billing-svc checks the proof, and it becomes nobody's wallet before a login says yes
 	}
 	bff, n := startBFF("s3cret"), 0

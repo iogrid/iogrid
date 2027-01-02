@@ -14,13 +14,15 @@
 //!
 //! Everybody on this machine reaches the port, and through a browser every website does. So:
 //! no other name than the address itself (against a name that suddenly leads here), a POST
-//! only from the page here, no frame around it, and nothing at all without the secret.
+//! only from the page here, no frame around it, and nothing at all without the secret. On
+//! Linux the door also says which account of the machine brings an order.
 
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use axum::extract::{DefaultBodyLimit, State};
-use axum::http::{header, HeaderMap, StatusCode};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, State};
+use axum::http::{header, Extensions, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -63,6 +65,10 @@ pub struct Order {
     /// The person has read [`Answer::asks`] on the page here and has clicked yes. It is never in the address.
     #[serde(default)]
     pub agreed: bool,
+    /// The account of this machine that brings it, by what the kernel of Linux says. The page cannot say it.
+    /// `None`: nobody knows.
+    #[serde(skip)]
+    pub from: Option<u32>,
 }
 
 impl Order {
@@ -198,10 +204,44 @@ async fn style(State(here): State<Here>, headers: HeaderMap) -> Response {
     file(here, headers, "text/css; charset=utf-8", STYLE).await
 }
 
-async fn order(State(here): State<Here>, headers: HeaderMap, Json(order): Json<Order>) -> Response {
+/// The account at the other end of a connection inside this machine.
+fn account_of(from: SocketAddr, to: SocketAddr) -> Option<u32> {
+    let (from, to) = (in_table(from)?, in_table(to)?);
+    let look = |table: &&str| {
+        let table = std::fs::read_to_string(table).ok()?;
+        // "0: 0100007F:A1B2 0100007F:1E61 01 ... 1000 ...": 01 is one that stands, and the eighth is the account.
+        table.lines().find_map(|line| {
+            let p: Vec<_> = line.split_whitespace().collect();
+            let is_it = p.len() > 7 && p[1].ends_with(&from) && p[2].ends_with(&to) && p[3] == "01";
+            is_it.then(|| p[7].parse().ok())?
+        })
+    };
+    // A list that changes while it is read may leave one out.
+    (0..3).find_map(|_| ["/proc/net/tcp", "/proc/net/tcp6"].iter().find_map(look))
+}
+
+/// How the kernel writes an address there.
+fn in_table(at: SocketAddr) -> Option<String> {
+    let IpAddr::V4(ip) = at.ip().to_canonical() else {
+        return None;
+    };
+    let ip = u32::from_ne_bytes(ip.octets());
+    Some(format!("{ip:08X}:{:04X}", at.port()))
+}
+
+async fn order(
+    State(here): State<Here>,
+    of_connection: Extensions,
+    headers: HeaderMap,
+    Json(mut order): Json<Order>,
+) -> Response {
     if !is_from(&headers, &here.address) {
         return nothing();
     }
+    order.from = of_connection
+        .get()
+        .zip(here.address.parse().ok())
+        .and_then(|(ConnectInfo(from), to)| account_of(*from, to));
     let done = here.door.connect(order).await;
     let status = if done.ok || !done.asks.is_empty() {
         StatusCode::OK
@@ -370,6 +410,45 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        // Who brings it is not for the page to say.
+        let false_name = ORDER.replace('}', r#","from":0}"#);
+        let (status, _, _) = ask(
+            &door,
+            "POST",
+            "/connect",
+            &[host, origin, json],
+            &false_name,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(door.0.lock().is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn the_kernel_says_whose_order_it_is() {
+        use std::os::unix::fs::MetadataExt;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let door = Arc::new(Heard::default());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let state = crate::BridgeState {
+            door: Some(door.clone()),
+            ..Default::default()
+        };
+        tokio::spawn(crate::serve(listener, state));
+        let mut one = tokio::net::TcpStream::connect(&address).await.unwrap();
+        let order = format!(
+            "POST /connect HTTP/1.1\r\nHost: {address}\r\nOrigin: http://{address}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{ORDER}",
+            ORDER.len()
+        );
+        one.write_all(order.as_bytes()).await.unwrap();
+        let mut said = String::new();
+        one.read_to_string(&mut said).await.unwrap();
+        assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+        let me = std::fs::metadata("/proc/self").unwrap().uid();
+        assert_eq!(door.0.lock()[0].from, Some(me));
     }
 }

@@ -1886,6 +1886,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "windows-sys 0.59.0",
  "x25519-dalek 2.0.1",
 ]
 
@@ -1935,6 +1936,7 @@ dependencies = [
  "hostname",
  "http",
  "hyper-util",
+ "iogrid-routing",
  "iogrid-scheduler",
  "parking_lot",
  "prost",

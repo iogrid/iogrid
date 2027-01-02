@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use iogrid_routing::beside_vpn::Stays;
 use iogrid_routing::egress::{EgressError, EgressGuard};
 use socket2::{SockRef, TcpKeepalive};
 use tokio::io::Interest;
@@ -358,6 +359,7 @@ impl Heard {
 
 struct Port {
     socket: Rc<UdpSocket>,
+    beside_vpn: Stays,
     /// Whom the device has spoken to, by their real address: only they may answer.
     peers: HashMap<SocketAddr, Peer>,
     used: Instant,
@@ -463,6 +465,7 @@ impl Ports {
             limits.all.went(packet.len());
         }
         p.used = Instant::now();
+        p.beside_vpn.outside(&p.socket);
         // Straight to the socket, which never waits: tokio lets nothing out of a new one until it has looked at it,
         // and the first datagram would be lost.
         let _ = SockRef::from(&*p.socket).send_to(data, &real.into());
@@ -488,6 +491,7 @@ impl Ports {
         ));
         Some(Port {
             socket,
+            beside_vpn: Stays::default(),
             peers: HashMap::new(),
             used: Instant::now(),
             heard: Heard::new(),
