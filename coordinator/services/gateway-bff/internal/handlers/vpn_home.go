@@ -34,6 +34,9 @@ func (a *API) MountVPNHome(r chi.Router) {
 	r.Get(home, a.vpnHome)
 	r.Post(home+"/devices", a.addVPNDevice)
 	r.Delete(home+"/devices/{id}", a.endVPNDevice)
+	r.Get("/own", a.vpnOwn)
+	r.Post("/own/codes", a.newVPNCode)
+	r.Delete("/own/devices/{id}", a.endVPNOwn)
 	r.Get("/shares", a.vpnShares)
 	r.Delete("/shares/{id}", a.endVPNShare)
 }

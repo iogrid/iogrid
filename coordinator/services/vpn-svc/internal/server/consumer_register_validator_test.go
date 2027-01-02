@@ -117,7 +117,7 @@ func TestConsumerRegistering_TooManyNewIsNoUsedShare(t *testing.T) {
 	st := &failingStore{Memory: store.NewMemory().(*store.Memory)}
 	r := chi.NewRouter()
 	v := &scriptedValidator{results: []error{errTooManyNew}}
-	if err := Mount(r, st, slog.New(slog.DiscardHandler), v, nil, nil); err != nil {
+	if err := Mount(r, st, slog.New(slog.DiscardHandler), v, nil, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	MountHomes(r, st, v, Homes{}, slog.New(slog.DiscardHandler))
