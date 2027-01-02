@@ -1,0 +1,188 @@
+name: android-release
+
+# The VPN for Android, signed, for our page and for a store. The tag android-v<version> is the one press that starts it (mobile/android/RELEASE.md).
+#
+# The keys are in the environment "android-app" of the repository, which only a tag android-v* reaches. One job sees them. It runs
+# nothing that somebody else wrote but GitHub's own actions, each by its commit, and the kit that is on GitHub's machine already.
+# Who signs stands in mobile/android/release/signer.txt, and no package with another certificate comes out.
+#
+# The app itself is tested where all of ours is, before it is on main. A pull request that changes these steps makes the same packages
+# with keys of the moment (release/try.sh), and publishes nothing.
+
+on:
+  push:
+    tags: ["android-v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/android-release.yml"
+      - "mobile/android/release/**"
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: the version may go out
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      code: ${{ steps.version.outputs.code }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # to see whether it is on main
+          persist-credentials: false
+      # A tag can be put on any commit. What nobody has looked at is not released.
+      - name: A release is on main
+        if: github.ref_type == 'tag'
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - id: version
+        name: The tag says what the app says
+        run: |
+          build=mobile/android/app/build.gradle.kts
+          version=$(sed -n 's/^ *versionName = "\([0-9.]*\)"$/\1/p' "$build")
+          code=$(sed -n 's/^ *versionCode = \([0-9]*\)$/\1/p' "$build")
+          test -n "$version"
+          test -n "$code"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "android-v$version" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME, but $build says $version"
+            exit 1
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "code=$code" >>"$GITHUB_OUTPUT"
+      - name: Nobody has a newer one
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash mobile/android/release/publish.sh "${{ steps.version.outputs.version }}" "${{ steps.version.outputs.code }}"
+      - name: We know who signs, and Google's tool can read the proof
+        if: github.ref_type == 'tag' || hashFiles('mobile/android/release/signer.txt') != ''
+        run: bash mobile/android/release/signer.sh
+
+  # No key is here, and no cache: every job on main can write one.
+  build:
+    name: both packages, not signed
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile/android
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: mobile/android/engine/go.mod
+          cache: false
+      # GitHub's machine has another version of the kit for the engine than the app names, and Gradle fetches it only for steps of its own.
+      - name: The kit for the engine, in the version that the app names
+        run: |
+          version=$(sed -n 's/^ *ndkVersion = "\([0-9.]*\)"$/\1/p' app/build.gradle.kts)
+          test -n "$version"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$version" >/dev/null
+          test -d "$ANDROID_HOME/ndk/$version"
+      # What else it does not have of Google's kit, Gradle fetches from Google.
+      - name: For a store, with both kinds of processors
+        run: bash gradlew --no-daemon --console=plain bundleStoreRelease
+      - name: For our page
+        run: bash gradlew --no-daemon --console=plain assemblePageRelease -Pprocessors=arm64-v8a
+      - name: What the next job needs
+        run: |
+          mkdir "$RUNNER_TEMP/built"
+          cp app/build/outputs/bundle/storeRelease/app-store-release.aab app/build/outputs/apk/page/release/app-page-release-unsigned.apk \
+            app/build/outputs/iogrid-vpn-android.json "$RUNNER_TEMP/built"
+          ls -l "$RUNNER_TEMP/built"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-unsigned
+          path: ${{ runner.temp }}/built/*
+          if-no-files-found: error
+          retention-days: 14
+
+  sign-trial:
+    name: the steps of a release, with keys of the moment
+    if: github.ref_type != 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: android-unsigned
+          path: built
+      - run: bash mobile/android/release/try.sh built
+
+  sign:
+    name: signed
+    if: github.ref_type == 'tag'
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: android-app
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: android-unsigned
+          path: built
+      - name: Sign, and look who it was
+        env:
+          APP_KEY: ${{ secrets.ANDROID_APP_KEY }}
+          UPLOAD_KEY: ${{ secrets.ANDROID_UPLOAD_KEY }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: bash mobile/android/release/sign.sh built out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-page
+          path: out/page/*
+          if-no-files-found: error
+          retention-days: 14
+      # Somebody hands this one in at the store. It does not go onto our page.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-store
+          path: out/store/*
+          if-no-files-found: error
+          retention-days: 90
+
+  publish-page:
+    name: on our page
+    if: github.ref_type == 'tag'
+    needs: [version, sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Nobody else writes into provider-latest at the same time.
+    concurrency:
+      group: publish-provider-latest
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: android-page
+          path: page
+      - name: The package, and then the list that the apps read
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash mobile/android/release/publish.sh "${{ needs.version.outputs.version }}" "${{ needs.version.outputs.code }}" page
