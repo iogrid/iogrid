@@ -1,6 +1,9 @@
 package computer
 
-import "errors"
+import (
+	"errors"
+	"runtime"
+)
 
 // Problem is what can go wrong, by the code that programs know it by (docs/contracts/vpn-computer-v1.md).
 type Problem string
@@ -35,10 +38,15 @@ const (
 	SignedOut     Problem = "signed_out"
 	BalanceEmpty  Problem = "balance_empty"
 	AccountFrozen Problem = "account_frozen"
+	// MonthEnded: the month that was paid on the number of this computer is over (number.go).
+	MonthEnded Problem = "month_ended"
 	// These two are about what was asked.
 	NotAllowed    Problem = "not_allowed"
 	NotUnderstood Problem = "not_understood"
 )
+
+// here is how this computer is called.
+var here = map[bool]string{true: "Mac", false: "computer"}[runtime.GOOS == "darwin"]
 
 // The words are those of the iPhone app (mobile/iphone/Shared/Order.swift).
 var words = map[Problem]string{
@@ -60,9 +68,10 @@ var words = map[Problem]string{
 	MonthWornOut:   "Ten different devices have used this month, and it takes no more. The next month does.",
 	MonthOver:      "The paid month is over. The next one counts here too, once it is paid. If it has a new code, enter that one.",
 	TakenOff:       "This computer was taken off the month. To bring it back, enter the code again.",
-	SignedOut:      "This Mac was signed out. Sign in again.",
+	SignedOut:      "This " + here + " was signed out. Sign in again.",
 	BalanceEmpty:   "Your GRID is used up.",
 	AccountFrozen:  "We have stopped your account. Questions? Write to support@iogrid.org.",
+	MonthEnded:     "Your paid month is over. Sign in to go on.",
 	NotAllowed:     "Only the person who sits at this computer can do that.",
 	NotUnderstood:  "The VPN does not know that.",
 }

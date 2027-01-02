@@ -184,7 +184,7 @@ func (e *Engine) talk(ctx context.Context, c net.Conn, heard func(waits bool) bo
 		if !heard(true) {
 			return
 		}
-		answer := e.answer(ctx, line)
+		answer := e.answer(ctx, e.sys.account(c), line)
 		heard(false)
 		if json.NewEncoder(c).Encode(answer) != nil || err != nil {
 			return
@@ -192,7 +192,8 @@ func (e *Engine) talk(ctx context.Context, c net.Conn, heard func(waits bool) bo
 	}
 }
 
-func (e *Engine) answer(ctx context.Context, line []byte) any {
+// answer is for the account that asks.
+func (e *Engine) answer(ctx context.Context, asks string, line []byte) any {
 	var o order
 	d := json.NewDecoder(bytes.NewReader(line))
 	d.DisallowUnknownFields()
@@ -213,11 +214,11 @@ func (e *Engine) answer(ctx context.Context, line []byte) any {
 	}
 	switch o.Do {
 	case "status":
-		return e.Status(ctx)
+		return e.Status(ctx, asks)
 	case "on":
-		return e.on(o.Place)
+		return e.on(asks, o.Place)
 	case "off":
-		return e.off()
+		return e.off(asks)
 	case "places":
 		var all Places
 		if all, err = e.places(ctx); err == nil {
@@ -228,9 +229,9 @@ func (e *Engine) answer(ctx context.Context, line []byte) any {
 	case "month-off":
 		s, err = e.leaveMonth(ctx, o.Device)
 	case "sign-in":
-		s, err = e.signIn(ctx, o.Device, o.Customer, o.Key)
+		s, err = e.signIn(ctx, asks, o.Device, o.Customer, o.Key)
 	case "sign-out":
-		s, err = e.signOut()
+		s, err = e.signOut(asks)
 	}
 	if err != nil {
 		return refusal(err)
@@ -260,6 +261,14 @@ func (c Client) Month(ctx context.Context, code string) (Status, error) {
 // MonthOff takes a device off that month, or with "" this computer.
 func (c Client) MonthOff(ctx context.Context, device string) (Status, error) {
 	return ask[Status](ctx, c, order{Do: "month-off", Device: device})
+}
+
+// SignIn gives the service the key that this device has got in the account of a person, SignOut takes it away from it.
+func (c Client) SignIn(ctx context.Context, device, customer, key string) (Status, error) {
+	return ask[Status](ctx, c, order{Do: "sign-in", Device: device, Customer: customer, Key: key})
+}
+func (c Client) SignOut(ctx context.Context) (Status, error) {
+	return ask[Status](ctx, c, order{Do: "sign-out"})
 }
 
 // Places are where a computer is on now.

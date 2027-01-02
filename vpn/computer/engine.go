@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -28,7 +29,7 @@ type Status struct {
 	Version     string  `json:"version"`
 	// Closed: without the VPN nothing gets out here, as in a container.
 	Closed bool `json:"closed"`
-	// These are about the account of the person who sits here, where there has to be one (account.go).
+	// These are about the account of the person who asks, where there has to be one (account.go).
 	SignedIn  bool   `json:"signed_in"`
 	Device    string `json:"device"`
 	Available string `json:"available"` // thousand-millionths of a GRID
@@ -112,8 +113,8 @@ func New(server, folder, version string, out *log.Logger) (*Engine, error) {
 		return nil, err
 	}
 	e, err := newEngine(s, newUpdates(folder), server, folder, version, out)
-	if err == nil && macAsks {
-		e.askForAccount()
+	if err == nil {
+		e.askForAccount(runtime.GOOS != "darwin") // the app on a Mac shows nobody a month
 	}
 	return e, err
 }
@@ -162,7 +163,11 @@ func (e *Engine) Run(ctx context.Context) {
 		e.step(ctx)
 		e.mu.Lock()
 		switch { // also where nobody looks
+		case e.mayBePaid() && !e.isPaid():
+			e.lookAfter(ctx, time.Minute)
 		case !e.wish.isOn:
+		case e.mayBePaid():
+			e.lookAfter(ctx, time.Hour)
 		case e.asksForAccount:
 			e.lookAfter(ctx, time.Minute)
 		case e.memory.Month != "":
@@ -204,7 +209,7 @@ func (e *Engine) resume() {
 	switch {
 	case !m.On:
 		return
-	case e.asksForAccount && m.Account == nil:
+	case e.asksForAccount && m.Account == nil && !e.mayBePaid():
 		m.On = false // it was on with the number, under a version that asked for nothing else
 	case e.isContainer:
 		e.want(true, m.Place)
@@ -232,37 +237,37 @@ func (e *Engine) resume() {
 }
 
 // on switches the VPN on, or to another place. Without a place it takes the one of last time, or the nearest.
-func (e *Engine) on(place string) Status {
+func (e *Engine) on(asks, place string) Status {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if place == "" {
 		place = e.memory.Place
 	}
-	if e.asksForAccount && e.signedIn() == nil {
+	if e.asksForAccount && e.signedIn(asks) == nil && !e.mayBePaid() {
 		e.goOff()
 		e.keep()
 		e.status.State, e.status.Reason = Failed, SignedOut
-		return e.says()
+		return e.says(asks)
 	}
 	who := e.sits()
 	// Somebody asks once more while the computer is on its own connection: it still is, and the next try begins now.
 	if isBare := e.wish.isOn && e.status.Since == "" && e.status.Reason != ""; !isBare {
 		if e.status.Reason = ""; e.wish.isOn && e.wish.place == place && e.memory.For == who {
-			return e.says() // it is there, or on its way
+			return e.says(asks) // it is there, or on its way
 		}
 	}
 	e.want(true, place)
 	e.memory.On, e.memory.Place, e.memory.Boot, e.memory.For, e.memory.Resumed = true, place, e.sys.boot(), who, time.Time{}
 	e.keep()
-	return e.says()
+	return e.says(asks)
 }
 
-func (e *Engine) off() Status {
+func (e *Engine) off(asks string) Status {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.goOff()
 	e.keep()
-	return e.says()
+	return e.says(asks)
 }
 
 // goOff needs mu.
@@ -301,7 +306,8 @@ func (e *Engine) sits() string {
 	return ""
 }
 
-// isForAnother: the one who sits here now has not asked for it, and would not know through whose computer everything goes.
+// isForAnother: the one who sits here now has not asked for it, and would not know through whose computer everything goes,
+// or it would be paid by somebody else.
 func (e *Engine) isForAnother() bool {
 	now := e.sits()
 	e.mu.Lock()
@@ -310,7 +316,8 @@ func (e *Engine) isForAnother() bool {
 		e.memory.For = now
 		e.keep()
 	}
-	return now != "" && e.memory.For != now
+	a := e.memory.Account
+	return now != "" && (e.memory.For != now || e.asksForAccount && a != nil && a.For != "" && a.For != now)
 }
 
 // keep needs mu.
@@ -321,7 +328,7 @@ func (e *Engine) keep() {
 }
 
 // Status says how it is now, and asks our server for what is used if nobody has for a minute. The answer is in the next one.
-func (e *Engine) Status(ctx context.Context) Status {
+func (e *Engine) Status(ctx context.Context, asks string) Status {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	pause := time.Minute
@@ -329,7 +336,7 @@ func (e *Engine) Status(ctx context.Context) Status {
 		pause = 10 * time.Minute // Docker asks all the time whether it is well
 	}
 	e.lookAfter(ctx, pause)
-	return e.says()
+	return e.says(asks)
 }
 
 // lookAfter needs mu.
@@ -473,6 +480,9 @@ func (e *Engine) seek(ctx, asking context.Context, place string) error {
 			return NobodyThere
 		}
 		wanted = cmp.Or(wanted, place)
+	}
+	if err := e.clearNumber(asking); err != nil {
+		return err
 	}
 	me, err := e.me()
 	if err != nil {

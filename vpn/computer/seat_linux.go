@@ -102,6 +102,36 @@ func sits(all []sitting, uid uint32) bool {
 	})
 }
 
+// sits is the one person at the screen. Without a screen nobody is: on a server each account speaks for itself.
+func (l *linux) sits() string {
+	if l.isContainer {
+		return ""
+	}
+	all, err := l.seats.look()
+	if err != nil {
+		return ""
+	}
+	return theOne(all)
+}
+
+func theOne(all []sitting) string {
+	if !hasScreen(all) {
+		return ""
+	}
+	one := ""
+	for _, s := range all {
+		who := strconv.Itoa(int(s.uid))
+		if !sits(all, s.uid) || who == one {
+			continue
+		}
+		if one != "" {
+			return "" // several, with a screen each
+		}
+		one = who
+	}
+	return one
+}
+
 // hasScreen: somebody sits there in front of windows, or may sign in there.
 func hasScreen(all []sitting) bool {
 	return slices.ContainsFunc(all, func(s sitting) bool {

@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/iogrid/iogrid/vpn/secret"
 )
 
 // who is this computer for our server: a number that it has made up itself, and its key. No name, no mail. The same as on
@@ -80,6 +82,10 @@ type memory struct {
 	// themselves. Without an account and without that, this computer was signed out, and says so.
 	Account *account `json:"account,omitempty"`
 	Left    bool     `json:"left,omitempty"`
+	// Sealed is the account where the system can seal it (vpn/secret). In memory it is there only when it could not be opened.
+	Sealed []byte `json:"sealed,omitempty"`
+	// Paid is what is known about a month on the number (number.go). A version that knew only the number has not written it.
+	Paid string `json:"paid,omitempty"`
 	// Look is when it asks for a new version again.
 	Look time.Time `json:"look,omitzero"`
 	// Told is the place in the command that has made the container, and File stands for the code that came with it.
@@ -88,15 +94,14 @@ type memory struct {
 	file string
 	// aside is where a file is now that could not be read. A paid month belongs to the number in it, so it is kept.
 	aside string
-	// isNew: the number was made just now.
-	isNew bool
+	// isNew: the key of WireGuard was made just now, and the number too unless it isBack.
+	isNew, isBack bool
 }
 
 // memoryOf is the file in the folder of the service.
 func memoryOf(folder string) string { return filepath.Join(folder, "state.json") }
 
-// rest is what stays when the service is taken away: the number alone. A month that is paid now belongs to it. For the
-// next month the code is needed again, and the device that has paid shows it.
+// rest is what stays when the service is taken away: the number alone, where a month may be paid on it.
 func rest(folder string) error {
 	if _, err := os.Stat(memoryOf(folder)); errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -105,7 +110,11 @@ func rest(folder string) error {
 	if err != nil {
 		return err
 	}
-	err = (&memory{who: who{Number: m.Number}, file: m.file}).save()
+	if m.Paid == useless {
+		err = os.Remove(m.file)
+	} else {
+		err = (&memory{who: who{Number: m.Number}, file: m.file}).save()
+	}
 	old, _ := filepath.Glob(m.file + ".*") // what could not be read at some time
 	for _, file := range old {
 		err = errors.Join(err, os.Remove(file))
@@ -135,6 +144,7 @@ func remember(file string) (*memory, error) {
 		// Half a file is none: then it is a new computer, and the VPN works.
 		isWhole := json.Unmarshal(b, m) == nil && len(m.Number) == 16
 		if isWhole && m.public() != nil {
+			m.open()
 			return m, nil
 		}
 		if isWhole && len(m.Key) == 0 { // the VPN was taken away, and is here again
@@ -150,17 +160,39 @@ func remember(file string) (*memory, error) {
 		return nil, err
 	}
 	if m.isNew = true; number != "" {
-		m.Number = number
+		m.Number, m.isBack = number, true
 	}
 	return m, m.save()
 }
 
 func (m *memory) save() error {
-	b, err := json.Marshal(m)
+	out := *m
+	if secret.Seals && m.Account != nil {
+		b, err := json.Marshal(m.Account)
+		if err == nil {
+			out.Account = nil
+			out.Sealed, err = secret.Seal(b)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	b, err := json.Marshal(out)
 	if err != nil {
 		return err
 	}
 	return write(m.file, b)
+}
+
+// open: only the service can. An administrator who takes the VPN away finds the account shut, and leaves it as it is.
+func (m *memory) open() {
+	if len(m.Sealed) == 0 {
+		return
+	}
+	var a account
+	if b, err := secret.Open(m.Sealed); err == nil && json.Unmarshal(b, &a) == nil {
+		m.Account, m.Sealed = &a, nil
+	}
 }
 
 // write puts a file there in one step, for the system alone.

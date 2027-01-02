@@ -44,6 +44,30 @@ func TestWhoMayAsk(t *testing.T) {
 	}
 }
 
+func TestTheOneAtTheScreen(t *testing.T) {
+	one := sitting{uid: 1000, seat: "seat0", class: "user", kind: "wayland", isActive: true}
+	two := sitting{uid: 1001, seat: "seat1", class: "user", kind: "x11", isActive: true}
+	away := sitting{uid: 1001, seat: "seat0", class: "user", kind: "wayland"}
+	text := sitting{uid: 0, seat: "seat0", class: "user", kind: "tty", isActive: true}
+	greeter := sitting{uid: 120, seat: "seat0", class: "greeter", kind: "wayland", isActive: true}
+	for what, c := range map[string]struct {
+		all  []sitting
+		want string
+	}{
+		"one":                         {[]sitting{one}, "1000"},
+		"one, twice":                  {[]sitting{one, one}, "1000"},
+		"another one is signed in":    {[]sitting{away, one}, "1000"},
+		"two screens":                 {[]sitting{one, two}, ""},
+		"somebody is just signing in": {[]sitting{away, greeter}, ""},
+		"a server with a keyboard":    {[]sitting{text}, ""},
+		"nobody":                      {nil, ""},
+	} {
+		if got := theOne(c.all); got != c.want {
+			t.Errorf("%s: %q", what, got)
+		}
+	}
+}
+
 // The system itself says in which groups the one at the other end is.
 func TestTheGroupsOfTheOther(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s")

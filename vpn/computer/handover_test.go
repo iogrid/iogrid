@@ -85,7 +85,7 @@ func play(self, version, fault string) int {
 		return 6
 	}
 	if fault == "asks for an account" {
-		e.askForAccount()
+		e.askForAccount(false)
 	}
 	p.before = func() *way { return e.way }
 	e.gate.page = is.Server + "/hotspot-detect.html"

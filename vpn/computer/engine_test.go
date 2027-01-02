@@ -329,7 +329,7 @@ func (o *ours) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = fmt.Fprintf(w, `,{"region":%q,"healthy_providers":1}`, id)
 		}
 		_, _ = io.WriteString(w, `]}`)
-	case o.people != nil && key != "":
+	case o.people != nil && strings.HasPrefix(key, "iog_"):
 		o.account(w, r, key)
 	case strings.HasPrefix(r.URL.Path, "/v1/vpn/months"):
 		o.month(w, r)
@@ -356,7 +356,7 @@ func (o *ours) session(w http.ResponseWriter, r *http.Request) {
 	}
 	o.heard = append(o.heard, in.Number)
 	its := map[string]any{"session_id": "s"}
-	if o.people != nil {
+	if o.people != nil && !o.hasPaid(in.Number) {
 		p := o.people[in.Number]
 		switch {
 		case p == nil || p.customer != in.Customer:
@@ -418,8 +418,8 @@ type world struct {
 	end    func() // the service ends as the system ends it
 	// command is the place in the command of a container, if this is one.
 	command *string
-	// asks for an account, as on a Mac.
-	asks bool
+	// asks for an account, and keepsMonth where one is paid on the number: not on a Mac.
+	asks, keepsMonth bool
 }
 
 func newWorld(t *testing.T) *world {
@@ -464,7 +464,7 @@ func (w *world) start(t *testing.T) {
 		t.Fatal(err)
 	}
 	if w.asks {
-		w.engine.askForAccount()
+		w.engine.askForAccount(w.keepsMonth)
 	}
 	w.engine.gate.page = w.web.URL + "/hotspot-detect.html"
 	w.engine.ours.isOut = func(netip.Addr) bool { return true }
@@ -1035,7 +1035,7 @@ func TestTheSocket(t *testing.T) {
 			}
 		}
 		for code, said := range words {
-			if row := fmt.Sprintf("| `%s` | %s |", string(code), said); code != NotAllowed && code != NotUnderstood && !strings.Contains(string(text), row) {
+			if row := fmt.Sprintf("| `%s` | %s", string(code), strings.Replace(said, "This Mac", "This computer", 1)); code != NotAllowed && code != NotUnderstood && !strings.Contains(string(text), row) {
 				t.Error("the contract does not have", row)
 			}
 		}

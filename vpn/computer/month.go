@@ -231,7 +231,14 @@ func (e *Engine) look(ctx context.Context) {
 	e.asking.Lock()
 	defer e.asking.Unlock()
 	if e.asksForAccount {
-		e.lookAtPurse(ctx)
+		e.mu.Lock()
+		isNumber := e.mayBePaid()
+		e.mu.Unlock()
+		if isNumber {
+			_ = e.lookAtNumber(ctx)
+		} else {
+			e.lookAtPurse(ctx)
+		}
 		return
 	}
 	p, err := e.ours.plan(ctx, e.memory.who)
@@ -250,9 +257,9 @@ func (e *Engine) look(ctx context.Context) {
 	}
 }
 
-// join asks with every code. It needs asking.
-func (e *Engine) join(ctx context.Context) {
-	isClear := true
+// join asks with every code, and says whether all answers were clear. It needs asking.
+func (e *Engine) join(ctx context.Context) (isClear bool) {
+	isClear = true
 	for i, code := range e.codes() {
 		if code == "" {
 			continue
@@ -266,7 +273,7 @@ func (e *Engine) join(ctx context.Context) {
 		switch {
 		case err == nil, why == TakenOff, why == MonthFull, why == MonthWornOut, why == NoMonth:
 		default:
-			return // not clear: everything stays, and it asks again
+			return false // everything stays, and it asks again
 		}
 		// The one in use is kept for ever, unless somebody has taken this computer off.
 		if why == TakenOff || i > 0 && (why == NoMonth || m.Complete) {
@@ -288,6 +295,7 @@ func (e *Engine) join(ctx context.Context) {
 	if isClear {
 		e.joined = time.Now()
 	}
+	return isClear
 }
 
 // isPaidAfterAll asks with the codes when the free amount is used up. Whoever asks already may take long, and the loop
@@ -307,6 +315,9 @@ func (e *Engine) isPaidAfterAll(ctx context.Context) bool {
 
 // show needs mu.
 func (e *Engine) show(p plan) {
+	if e.memory.Account != nil {
+		return // the question was from before the person has signed in
+	}
 	e.status.Used, e.status.Free, e.status.PaidUntil = p.Used, p.Free, p.until()
 	if e.status.PaidUntil == "" || !e.status.Reason.endsWithAMonth() {
 		return

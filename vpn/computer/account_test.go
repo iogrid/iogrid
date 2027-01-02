@@ -84,11 +84,15 @@ func (w *world) line(t *testing.T, line string) (s Status, answer string) {
 	return s, strings.TrimSpace(string(b))
 }
 
-// left waits until the service knows the balance.
-func (w *world) left(t *testing.T, amount string) {
+// left waits until the service knows the balance. It asks in the name of the account who, if there is one.
+func (w *world) left(t *testing.T, amount string, who ...string) {
 	t.Helper()
 	for range 100 {
-		if s, _ := w.line(t, `{"do":"status"}`); s.Available == amount && s.Price == "1000000000" {
+		s, _ := w.line(t, `{"do":"status"}`)
+		if len(who) > 0 {
+			s = w.engine.Status(t.Context(), who[0])
+		}
+		if s.Available == amount && s.Price == "1000000000" {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -340,8 +344,8 @@ func TestASignInThatCannotBeWrittenDown(t *testing.T) {
 	w.engine.mu.Unlock()
 }
 
-// On the other systems there is no account.
-func TestNobodySignsInElsewhere(t *testing.T) {
+// In a container there is no account.
+func TestNobodySignsInToAContainer(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	for _, line := range []string{signInLine(deviceOne, personOne, keyOne), `{"do":"sign-out"}`} {

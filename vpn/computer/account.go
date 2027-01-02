@@ -1,19 +1,17 @@
 package computer
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
 	"regexp"
-	"runtime"
 	"time"
 )
 
-// On a Mac a person signs in first, and what goes through the VPN is paid from their balance (the contract, "A Mac asks for
-// an account"). The sign-in itself stays in the app; the service gets a key of its own, for this device alone.
-
-// macAsks: Linux and Windows have only the number of the computer so far.
-const macAsks = runtime.GOOS == "darwin"
+// A person signs in first, and what goes through the VPN is paid from their balance (the contract, "The VPN asks for an
+// account"). The sign-in itself stays in the app; the service gets a key of its own, for this device alone. In a container
+// there is nobody who could sign in (container.go).
 
 // account is this computer as a device of a person.
 type account struct {
@@ -38,36 +36,46 @@ var (
 	amount     = regexp.MustCompile(`^-?[0-9]{1,30}$`)
 )
 
-// askForAccount is for a computer on which nobody uses the VPN without one. The number of this computer stays in the file,
-// because a paid month may be on it, and nothing here asks with it any more.
-func (e *Engine) askForAccount() {
+// askForAccount is for a computer on which nobody uses the VPN without one. With keepsMonth a month that is paid on the
+// number goes on until it is over (number.go). Without it the number stays in the file, because a paid month may be on it,
+// and nothing here asks with it any more.
+func (e *Engine) askForAccount(keepsMonth bool) {
 	e.asksForAccount, e.status.MonthReason = true, ""
 	m := e.memory
+	if keepsMonth {
+		e.takeOver()
+		if e.isPaid() {
+			e.status.PaidUntil = m.Paid
+		}
+	}
 	if m.isNew {
 		m.Left = true
 		e.keep()
 	}
-	if m.Account == nil && !m.Left {
+	if m.Account == nil && !m.Left && !e.mayBePaid() {
 		e.status.Reason = SignedOut
 	}
 }
 
-// signedIn is the account of the person who sits here, or nil. It needs mu.
-func (e *Engine) signedIn() *account {
+// person is who sits here, or who asks where nobody does: on a server, or where several people have a screen each.
+func (e *Engine) person(asks string) string { return cmp.Or(e.sits(), asks) }
+
+// signedIn is the account of this person, or nil. It needs mu.
+func (e *Engine) signedIn(asks string) *account {
 	a := e.memory.Account
 	if !e.asksForAccount || a == nil {
 		return nil
 	}
-	if now := e.sits(); now != "" && a.For != "" && a.For != now {
+	if now := e.person(asks); now != "" && a.For != "" && a.For != now {
 		return nil
 	}
 	return a
 }
 
-// says is the status for the person who sits here. It needs mu.
-func (e *Engine) says() Status {
+// says is the status for this person. It needs mu.
+func (e *Engine) says(asks string) Status {
 	s := e.status
-	if a := e.signedIn(); a != nil {
+	if a := e.signedIn(asks); a != nil {
 		s.SignedIn, s.Device, s.Available, s.Price = true, a.Device, e.purse.Available, e.purse.Price
 	}
 	return s
@@ -80,7 +88,10 @@ func (e *Engine) me() (who, error) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	a := e.signedIn()
+	a := e.signedIn("")
+	if a == nil && e.isPaid() {
+		return e.memory.who, nil
+	}
 	if a == nil {
 		return who{}, SignedOut
 	}
@@ -88,41 +99,45 @@ func (e *Engine) me() (who, error) {
 }
 
 // signIn takes the key that the app has got for this device. The VPN goes off if it was on for another one.
-func (e *Engine) signIn(ctx context.Context, device, customer, key string) (Status, error) {
+func (e *Engine) signIn(ctx context.Context, asks, device, customer, key string) (Status, error) {
 	own, err := newWho()
 	if err != nil {
 		return Status{}, err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	now := e.sits()
+	now := e.person(asks)
 	if a := e.memory.Account; a != nil && a.Key == key && a.Device == device && a.Customer == customer && a.For == now {
-		return e.says(), nil
+		return e.says(asks), nil
 	}
 	if err := e.belongsTo(&account{Device: device, Customer: customer, Key: key, Own: own.Key, For: now}); err != nil {
 		return Status{}, err
 	}
 	e.asked = time.Time{}
 	e.lookAfter(ctx, 0)
-	return e.says(), nil
+	return e.says(asks), nil
 }
 
-func (e *Engine) signOut() (Status, error) {
+func (e *Engine) signOut(asks string) (Status, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.mayBePaid() {
+		return e.says(asks), nil // nobody is signed in, and the month goes on
+	}
 	if err := e.belongsTo(nil); err != nil {
 		return Status{}, err
 	}
-	return e.says(), nil
+	return e.says(asks), nil
 }
 
 // belongsTo needs mu. What cannot be written down has not happened: after the next start the key before would be here again.
 func (e *Engine) belongsTo(a *account) error {
 	m := e.memory
-	was, left, on := m.Account, m.Left, m.On
+	was, status := *m, e.status
 	m.Account, m.Left, m.On = a, a == nil, false
+	e.leaveNumber()
 	if err := m.save(); err != nil {
-		m.Account, m.Left, m.On = was, left, on
+		*m, e.status = was, status
 		return err
 	}
 	e.goOff()
@@ -134,14 +149,16 @@ func (e *Engine) belongsTo(a *account) error {
 func (e *Engine) isOver() Problem {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.asksForAccount && e.memory.Account == nil {
-		return SignedOut
+	if e.asksForAccount && e.memory.Account == nil && !e.mayBePaid() {
+		return cmp.Or(e.over, SignedOut)
 	}
 	return e.over
 }
 
 // endsAll: these do not go away by another try, and whoever switched the VPN on does not expect it to come back by itself.
-func (p Problem) endsAll() bool { return p == SignedOut || p == BalanceEmpty || p == AccountFrozen }
+func (p Problem) endsAll() bool {
+	return p == SignedOut || p == BalanceEmpty || p == AccountFrozen || p == MonthEnded
+}
 
 // hears keeps what our server says about the account in any answer. isHere: it is still the one that has asked.
 func (e *Engine) hears(me who, b *purse, err error) (isHere bool) {
