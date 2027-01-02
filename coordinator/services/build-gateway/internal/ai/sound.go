@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/iogrid/iogrid/coordinator/shared/direct"
 )
 
 func isLate(err error) bool { return errors.Is(err, context.DeadlineExceeded) }
@@ -209,7 +211,7 @@ func (d *Door) transcribe(w http.ResponseWriter, r *http.Request) {
 	}
 	body, contentType := q.forModel(m)
 	a, no := d.ask(r.Context(), call{
-		who: who, model: m, units: TranscriptUnits(q.longest()),
+		who: who, model: m, units: direct.TranscriptUnits(q.longest()),
 		path: "/v1/audio/transcriptions", contentType: contentType, body: body, within: 2 * time.Minute, atLeast: q.plain(),
 	})
 	if no != nil {
@@ -230,7 +232,7 @@ func (d *Door) transcribe(w http.ResponseWriter, r *http.Request) {
 	out := pieces(w)
 	howLong(out.Header(), a.Header)
 	q.write(out, t)
-	a.end(answered, TranscriptUnits(time.Duration(t.Duration*float64(time.Second))))
+	a.end(answered, direct.TranscriptUnits(time.Duration(t.Duration*float64(time.Second))))
 }
 
 func (q *recording) write(w writer, t transcript) {
@@ -310,7 +312,7 @@ func (d *Door) speak(w http.ResponseWriter, r *http.Request) {
 		no.write(w)
 		return
 	}
-	units := SpeechUnits(characters)
+	units := direct.SpeechUnits(characters)
 	forModel, _ := json.Marshal(q)
 	a, no := d.ask(r.Context(), call{
 		who: who, model: m, units: units, path: "/v1/audio/speech", contentType: "application/json", body: forModel, within: 2 * time.Minute,

@@ -1,0 +1,266 @@
+{
+ "about": "Read by the tests in Go and Rust: docs/contracts/direct-v1.md. The keys were made for this file and are used nowhere else.",
+ "keys": {
+  "keys": [
+   {
+    "kty": "OKP",
+    "crv": "Ed25519",
+    "alg": "EdDSA",
+    "use": "sig",
+    "kid": "UDDReOZl1ipXAfp9wYsm13sDBMK5og--QWdBjzuf6o4",
+    "x": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w"
+   },
+   {
+    "kty": "OKP",
+    "crv": "Ed25519",
+    "alg": "EdDSA",
+    "use": "sig",
+    "kid": "aVBtapLd11SUVKIMGJfPzOEDuN0sXcmzJQNVT-_sKEU",
+    "x": "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q"
+   }
+  ]
+ },
+ "seeds": {
+  "ours": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+  "ours_next": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+  "the_door_signs_receipts_with": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM"
+ },
+ "passes": [
+  {
+   "name": "for a model",
+   "now": 1800000300,
+   "pass": "eyJhbGciOiJFZERTQSIsImtpZCI6IlVERFJlT1psMWlwWEFmcDl3WXNtMTNzREJNSzVvZy0tUVdkQmp6dWY2bzQiLCJ0eXAiOiJpb2dyaWQtZGlyZWN0K2p3dCJ9.eyJpc3MiOiJpb2dyaWQiLCJqdGkiOiJhMGExYTJhM2E0YTVhNmE3YThhOWFhYWJhY2FkYWVhZiIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwNjAwLCJmcm9tIjoiRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRSIsInNpZ25zIjoiN1Vrb3hpalJ3c2JxNlFNNGtGbVZZU2xaSnpwY1lfazJOc0ZHRkt5SE45RSIsInRvIjoiSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSSIsImtpbmQiOiJhaSIsInJ1biI6IjAwMTEyMjMzNDQ1NTY2Nzc4ODk5YWFiYmNjZGRlZWZmIiwibW9zdCI6MTAwMCwib3duIjpmYWxzZSwiZm9yIjoiMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYifQ.kiqJY_1qZwwMFZ6UixyYfVFzsfo_C7OhsWr9XzFpEGPReJNh9mx5qCeobuk6Rp9YlN0-50PrXLUZM3CrBMIlBg",
+   "says": {
+    "exp": 1800000600,
+    "for": "0123456789abcdef0123456789abcdef",
+    "from": "ERERERERERERERERERERERERERERERERERERERERERE",
+    "iat": 1800000000,
+    "iss": "iogrid",
+    "jti": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "kind": "ai",
+    "most": 1000,
+    "own": false,
+    "run": "00112233445566778899aabbccddeeff",
+    "signs": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E",
+    "to": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI"
+   }
+  },
+  {
+   "name": "at the customer's own computer, by a clock that is 60 s behind",
+   "now": 1799999940,
+   "pass": "eyJhbGciOiJFZERTQSIsImtpZCI6IlVERFJlT1psMWlwWEFmcDl3WXNtMTNzREJNSzVvZy0tUVdkQmp6dWY2bzQiLCJ0eXAiOiJpb2dyaWQtZGlyZWN0K2p3dCJ9.eyJpc3MiOiJpb2dyaWQiLCJqdGkiOiJhMGExYTJhM2E0YTVhNmE3YThhOWFhYWJhY2FkYWVhZiIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwNjAwLCJmcm9tIjoiRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRSIsInNpZ25zIjoiN1Vrb3hpalJ3c2JxNlFNNGtGbVZZU2xaSnpwY1lfazJOc0ZHRkt5SE45RSIsInRvIjoiSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSSIsImtpbmQiOiJhaSIsInJ1biI6IjAwMTEyMjMzNDQ1NTY2Nzc4ODk5YWFiYmNjZGRlZWZmIiwibW9zdCI6MTAwMCwib3duIjp0cnVlLCJmb3IiOiIwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZiJ9.5xvrsjXUJCSfNxiBHxgNsZ8TGzfk7wD_vwg_IodpMNolwCT2_jHC7frJCdexb2YqdRCeW6YZeNGe6IJI2GwTCg",
+   "says": {
+    "exp": 1800000600,
+    "for": "0123456789abcdef0123456789abcdef",
+    "from": "ERERERERERERERERERERERERERERERERERERERERERE",
+    "iat": 1800000000,
+    "iss": "iogrid",
+    "jti": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "kind": "ai",
+    "most": 1000,
+    "own": true,
+    "run": "00112233445566778899aabbccddeeff",
+    "signs": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E",
+    "to": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI"
+   }
+  },
+  {
+   "name": "for a build, signed with our next key, in its last second",
+   "now": 1800000599,
+   "pass": "eyJhbGciOiJFZERTQSIsImtpZCI6ImFWQnRhcExkMTFTVVZLSU1HSmZQek9FRHVOMHNYY216SlFOVlQtX3NLRVUiLCJ0eXAiOiJpb2dyaWQtZGlyZWN0K2p3dCJ9.eyJpc3MiOiJpb2dyaWQiLCJqdGkiOiJhMGExYTJhM2E0YTVhNmE3YThhOWFhYWJhY2FkYWVhZiIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwNjAwLCJmcm9tIjoiRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRSIsInNpZ25zIjoiN1Vrb3hpalJ3c2JxNlFNNGtGbVZZU2xaSnpwY1lfazJOc0ZHRkt5SE45RSIsInRvIjoiSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSSIsImtpbmQiOiJidWlsZCIsInJ1biI6IjAwMTEyMjMzNDQ1NTY2Nzc4ODk5YWFiYmNjZGRlZWZmIiwibW9zdCI6MCwib3duIjpmYWxzZSwiZm9yIjoiMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYifQ.AdqZW-V4eid8WJyohfQD20rsko7MgH6Q1fGbJuq6t45RjQkkE39MzTv8KOFhlWzMpAsyT68G04xuUXFFQzi8Ag",
+   "says": {
+    "exp": 1800000600,
+    "for": "0123456789abcdef0123456789abcdef",
+    "from": "ERERERERERERERERERERERERERERERERERERERERERE",
+    "iat": 1800000000,
+    "iss": "iogrid",
+    "jti": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "kind": "build",
+    "most": 0,
+    "own": false,
+    "run": "00112233445566778899aabbccddeeff",
+    "signs": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E",
+    "to": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI"
+   }
+  },
+  {
+   "name": "with a field that we do not know",
+   "now": 1800000300,
+   "pass": "eyJhbGciOiJFZERTQSIsImtpZCI6IlVERFJlT1psMWlwWEFmcDl3WXNtMTNzREJNSzVvZy0tUVdkQmp6dWY2bzQiLCJ0eXAiOiJpb2dyaWQtZGlyZWN0K2p3dCJ9.eyJleHAiOjE4MDAwMDA2MDAsImZvciI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiZnJvbSI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJpYXQiOjE4MDAwMDAwMDAsImlzcyI6ImlvZ3JpZCIsImp0aSI6ImEwYTFhMmEzYTRhNWE2YTdhOGE5YWFhYmFjYWRhZWFmIiwia2luZCI6ImFpIiwibGF0ZXIiOjEsIm1vc3QiOjEwMDAsIm93biI6ZmFsc2UsInJ1biI6IjAwMTEyMjMzNDQ1NTY2Nzc4ODk5YWFiYmNjZGRlZWZmIiwic2lnbnMiOiI3VWtveGlqUndzYnE2UU00a0ZtVllTbFpKenBjWV9rMk5zRkdGS3lITjlFIiwidG8iOiJJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJIn0.TlmTUzaWY5B31Q7TqlcFE0kEj-cV8Hh6OTIjgJ9y2lkFgYygqS2GYgljAOX7Wl5LMlBvIQ8MOEsf8mhGeg3YCQ",
+   "refused": "form"
+  },
+  {
+   "name": "with a field twice, and both say the same",
+   "now": 1800000300,
+   "pass": "eyJhbGciOiJFZERTQSIsImtpZCI6IlVERFJlT1psMWlwWEFmcDl3WXNtMTNzREJNSzVvZy0tUVdkQmp6dWY2bzQiLCJ0eXAiOiJpb2dyaWQtZGlyZWN0K2p3dCJ9.eyJleHAiOjE4MDAwMDA2MDAsImZvciI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiZnJvbSI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJpYXQiOjE4MDAwMDAwMDAsImlzcyI6ImlvZ3JpZCIsImp0aSI6ImEwYTFhMmEzYTRhNWE2YTdhOGE5YWFhYmFjYWRhZWFmIiwia2luZCI6ImFpIiwibW9zdCI6MTAwMCwib3duIjpmYWxzZSwib3duIjpmYWxzZSwicnVuIjoiMDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmYiLCJzaWducyI6IjdVa294aWpSd3NicTZRTTRrRm1WWVNsWkp6cGNZX2syTnNGR0ZLeUhOOUUiLCJ0byI6IklpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUkifQ.dDv16TQfaCPhQ4QrnbwX4YynPKpfxqSWKF8vN_oFxyE_TqOCRFX8AkuLZx0GHpRCNDCNG5J8UELn93Vk0lPuBQ",
+   "refused": "form"
+  },
+  {
+   "name": "without the field that says whose computer it is",
+   "now": 1800000300,
+   "pass": "eyJhbGciOiJFZERTQSIsImtpZCI6IlVERFJlT1psMWlwWEFmcDl3WXNtMTNzREJNSzVvZy0tUVdkQmp6dWY2bzQiLCJ0eXAiOiJpb2dyaWQtZGlyZWN0K2p3dCJ9.eyJleHAiOjE4MDAwMDA2MDAsImZvciI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiZnJvbSI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJpYXQiOjE4MDAwMDAwMDAsImlzcyI6ImlvZ3JpZCIsImp0aSI6ImEwYTFhMmEzYTRhNWE2YTdhOGE5YWFhYmFjYWRhZWFmIiwia2luZCI6ImFpIiwibW9zdCI6MTAwMCwicnVuIjoiMDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmYiLCJzaWducyI6IjdVa294aWpSd3NicTZRTTRrRm1WWVNsWkp6cGNZX2syTnNGR0ZLeUhOOUUiLCJ0byI6IklpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUkifQ.n-Qja-hPp9--mvNTcWlSfn7MxLzy0NRgJov1FAumBe-hLJBP0Rtbnd2wrdGpHdgMpc-a4Zi8dc9F2Oe41ytxCw",
+   "refused": "form"
+  },
+  {
+   "name": "a pass of another kind that the same key could sign",
+   "now": 1800000300,
+   "pass": "eyJhbGciOiJFZERTQSIsImtpZCI6IlVERFJlT1psMWlwWEFmcDl3WXNtMTNzREJNSzVvZy0tUVdkQmp6dWY2bzQiLCJ0eXAiOiJpb2dyaWQtcGFzcytqd3QifQ.eyJleHAiOjE4MDAwMDA2MDAsImZvciI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiZnJvbSI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJpYXQiOjE4MDAwMDAwMDAsImlzcyI6ImlvZ3JpZCIsImp0aSI6ImEwYTFhMmEzYTRhNWE2YTdhOGE5YWFhYmFjYWRhZWFmIiwia2luZCI6ImFpIiwibW9zdCI6MTAwMCwib3duIjpmYWxzZSwicnVuIjoiMDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmYiLCJzaWducyI6IjdVa294aWpSd3NicTZRTTRrRm1WWVNsWkp6cGNZX2syTnNGR0ZLeUhOOUUiLCJ0byI6IklpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUkifQ.Zw-_4TZtz2i0cGrYj7X2mBWFHCGApZPbXtXGiog0QnwloiuNznda1Ec2vBSr_KSw_rXPASV0x2MeA84pkoWOCA",
+   "refused": "form"
+  },
+  {
+   "name": "a run where there is none: in the whole web",
+   "now": 1800000300,
+   "pass": "eyJhbGciOiJFZERTQSIsImtpZCI6IlVERFJlT1psMWlwWEFmcDl3WXNtMTNzREJNSzVvZy0tUVdkQmp6dWY2bzQiLCJ0eXAiOiJpb2dyaWQtZGlyZWN0K2p3dCJ9.eyJleHAiOjE4MDAwMDA2MDAsImZvciI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiZnJvbSI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJpYXQiOjE4MDAwMDAwMDAsImlzcyI6ImlvZ3JpZCIsImp0aSI6ImEwYTFhMmEzYTRhNWE2YTdhOGE5YWFhYmFjYWRhZWFmIiwia2luZCI6IndlYiIsIm1vc3QiOjEwMDAsIm93biI6ZmFsc2UsInJ1biI6IjAwMTEyMjMzNDQ1NTY2Nzc4ODk5YWFiYmNjZGRlZWZmIiwic2lnbnMiOiI3VWtveGlqUndzYnE2UU00a0ZtVllTbFpKenBjWV9rMk5zRkdGS3lITjlFIiwidG8iOiJJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJIn0.doS1CSAPzlUlmzvmhMmB_JbKe7cr_C0hVXzn1pLbzF-qk50BwQcIvrXYbDj9sbOIqJ_e5wwEW2IcwkY_-g0jDg",
+   "refused": "form"
+  },
+  {
+   "name": "nothing may be used with it",
+   "now": 1800000300,
+   "pass": "eyJhbGciOiJFZERTQSIsImtpZCI6IlVERFJlT1psMWlwWEFmcDl3WXNtMTNzREJNSzVvZy0tUVdkQmp6dWY2bzQiLCJ0eXAiOiJpb2dyaWQtZGlyZWN0K2p3dCJ9.eyJleHAiOjE4MDAwMDA2MDAsImZvciI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiZnJvbSI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJpYXQiOjE4MDAwMDAwMDAsImlzcyI6ImlvZ3JpZCIsImp0aSI6ImEwYTFhMmEzYTRhNWE2YTdhOGE5YWFhYmFjYWRhZWFmIiwia2luZCI6ImFpIiwibW9zdCI6MCwib3duIjpmYWxzZSwicnVuIjoiMDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmYiLCJzaWducyI6IjdVa294aWpSd3NicTZRTTRrRm1WWVNsWkp6cGNZX2syTnNGR0ZLeUhOOUUiLCJ0byI6IklpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUkifQ.-cJpCEGNkpVmOQTYqlpuFudx5rE6FP313AYXLP6m-Jn2Y4Vzs7kM2nps6RGGCWqrxEzxCXYNUCrstM8ZExW8Dw",
+   "refused": "form"
+  },
+  {
+   "name": "good for 601 s",
+   "now": 1800000300,
+   "pass": "eyJhbGciOiJFZERTQSIsImtpZCI6IlVERFJlT1psMWlwWEFmcDl3WXNtMTNzREJNSzVvZy0tUVdkQmp6dWY2bzQiLCJ0eXAiOiJpb2dyaWQtZGlyZWN0K2p3dCJ9.eyJleHAiOjE4MDAwMDA2MDEsImZvciI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiZnJvbSI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJpYXQiOjE4MDAwMDAwMDAsImlzcyI6ImlvZ3JpZCIsImp0aSI6ImEwYTFhMmEzYTRhNWE2YTdhOGE5YWFhYmFjYWRhZWFmIiwia2luZCI6ImFpIiwibW9zdCI6MTAwMCwib3duIjpmYWxzZSwicnVuIjoiMDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmYiLCJzaWducyI6IjdVa294aWpSd3NicTZRTTRrRm1WWVNsWkp6cGNZX2syTnNGR0ZLeUhOOUUiLCJ0byI6IklpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUkifQ.NGmgO1qm9mocQtrCSijozuGCrJB1-RVPCJDSP_fMFm_LYWI7c33e9H7yhLtCJ6y9KG7cD7pNn3sjxIRMqU5SAQ",
+   "refused": "form"
+  },
+  {
+   "name": "too long, with nothing but spaces",
+   "now": 1800000300,
+   "pass": "eyJhbGciOiJFZERTQSIsImtpZCI6IlVERFJlT1psMWlwWEFmcDl3WXNtMTNzREJNSzVvZy0tUVdkQmp6dWY2bzQiLCJ0eXAiOiJpb2dyaWQtZGlyZWN0K2p3dCJ9.eyJleHAiOjE4MDAwMDA2MDAsImZvciI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiZnJvbSI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJpYXQiOjE4MDAwMDAwMDAsImlzcyI6ImlvZ3JpZCIsImp0aSI6ImEwYTFhMmEzYTRhNWE2YTdhOGE5YWFhYmFjYWRhZWFmIiwia2luZCI6ImFpIiwibW9zdCI6MTAwMCwib3duIjpmYWxzZSwicnVuIjoiMDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmYiLCJzaWducyI6IjdVa294aWpSd3NicTZRTTRrRm1WWVNsWkp6cGNZX2syTnNGR0ZLeUhOOUUiLCJ0byI6IklpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUkifSAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA.u_IFkDPO6W1UG6gxPPi60vj-ns378HTSRvYmK_XH0s0oEXGlbNamIdJo4bNDlGqHDQSrTMCoSKfA9WK-Qm5NCA",
+   "refused": "form"
+  },
+  {
+   "name": "signed by somebody else, who says our key",
+   "now": 1800000300,
+   "pass": "eyJhbGciOiJFZERTQSIsImtpZCI6IlVERFJlT1psMWlwWEFmcDl3WXNtMTNzREJNSzVvZy0tUVdkQmp6dWY2bzQiLCJ0eXAiOiJpb2dyaWQtZGlyZWN0K2p3dCJ9.eyJleHAiOjE4MDAwMDA2MDAsImZvciI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiZnJvbSI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJpYXQiOjE4MDAwMDAwMDAsImlzcyI6ImlvZ3JpZCIsImp0aSI6ImEwYTFhMmEzYTRhNWE2YTdhOGE5YWFhYmFjYWRhZWFmIiwia2luZCI6ImFpIiwibW9zdCI6MTAwMCwib3duIjpmYWxzZSwicnVuIjoiMDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmYiLCJzaWducyI6IjdVa294aWpSd3NicTZRTTRrRm1WWVNsWkp6cGNZX2syTnNGR0ZLeUhOOUUiLCJ0byI6IklpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUkifQ.rcWsc60j2IJuCenOQ_elWRhE2otK0S9sTdA946IEI5zcY3XWOloeN0nVT3BH4ADi6CZxNsyzAjlthnpWagnHBg",
+   "refused": "signature"
+  },
+  {
+   "name": "with more than we have signed for",
+   "now": 1800000300,
+   "pass": "eyJhbGciOiJFZERTQSIsImtpZCI6IlVERFJlT1psMWlwWEFmcDl3WXNtMTNzREJNSzVvZy0tUVdkQmp6dWY2bzQiLCJ0eXAiOiJpb2dyaWQtZGlyZWN0K2p3dCJ9.eyJleHAiOjE4MDAwMDA2MDAsImZvciI6IjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmIiwiZnJvbSI6IkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkUiLCJpYXQiOjE4MDAwMDAwMDAsImlzcyI6ImlvZ3JpZCIsImp0aSI6ImEwYTFhMmEzYTRhNWE2YTdhOGE5YWFhYmFjYWRhZWFmIiwia2luZCI6ImFpIiwibW9zdCI6MTAwMSwib3duIjpmYWxzZSwicnVuIjoiMDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmYiLCJzaWducyI6IjdVa294aWpSd3NicTZRTTRrRm1WWVNsWkp6cGNZX2syTnNGR0ZLeUhOOUUiLCJ0byI6IklpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUkifQ.kiqJY_1qZwwMFZ6UixyYfVFzsfo_C7OhsWr9XzFpEGPReJNh9mx5qCeobuk6Rp9YlN0-50PrXLUZM3CrBMIlBg",
+   "refused": "signature"
+  },
+  {
+   "name": "by a clock that is 61 s behind",
+   "now": 1799999939,
+   "pass": "eyJhbGciOiJFZERTQSIsImtpZCI6IlVERFJlT1psMWlwWEFmcDl3WXNtMTNzREJNSzVvZy0tUVdkQmp6dWY2bzQiLCJ0eXAiOiJpb2dyaWQtZGlyZWN0K2p3dCJ9.eyJpc3MiOiJpb2dyaWQiLCJqdGkiOiJhMGExYTJhM2E0YTVhNmE3YThhOWFhYWJhY2FkYWVhZiIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwNjAwLCJmcm9tIjoiRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRSIsInNpZ25zIjoiN1Vrb3hpalJ3c2JxNlFNNGtGbVZZU2xaSnpwY1lfazJOc0ZHRkt5SE45RSIsInRvIjoiSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSSIsImtpbmQiOiJhaSIsInJ1biI6IjAwMTEyMjMzNDQ1NTY2Nzc4ODk5YWFiYmNjZGRlZWZmIiwibW9zdCI6MTAwMCwib3duIjpmYWxzZSwiZm9yIjoiMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYifQ.kiqJY_1qZwwMFZ6UixyYfVFzsfo_C7OhsWr9XzFpEGPReJNh9mx5qCeobuk6Rp9YlN0-50PrXLUZM3CrBMIlBg",
+   "refused": "early"
+  },
+  {
+   "name": "over, in the very second",
+   "now": 1800000600,
+   "pass": "eyJhbGciOiJFZERTQSIsImtpZCI6IlVERFJlT1psMWlwWEFmcDl3WXNtMTNzREJNSzVvZy0tUVdkQmp6dWY2bzQiLCJ0eXAiOiJpb2dyaWQtZGlyZWN0K2p3dCJ9.eyJpc3MiOiJpb2dyaWQiLCJqdGkiOiJhMGExYTJhM2E0YTVhNmE3YThhOWFhYWJhY2FkYWVhZiIsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwNjAwLCJmcm9tIjoiRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRVJFUkVSRSIsInNpZ25zIjoiN1Vrb3hpalJ3c2JxNlFNNGtGbVZZU2xaSnpwY1lfazJOc0ZHRkt5SE45RSIsInRvIjoiSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSWlJaUlpSSIsImtpbmQiOiJhaSIsInJ1biI6IjAwMTEyMjMzNDQ1NTY2Nzc4ODk5YWFiYmNjZGRlZWZmIiwibW9zdCI6MTAwMCwib3duIjpmYWxzZSwiZm9yIjoiMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYifQ.kiqJY_1qZwwMFZ6UixyYfVFzsfo_C7OhsWr9XzFpEGPReJNh9mx5qCeobuk6Rp9YlN0-50PrXLUZM3CrBMIlBg",
+   "refused": "old"
+  }
+ ],
+ "receipts": [
+  {
+   "name": "for 41 units",
+   "receipt": "1.a0a1a2a3a4a5a6a7a8a9aaabacadaeaf.41.K6L-p5A_De6OHwRzPqHcZIiruhEx--oKE69O7MgzViJhamG25ac_63CWlKsGGKtR_xulXmC0Z2KgT6N7ZbgpCQ",
+   "signs": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E",
+   "jti": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+   "amount": 41
+  },
+  {
+   "name": "for 50 GB, more than 32 bits",
+   "receipt": "1.a0a1a2a3a4a5a6a7a8a9aaabacadaeaf.50000000000.oM2GE3CJFb994ws1Up3Hnggnr5xqmlht6JdRyMjRqe2MZp0Od7wD6d6uS6piUT3srZaFHqjhFgzyRrykOklrDw",
+   "signs": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E",
+   "jti": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+   "amount": 50000000000
+  },
+  {
+   "name": "signed by another door",
+   "receipt": "1.a0a1a2a3a4a5a6a7a8a9aaabacadaeaf.41.8OMZIWH6vTuzkmcnspFDsZwI0oUVaj6fzrEGb3k0ZwEREujAmdGTgGGudJ49Mf1BZ_bzMrQpVEAEsqgK2AWsBw",
+   "signs": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E",
+   "refused": "signature"
+  },
+  {
+   "name": "another amount than the one that was signed",
+   "receipt": "1.a0a1a2a3a4a5a6a7a8a9aaabacadaeaf.410.K6L-p5A_De6OHwRzPqHcZIiruhEx--oKE69O7MgzViJhamG25ac_63CWlKsGGKtR_xulXmC0Z2KgT6N7ZbgpCQ",
+   "signs": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E",
+   "refused": "signature"
+  },
+  {
+   "name": "the amount with a zero before it",
+   "receipt": "1.a0a1a2a3a4a5a6a7a8a9aaabacadaeaf.041.K6L-p5A_De6OHwRzPqHcZIiruhEx--oKE69O7MgzViJhamG25ac_63CWlKsGGKtR_xulXmC0Z2KgT6N7ZbgpCQ",
+   "signs": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E",
+   "refused": "form"
+  },
+  {
+   "name": "of a second version",
+   "receipt": "2.a0a1a2a3a4a5a6a7a8a9aaabacadaeaf.41.K6L-p5A_De6OHwRzPqHcZIiruhEx--oKE69O7MgzViJhamG25ac_63CWlKsGGKtR_xulXmC0Z2KgT6N7ZbgpCQ",
+   "signs": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E",
+   "refused": "form"
+  }
+ ],
+ "units": [
+  {
+   "kind": "chat",
+   "in": 0,
+   "out": 0,
+   "units": 1
+  },
+  {
+   "kind": "chat",
+   "in": 1,
+   "out": 1,
+   "units": 3
+  },
+  {
+   "kind": "chat",
+   "in": 1000,
+   "out": 1000,
+   "units": 3
+  },
+  {
+   "kind": "chat",
+   "in": 1001,
+   "out": 1000,
+   "units": 4
+  },
+  {
+   "kind": "chat",
+   "in": 16384,
+   "out": 8192,
+   "units": 35
+  },
+  {
+   "kind": "transcription",
+   "milliseconds": 0,
+   "units": 1
+  },
+  {
+   "kind": "transcription",
+   "milliseconds": 1,
+   "units": 5
+  },
+  {
+   "kind": "transcription",
+   "milliseconds": 60000,
+   "units": 5
+  },
+  {
+   "kind": "transcription",
+   "milliseconds": 60001,
+   "units": 10
+  },
+  {
+   "kind": "speech",
+   "characters": 1,
+   "units": 10
+  },
+  {
+   "kind": "speech",
+   "characters": 1000,
+   "units": 10
+  },
+  {
+   "kind": "speech",
+   "characters": 1001,
+   "units": 20
+  }
+ ]
+}

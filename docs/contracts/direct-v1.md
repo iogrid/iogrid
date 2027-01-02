@@ -7,7 +7,8 @@ It adds to [`vpn-way-v1.md`](./vpn-way-v1.md) (the way), [`line-v1.md`](./line-v
 **Words.** The *door* is our program beside the customer's program. The *computer* is the provider's, with `iogridd`. The
 *desk* is the part of `iogridd` that answers the door. A *pass* lets one door to one computer. A *receipt* says what the door owes.
 
-`direct-v1/vectors.json` comes with the first library (it is not there yet): for each format good and bad examples with fixed keys. Go and Rust both test against it.
+[`direct-v1/vectors.json`](./direct-v1/vectors.json) has for each format good and bad examples with fixed keys, and examples of the units.
+Go (`coordinator/shared/direct`) and Rust both test against it. A bad one is refused with one of four words: `form`, `signature`, `early`, `old`.
 
 ## 1. The door asks for a pass
 
@@ -40,6 +41,8 @@ Then `POST /v1/direct/passes`, with the customer's API key as today (`Authorizat
 | `503` | `model_not_ready`, `model_busy`: as today | passes it on |
 | `503` | `no_direct_way`: computers are there, none can be reached from this network. `"through": true` says that the old way is still there | takes the old address while `through` is true, else passes it on |
 
+An error has the form of all of `/v1/ai`, so the door can hand it on as it is: `{"error": {"code": "no_direct_way", "message": "...", "type": "...", "param": null}, "through": true}`.
+
 At most 4 standing passes for one API key and one `kind`. Nothing of this answer names the computer or its owner.
 
 ## 2. The pass
@@ -51,12 +54,12 @@ characters. Any other field, a field twice, or a missing one: refused.
 |---|---|
 | `iss` | `iogrid` |
 | `jti` | 32 hex digits; it is the number of the call in the ledger too |
-| `iat`, `exp` | seconds; `exp - iat` at most 600; a clock may be 60 s wrong |
+| `iat`, `exp` | seconds; `exp - iat` at most 600. A reader whose clock is up to 60 s behind `iat` takes it. From `exp` on nobody does |
 | `from`, `signs` | the two keys of the door |
 | `to` | the WireGuard key of the computer |
 | `kind`, `run` | what the door may ask there, and for which run. For `web`, `run` is empty |
 | `most` | units (`ai`), bytes (`web`), 0 where time is charged (`program`, `build`) |
-| `own` | true: the customer's own computer. Free, no receipts |
+| `own` | true: the customer's own computer. Free, no receipts, and `most` does not end it |
 | `for` | the mark of the customer that the computer gets today as `Iogrid-For` |
 
 The public keys: `GET /v1/direct/keys`, a JWK set, `Cache-Control: max-age=600`. A reader keeps the last good set for 24 hours.
@@ -139,6 +142,12 @@ receipt_missing`. For `web` the measure is 16 MB instead of 5 seconds. At `most`
 **The computer hands in** the highest receipt: `POST /v1/direct/receipts` at program-gateway with the computer's own credential,
 `{"receipts": [{"receipt": "1...", "counted": 41, "ended": false}]}` → `204`. Once a minute while the amount grows, and at the end of
 each pass with `ended`. Until it is taken it is tried again, up to 15 minutes after `exp`, also after a start.
+
+- A pass under which no receipt came is handed in with its number: `{"jti": "<jti>", "counted": 3, "ended": true}`. Only so do we know
+  that somebody used a computer and signed nothing. One that nobody used ends with `"counted": 0`, and the customer gets its hold back at once.
+- At most 100 in one request. One that is wrong, or of a pass to another computer, is passed over, and the others count. `503` is the only
+  answer after which the same is sent again.
+- After `ended` nothing more counts for this pass. An own computer hands in nothing.
 
 **program-gateway** opens one hold in the ledger for each pass (`jti`, `most`) before it signs the pass, and closes it with the highest amount
 that is signed by `signs`: at `ended`, or 15 minutes after `exp`. Without any receipt it closes with 0. Who gets how much
