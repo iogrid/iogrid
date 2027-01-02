@@ -29,6 +29,16 @@ type sockets struct {
 	next chan struct{}
 }
 
+// noSockets is the network of a device that hides: nothing can leave by it, whatever the rest of this program asks for.
+type noSockets struct{ batch int }
+
+func (noSockets) Open(uint16) ([]conn.ReceiveFunc, uint16, error) { return nil, 0, nil }
+func (noSockets) Close() error                                    { return nil }
+func (noSockets) SetMark(uint32) error                            { return nil }
+func (noSockets) Send([][]byte, conn.Endpoint) error              { return net.ErrClosed }
+func (noSockets) ParseEndpoint(string) (conn.Endpoint, error)     { return nil, net.ErrClosed }
+func (n noSockets) BatchSize() int                                { return n.batch }
+
 // families is how many receive functions the sockets have at most: IPv4 and IPv6.
 const families = 2
 

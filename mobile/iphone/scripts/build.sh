@@ -37,7 +37,8 @@ print(([d for d in all if d[\"name\"].endswith(\"Pro\")] or all)[-1][\"udid\"])"
 fi
 {
   command -v go || brew install go
-  make -C ../ios/vendor/wireguard-apple-swift6/Sources/WireGuardKitGo PLATFORM_NAME=$kind ARCHS=arm64 \
+  (cd engine && go env GOVERSION)
+  make -C ../ios/vendor/wireguard-apple-swift6/Sources/WireGuardKitGo ENGINE="$PWD/engine" PLATFORM_NAME=$kind ARCHS=arm64 \
     DEPLOYMENT_TARGET_CLANG_FLAG_NAME=$oldest DEPLOYMENT_TARGET_CLANG_ENV_NAME=IPHONEOS_DEPLOYMENT_TARGET IPHONEOS_DEPLOYMENT_TARGET=18.0 \
     CONFIGURATION_BUILD_DIR="$out" CONFIGURATION_TEMP_DIR="$PWD/build/wireguard"
 } >build/wireguard.log 2>&1 &
@@ -69,7 +70,9 @@ if [ "$what" = pictures ]; then
   xcrun simctl spawn "$phone" log stream --level error --predicate 'process == "iogrid"' >build/app.log 2>&1 &
   for scene in "${@:-off}"; do
     IFS=: read -r name at tongue look <<<"$scene"
-    started=$(SIMCTL_CHILD_TZ=Asia/Dubai xcrun simctl launch --terminate-running-process "$phone" io.iogrid.app -AppleLanguages "(${tongue:-en})" -AppleLocale "${tongue:-en}_OM" -scene "$name" ${look:+-look "$look"} -at "${at:-ch-zurich}" -recent "(fr-paris,jp-tokyo)" -favourites "(ch-zurich,us-california)")
+    homes=()
+    [[ "$at" != *-home ]] || homes=(-homes "(${at%-home},nl,us)")
+    started=$(SIMCTL_CHILD_TZ=Asia/Dubai xcrun simctl launch --terminate-running-process "$phone" io.iogrid.app -AppleLanguages "(${tongue:-en})" -AppleLocale "${tongue:-en}_OM" -scene "$name" ${look:+-look "$look"} -at "${at:-ch-zurich}" -recent "(fr-paris,jp-tokyo)" -favourites "(ch-zurich,us-california)" ${homes[@]+"${homes[@]}"})
     sleep "${WAIT:-6}"
     xcrun simctl io "$phone" screenshot --type=jpeg "build/$name${at:+-$at}${tongue:+-$tongue}${look:+-look$look}.jpg" 2>/dev/null
     kill -0 "${started##*: }" || { echo "the app ended after its start: $started"; exit 1; }

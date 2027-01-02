@@ -121,10 +121,12 @@ export const VPN_MONTH = `A month without a limit costs ${VPN.monthPrice} GRID`;
 
 /**
  * Whose the computers are that the VPN leads through: one sentence for the page about privacy, for that of the app and
- * for its licence. It changes on the day when the first home of somebody else is one of them.
+ * for its licence. `homes`: the homes of other people are places too, see homesArePlaces().
  */
-export const EXITS_ARE =
-  "one of our own in a data center today. Later there are also homes of people who share their connection, each only after a yes of its owner.";
+export const exitsAre = (homes: boolean) =>
+  homes
+    ? "one of our own in a data center, or, if you choose a home, that of somebody who shares their connection and has said yes to it."
+    : "one of our own in a data center today. Later there are also homes of people who share their connection, each only after a yes of its owner.";
 
 export const ALL_PRODUCTS: Product[] = Object.values(PRODUCTS);
 

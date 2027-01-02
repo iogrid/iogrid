@@ -16,17 +16,22 @@ var (
 	site  = netip.MustParseAddr("203.0.113.7")
 )
 
-// one is a tunnel that gives one packet and keeps one.
+// one is a tunnel that gives one packet, twice at once, and keeps the last of what it gets.
 type one struct {
 	tun.Device
 	gives, got []byte
 }
 
-func (o *one) Read(b []byte, offset int) (int, error) { return copy(b[offset:], o.gives), nil }
+func (o *one) Read(packets [][]byte, sizes []int, offset int) (int, error) {
+	for i, p := range packets {
+		sizes[i] = copy(p[offset:], o.gives)
+	}
+	return len(packets), nil
+}
 
-func (o *one) Write(b []byte, offset int) (int, error) {
-	o.got = bytes.Clone(b[offset:])
-	return len(b) - offset, nil
+func (o *one) Write(packets [][]byte, offset int) (int, error) {
+	o.got = bytes.Clone(packets[len(packets)-1][offset:])
+	return len(packets), nil
 }
 
 // sum of RFC 1071, made anew and not mended.
@@ -93,12 +98,21 @@ func card(t *testing.T, gives []byte) (*Card, *one) {
 
 func read(t *testing.T, c *Card) []byte {
 	t.Helper()
-	b := make([]byte, 2000)
-	n, err := c.Read(b, 16)
-	if err != nil {
+	b, sizes := [][]byte{make([]byte, 2000), make([]byte, 2000)}, make([]int, 2)
+	if n, err := c.Read(b, sizes, 16); n != 2 || err != nil {
+		t.Fatal(n, err)
+	}
+	if !bytes.Equal(b[0][16:16+sizes[0]], b[1][16:16+sizes[1]]) {
+		t.Fatalf("of two at once the second is another: %x", b[1][16:16+sizes[1]])
+	}
+	return b[0][16 : 16+sizes[0]]
+}
+
+func write(t *testing.T, c *Card, p []byte) {
+	t.Helper()
+	if _, err := c.Write([][]byte{append(make([]byte, 16), p...), append(make([]byte, 16), p...)}, 16); err != nil {
 		t.Fatal(err)
 	}
-	return b[16 : 16+n]
 }
 
 func TestTheComputerSeesTheAddressThatItGave(t *testing.T) {
@@ -116,9 +130,7 @@ func TestTheComputerSeesTheAddressThatItGave(t *testing.T) {
 			}
 			// The answer comes back to the phone.
 			answer := seal(words(size), site, given, k.kind, k.at)
-			if _, err := c.Write(append(make([]byte, 16), packet(site, given, k.kind, answer)...), 16); err != nil {
-				t.Fatal(err)
-			}
+			write(t, c, packet(site, given, k.kind, answer))
 			want = packet(site, phone, k.kind, seal(bytes.Clone(answer), site, phone, k.kind, k.at))
 			if !bytes.Equal(o.got, want) {
 				t.Fatalf("kind %d of %d bytes, back: %x, and it should be %x", k.kind, size, o.got[:40], want[:40])
@@ -132,9 +144,7 @@ func TestAnErrorFindsItsWayToTheOneItIsAbout(t *testing.T) {
 	inside := append([]byte{3, 3, 0, 0, 0, 0, 0, 0}, about...)
 	binary.BigEndian.PutUint16(inside[2:], sum(inside))
 	c, o := card(t, nil)
-	if _, err := c.Write(packet(site, given, 1, inside), 0); err != nil {
-		t.Fatal(err)
-	}
+	write(t, c, packet(site, given, 1, inside))
 	in := o.got[20:]
 	if sum(o.got[:20]) != 0 || sum(in) != 0 || sum(in[8:28]) != 0 || !bytes.Equal(in[8+12:8+16], phone.AsSlice()) || !bytes.Equal(o.got[16:20], phone.AsSlice()) {
 		t.Fatalf("%x", o.got)
