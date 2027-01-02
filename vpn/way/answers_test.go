@@ -248,57 +248,65 @@ func (o *theirWay) SetMark(uint32) error                        { return nil }
 func (o *theirWay) ParseEndpoint(string) (conn.Endpoint, error) { return homeEnd{}, nil }
 func (o *theirWay) BatchSize() int                              { return 1 }
 
+// madeUp is our server, and a home behind it that is one of WireGuard for Go with this network card. What the device sends
+// to it goes through comes.
+func madeUp(t *testing.T, guest, home *ecdh.PrivateKey, theirs *tuntest.ChannelTUN, comes func(in chan<- []byte, p []byte)) *httptest.Server {
+	secret := make([]byte, 32)
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}})
+		if err != nil {
+			return
+		}
+		say := func(v any) {
+			b, _ := json.Marshal(v)
+			_ = ws.Write(r.Context(), websocket.MessageText, b)
+		}
+		say(map[string]any{"t": "welcome", "homes": []map[string]any{{"id": "h", "line": 1}}})
+		say(map[string]any{"t": "meet", "conn": 7, "home": "h", "key": home.PublicKey().Bytes(), "psk": secret})
+		o := &theirWay{in: make(chan []byte, 100), out: func(p []byte) {
+			_ = ws.Write(r.Context(), websocket.MessageBinary, append(binary.BigEndian.AppendUint16([]byte{0, 0, 0, 7}, uint16(len(p))), p...))
+		}}
+		d := device.NewDevice(theirs.TUN(), o, device.NewLogger(device.LogLevelError, "home "))
+		defer d.Close()
+		if err := d.IpcSet("private_key=" + hex.EncodeToString(home.Bytes()) + "\npublic_key=" + hex.EncodeToString(guest.PublicKey().Bytes()) +
+			"\npreshared_key=" + hex.EncodeToString(secret) + "\nendpoint=x\nallowed_ip=0.0.0.0/0\n"); err != nil {
+			t.Error(err)
+		}
+		_ = d.Up()
+		for {
+			kind, message, err := ws.Read(r.Context())
+			if err != nil {
+				return
+			}
+			if kind != websocket.MessageBinary || len(message) < 4 {
+				continue
+			}
+			for rest := message[4:]; len(rest) > 2; {
+				size := int(binary.BigEndian.Uint16(rest))
+				if isWireGuard(rest[2 : 2+size]) {
+					comes(o.in, slices.Clone(rest[2:2+size]))
+				}
+				rest = rest[2+size:]
+			}
+		}
+	}))
+}
+
+func newKey(t *testing.T) *ecdh.PrivateKey {
+	k, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
 // A home whose owner has changed the program sends what it likes through a tunnel that stands. Nothing that it begins
 // arrives at the device, also where that hides from nobody.
 func TestAChangedHomeDoesNotReachTheDevice(t *testing.T) {
 	for _, hides := range []bool{true, false} {
-		key := func() *ecdh.PrivateKey {
-			k, err := ecdh.X25519().GenerateKey(rand.Reader)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return k
-		}
-		guest, home, secret := key(), key(), make([]byte, 32)
+		guest, home := newKey(t), newKey(t)
 		theirs := tuntest.NewChannelTUN()
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}})
-			if err != nil {
-				return
-			}
-			say := func(v any) {
-				b, _ := json.Marshal(v)
-				_ = ws.Write(r.Context(), websocket.MessageText, b)
-			}
-			say(map[string]any{"t": "welcome", "homes": []map[string]any{{"id": "h", "line": 1}}})
-			say(map[string]any{"t": "meet", "conn": 7, "home": "h", "key": home.PublicKey().Bytes(), "psk": secret})
-			o := &theirWay{in: make(chan []byte, 100), out: func(p []byte) {
-				_ = ws.Write(r.Context(), websocket.MessageBinary, append(binary.BigEndian.AppendUint16([]byte{0, 0, 0, 7}, uint16(len(p))), p...))
-			}}
-			d := device.NewDevice(theirs.TUN(), o, device.NewLogger(device.LogLevelError, "home "))
-			defer d.Close()
-			if err := d.IpcSet("private_key=" + hex.EncodeToString(home.Bytes()) + "\npublic_key=" + hex.EncodeToString(guest.PublicKey().Bytes()) +
-				"\npreshared_key=" + hex.EncodeToString(secret) + "\nendpoint=x\nallowed_ip=0.0.0.0/0\n"); err != nil {
-				t.Error(err)
-			}
-			_ = d.Up()
-			for {
-				kind, message, err := ws.Read(r.Context())
-				if err != nil {
-					return
-				}
-				if kind != websocket.MessageBinary || len(message) < 4 {
-					continue
-				}
-				for rest := message[4:]; len(rest) > 2; {
-					size := int(binary.BigEndian.Uint16(rest))
-					if isWireGuard(rest[2 : 2+size]) {
-						o.in <- slices.Clone(rest[2 : 2+size])
-					}
-					rest = rest[2+size:]
-				}
-			}
-		}))
+		srv := madeUp(t, guest, home, theirs, func(in chan<- []byte, p []byte) { in <- p })
 		defer srv.Close()
 		ours := tuntest.NewChannelTUN()
 		tunnel, err := Start(Config{Server: srv.URL, Credential: "x", Key: [32]byte(guest.Bytes()), HomeID: "h", Hide: hides}, ours.TUN())
@@ -337,5 +345,40 @@ func TestAChangedHomeDoesNotReachTheDevice(t *testing.T) {
 		for p := within("the answer", ours.Inbound); !slices.Equal(p, answer); p = within("the answer", ours.Inbound) {
 			t.Errorf("hides %v: a packet of %d to port %d of %v arrives at the device", hides, p[9], binary.BigEndian.Uint16(p[22:]), p[16:20])
 		}
+	}
+}
+
+// Something comes for the device while it begins, so the home begins too, and the two cross on the way. The way is open right
+// after that, and not only when WireGuard begins anew.
+func TestBothBegin(t *testing.T) {
+	guest, home := newKey(t), newKey(t)
+	ours, theirs := tuntest.NewChannelTUN(), tuntest.NewChannelTUN()
+	onTheWay := 30 * time.Millisecond
+	isFirst := true
+	srv := madeUp(t, guest, home, theirs, func(in chan<- []byte, p []byte) {
+		takes := 2 * onTheWay
+		if isFirst {
+			isFirst, takes = false, onTheWay
+			theirs.Outbound <- packet(udp, "203.0.113.7:443", "198.18.111.2:40000", 1)
+		}
+		time.AfterFunc(takes, func() { in <- p })
+	})
+	defer srv.Close()
+	tunnel, err := Start(Config{Server: srv.URL, Credential: "x", Key: [32]byte(guest.Bytes()), HomeID: "h", Hide: true}, ours.TUN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tunnel.Close()
+	soon := time.After(3 * time.Second) // WireGuard would ask again after 5
+	select {
+	case <-tunnel.Ready():
+	case <-soon:
+		t.Fatal("no way to the home", tunnel.Status())
+	}
+	ours.Outbound <- packet(udp, "198.18.111.2:40000", "203.0.113.7:443", 1)
+	select {
+	case <-theirs.Inbound:
+	case <-soon:
+		t.Error("nothing arrives at the home")
 	}
 }

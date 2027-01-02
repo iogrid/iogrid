@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,7 +24,12 @@ func TestBothBegin(t *testing.T) {
 		t.Run(fmt.Sprintf("this end too: %t", isHere), func(t *testing.T) {
 			t.Parallel()
 			ours, theirs := tuntest.NewChannelTUN(), tuntest.NewChannelTUN()
-			we, they := up(t, ours, &outside{}), up(t, theirs, late{conn.NewStdNetBind()})
+			we := up(t, wireGuard(ours.TUN(), &outside{}))
+			way := conn.NewStdNetBind()
+			if isHere {
+				way = crosses(way)
+			}
+			they := up(t, device.NewDevice(theirs.TUN(), way, device.NewLogger(device.LogLevelSilent, "")))
 			meet(t, we, they, 1, 2)
 			meet(t, they, we, 2, 1)
 			for range 3 {
@@ -46,16 +52,31 @@ func arrives(t *testing.T, at *tuntest.ChannelTUN, where string) {
 	}
 }
 
-// late is a network that takes its time, so that what both ends send at the same moment crosses on the way.
-type late struct{ conn.Bind }
+// crossing is a network that takes its time, and on which the first that each end sends crosses: neither arrives before both
+// are on the way, however busy this machine is.
+type crossing struct {
+	conn.Bind
+	both       sync.WaitGroup
+	sent, came sync.Once
+}
 
 const onTheWay = 30 * time.Millisecond
 
-func (l late) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
-	all, port, err := l.Bind.Open(port)
+func crosses(way conn.Bind) conn.Bind {
+	c := &crossing{Bind: way}
+	c.both.Add(2)
+	return c
+}
+
+func (c *crossing) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
+	all, port, err := c.Bind.Open(port)
 	for i, receive := range all {
 		all[i] = func(into [][]byte, sizes []int, from []conn.Endpoint) (int, error) {
 			n, err := receive(into, sizes, from)
+			if err == nil {
+				c.came.Do(c.both.Done)
+				c.both.Wait()
+			}
 			time.Sleep(onTheWay)
 			return n, err
 		}
@@ -63,17 +84,20 @@ func (l late) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	return all, port, err
 }
 
-func (l late) Send(messages [][]byte, to conn.Endpoint) error {
+func (c *crossing) Send(messages [][]byte, to conn.Endpoint) error {
 	var all [][]byte
 	for _, m := range messages {
 		all = append(all, bytes.Clone(m))
 	}
-	time.AfterFunc(onTheWay, func() { _ = l.Bind.Send(all, to) })
+	c.sent.Do(c.both.Done)
+	time.AfterFunc(onTheWay, func() {
+		c.both.Wait()
+		_ = c.Bind.Send(all, to)
+	})
 	return nil
 }
 
-func up(t *testing.T, card *tuntest.ChannelTUN, out conn.Bind) *device.Device {
-	d := device.NewDevice(card.TUN(), out, device.NewLogger(device.LogLevelSilent, ""))
+func up(t *testing.T, d *device.Device) *device.Device {
 	t.Cleanup(d.Close)
 	if err := d.Up(); err != nil {
 		t.Fatal(err)

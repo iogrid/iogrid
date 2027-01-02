@@ -20,7 +20,6 @@ const (
 	sample   = 16            // at the end of the packet: what the mask is made from
 	shortest = head + sample // a message with nothing in it
 	data     = 4             // the kind of a packet with traffic; 1 to 3 are the messages before
-	asks     = 1             // the first of them: whoever sends it wants a new connection
 	filled   = 1200          // no packet grows over this by filling
 	mostFill = 136
 )
