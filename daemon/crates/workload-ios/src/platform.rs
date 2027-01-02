@@ -12,10 +12,11 @@ use crate::{android, scripts, Secrets};
     Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Platform {
-    /// What every order was before there were two.
+pub enum Platform {
+    /// The iPhone: what every order was before there were two.
     #[default]
     Ios,
+    /// Android.
     Android,
 }
 

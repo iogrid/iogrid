@@ -25,12 +25,13 @@ use iogrid_line::own_devices;
 use iogrid_transport::identity::write_private;
 use iogrid_ui_bridge::door::{Answer, Door, Order};
 use iogrid_ui_bridge::{constant_time_eq, BridgeState};
-use iogrid_workload_ios::{Changes, Looks, RunnerChoice, SwitchOff};
+use iogrid_workload_ios::{Changes, Looks, Platform, RunnerChoice, SwitchOff};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::awake::Awake;
+use crate::kept::{self, What};
 use crate::pair::run_pair;
 use crate::renewal::Renewal;
 use crate::sharing::{self, Limits, Wish};
@@ -415,7 +416,12 @@ impl Connector {
             // A yes that comes now waits, else its tools could go with those of before.
             let _one = self.one.lock().await;
             let config = DaemonConfig::read(&self.state_dir)?;
-            iogrid_workload_ios::give_space_back(config.ios_runner, &config.ios_settings())
+            let stays = |platform| match platform {
+                Platform::Ios => kept::spares(&self.state_dir, What::Iphone),
+                Platform::Android => kept::spares(&self.state_dir, What::Android),
+            };
+            let settings = config.ios_settings();
+            iogrid_workload_ios::give_space_back(config.ios_runner, &settings, stays)
                 .await
                 .map_err(anyhow::Error::msg)?;
             let mut now = DaemonConfig::read(&self.state_dir)?;

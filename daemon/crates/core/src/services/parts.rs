@@ -14,7 +14,7 @@ use iogrid_workload_ios::{why_no_programs, Looks, RunnerChoice};
 use super::{why_no_models, Services};
 use crate::modules::{Modules, Part, State, PROGRAMS, STARTS};
 use crate::sharing::{self, Wish};
-use crate::{run_ai, run_programs, status, DaemonConfig};
+use crate::{kept, run_ai, run_programs, status, DaemonConfig};
 
 /// So long a look at this Mac counts: it starts a program for it, and the window asks every few seconds.
 const LOOK_COUNTS: Duration = Duration::from_secs(60);
@@ -88,6 +88,15 @@ impl Kind {
     }
 
     /// Whether the owner has said yes to it.
+    const fn download(self) -> Option<kept::What> {
+        match self {
+            Self::Internet | Self::Programs => None,
+            Self::Models => Some(kept::What::Models),
+            Self::Iphone => Some(kept::What::Iphone),
+            Self::Android => Some(kept::What::Android),
+        }
+    }
+
     fn is_on(self, config: &DaemonConfig) -> bool {
         match self {
             Self::Internet => sharing::chosen(&config.state_dir),
@@ -149,6 +158,7 @@ impl Services {
                 cards: Vec::new(),
                 means: means(kind, &config, &looks),
                 cannot: cannot.unwrap_or_default(),
+                here: kind.download().map(|what| what.is_whole(&self.state_dir)),
             }
         };
         let parts = Kind::ALL.map(part).into();
@@ -579,6 +589,28 @@ mod tests {
     }
 
     /// An application from before, or a program that shows nothing, switches nothing on.
+    /// What the application offers to keep before it takes iogridd away (docs/contracts/earn-computer-v1.md).
+    #[tokio::test]
+    async fn it_says_what_could_stay_and_what_is_downloaded_already() {
+        let service = a_mac(looks());
+        let sizes = || answer(&service, json!({"cmd": "sizes"}));
+        assert_eq!(sizes().await["kept"], json!([]));
+        assert_eq!(part(&look(&service).await, "models")["here"], false);
+        let models = service.dir.path().join("ai/models");
+        std::fs::create_dir_all(&models).unwrap();
+        std::fs::write(models.join("one"), "a model").unwrap();
+        let kept = sizes().await["kept"].clone();
+        assert_eq!(
+            (&kept[0]["id"], &kept[0]["name"], &kept[0]["whole"]),
+            (&json!("models"), &json!("AI models"), &json!(true))
+        );
+        assert!(kept[0]["bytes"].as_u64().unwrap() > 0 && kept[1].is_null());
+        let now = look(&service).await;
+        assert_eq!(part(&now, "models")["here"], true);
+        assert_eq!(part(&now, "iphone")["here"], false);
+        assert!(part(&now, "internet").get("here").is_none());
+    }
+
     #[tokio::test]
     async fn a_yes_counts_only_from_who_has_read_what_it_means() {
         let service = a_mac(looks());

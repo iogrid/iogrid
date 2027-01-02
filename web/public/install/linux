@@ -139,7 +139,7 @@ TOOLS=/usr/local/libexec/iogrid
 # person, as those of Homebrew do: what is in there would run in the account of the service.
 MAC_PATH=$TOOLS:/usr/bin:/bin:/usr/sbin:/sbin
 # All that iogridd may have in its state folder. The same names are in service.rs.
-STATE_NAMES='config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock program.sock update-wanted ios-image tart tart-incoming ai ai-marks sign-in-help.json Library .CFUserTextEncoding'
+STATE_NAMES='config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock program.sock update-wanted ios-image tart tart-incoming ai ai-marks share-internet-yes share-internet-limits.json share-internet-asks-again share-my-internet share-my-internet-limits.json share-my-internet-month.json kept.json sign-in-help.json Library .CFUserTextEncoding'
 
 # Nobody may be reading any more (ssh is gone, "| tee" was stopped): go on. In a shell
 # of its own, because the sh of macOS (bash 3.2) keeps a line that it could not write,
@@ -1838,7 +1838,7 @@ save_state() {
         COPY=$(as_person mktemp -d) \
             || die 1 "The settings cannot be copied. Nothing was changed. Is the disk full?"
     fi
-    [ "$OS" = linux ] || STATE_FILES=$ALL_FILES
+    [ "$OS" = linux ] || STATE_FILES="$ALL_FILES kept.json"
     if ! is_empty "$STATE"; then
         STATE_OWNER=$(owner_of "$STATE")
         for file in $STATE_FILES; do
@@ -1934,6 +1934,32 @@ hand_over() {
 # sum_for <who reads> <file>
 # shellcheck disable=SC2016 # expanded by the shell that reads
 sum_for() { "$1" sh -c 'test -f "$1" && cksum <"$1"' - "$2"; }
+
+# sh -c "$TAKE_KEPT" - <state folder> <account> <names>: no link is followed, and a file with a second name stays
+# root's, because that could be one of the system.
+# shellcheck disable=SC2016 # expanded by the shell that runs it
+TAKE_KEPT='cd "$1" || exit 1
+who=$2
+shift 2
+for name; do
+    [ -e "$name" ] || [ -L "$name" ] || continue
+    find "./$name" -xdev \( -type d -o -links 1 \) -exec chown -h "$who" {} + || exit 1
+done
+chown "$who" .'
+
+# macOS: 'iogridd uninstall --keep' has left something here for this installation, and has given the folder to
+# root. The account of the service is a new one, maybe with another number.
+take_kept() {
+    [ "$OS" = darwin ] || return 0
+    see as_root -f "$STATE/kept.json" || return 0
+    mine=$(id -u "$SERVICE_USER"):$(id -g "$SERVICE_USER")
+    [ "$(owner_of "$STATE")" != "$mine" ] || return 0
+    TOOK=1
+    # shellcheck disable=SC2086 # one word for each name
+    as_root /bin/sh -c "$TAKE_KEPT" - "$STATE" "$mine" $STATE_NAMES \
+        || die 1 "What was kept in $STATE could not be given to the service. Nothing of it is lost. Run this again."
+    say "Found in $STATE what was kept of the installation before. Nothing of it is downloaded again."
+}
 
 # Everything below goes into the state folder of the service.
 take_identity() {
@@ -3043,6 +3069,8 @@ finish() {
         as_root systemctl start "$UPDATE_JOB.path" "$UPDATE_JOB.timer" \
             || by_yourself "sudo systemctl start $UPDATE_JOB.path $UPDATE_JOB.timer"
     fi
+    # As it was found: the number of that account may be given to somebody else.
+    [ "$DONE$TOOK" != 01 ] || as_root chown 0:0 "$STATE" || by_yourself "sudo chown 0:0 '$STATE'"
     [ "$DONE" = 1 ] || unmake_account
     [ "$FETCHED" = 0 ] || [ ! -f "$NEW" ] || at_program rm -f "$NEW"
     rm -rf "$WORK"
@@ -3326,6 +3354,7 @@ RuntimeDirectory=iogrid"
     COPY=         # the folder with what this puts back when it goes back
     KEPT=         # the files of the state folder that are in it
     HAD_STATE=0   # there was something in the state folder
+    TOOK=0        # it was root's, and had what somebody kept
     WORK=$(mktemp -d)
     trap 'finish $?' EXIT
     on_signals
@@ -3335,6 +3364,7 @@ RuntimeDirectory=iogrid"
     fetch
     wait_for_customers
     make_account
+    take_kept
     take_identity
     check_code
     configure

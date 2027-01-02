@@ -57,7 +57,7 @@ const FILES: [&str; 10] = [
 const FOLDERS: [&str; 2] = ["run", "ios-builds"];
 /// What else the service has in its state folder. That is also the home of its account, and
 /// the last two are what macOS puts there. `installer/install.sh` has all these names too.
-const OF_THE_SERVICE: [&str; 13] = [
+const OF_THE_SERVICE: [&str; 20] = [
     // Help with signing in (the crate sign-in-help).
     "sign-in-help.json",
     "connect.json",
@@ -72,9 +72,29 @@ const OF_THE_SERVICE: [&str; 13] = [
     // Our own programs for AI and their models, and what this Mac went down with (the crate workload-ai).
     "ai",
     "ai-marks",
+    // The yes to sharing the internet of this home, which a new installation may not find (the core's `sharing`).
+    "share-internet-yes",
+    "share-internet-limits.json",
+    "share-internet-asks-again",
+    "share-my-internet",
+    "share-my-internet-limits.json",
+    "share-my-internet-month.json",
+    NOTE,
     "Library",
     ".CFUserTextEncoding",
 ];
+
+/// What the person keeps is named in it, in the state folder and, for everybody to read, in [`PUBLIC`].
+const NOTE: &str = "kept.json";
+
+/// What stays of a state folder when the service goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stays {
+    /// From the state folder on.
+    pub places: Vec<PathBuf>,
+    /// The text of its note, for the next installation.
+    pub note: String,
+}
 
 /// The command of iogridd that takes away what an older version left in the account that it
 /// runs in.
@@ -220,7 +240,16 @@ impl Mac {
 
     /// Take the service away: its processes, its folder `state`, its log, its account and
     /// its group. This needs root. `say` gets what is gone. An error names what is left.
-    pub fn remove_service(&self, state: &Path, say: &mut dyn FnMut(String)) -> Result<(), String> {
+    ///
+    /// `stays` finds what the person keeps, as soon as nothing works on it any more. Before anything is deleted the
+    /// note about it is on the disk, twice. So whatever stops this in the middle, nothing that he keeps is gone or
+    /// forgotten, and the same once more ends it.
+    pub fn remove_service(
+        &self,
+        state: &Path,
+        stays: &dyn Fn(&Path) -> Result<Option<Stays>, String>,
+        say: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
         let mut left = Vec::new();
         // Its name stands in its file only.
         let updater = self.updater();
@@ -232,6 +261,9 @@ impl Mac {
                 self.works("/usr/bin/pkill", &["-KILL", "-f", &started]);
             }
         }
+        let ours = self.account();
+        self.end_account()?;
+        let keep = self.keep(state, stays)?;
         for file in self.label_files() {
             remove(&file, &mut left);
         }
@@ -239,16 +271,14 @@ impl Mac {
             remove(&program.with_file_name("update"), &mut left);
             remove(&program, &mut left);
         }
-        let ours = self.account();
-        self.end_account()?;
         say("removed the service".into());
-        self.empty(state, &mut left, say);
+        self.empty(state, &keep, &mut left, say);
         for folder in [PUBLIC, LOGS, APP] {
             if folder == APP && self.has_vpn() {
                 continue;
             }
             let folder = &self.at(folder);
-            if folder.exists() && remove(folder, &mut left) {
+            if folder.exists() && remove_but(folder, &keep, &mut left) {
                 say(format!("removed {}", folder.display()));
             }
         }
@@ -273,6 +303,45 @@ impl Mac {
             return Ok(());
         }
         Err(format!("this could not be removed: {}", left.join(", ")))
+    }
+
+    /// Write down what stays, and name it from the top of the disk on. From now on root alone gets into the state
+    /// folder: the account goes, and its number may be given to somebody else.
+    fn keep(
+        &self,
+        state: &Path,
+        stays: &dyn Fn(&Path) -> Result<Option<Stays>, String>,
+    ) -> Result<Vec<PathBuf>, String> {
+        let state = self.at(state);
+        let Some(Stays { places, note }) = stays(&state)? else {
+            return Ok(Vec::new());
+        };
+        let nothing = |why: String| {
+            format!("nothing was deleted, because what you keep has to be safe first: {why}")
+        };
+        if self.whose(state.parent().unwrap_or(&state)) != Whose::Root {
+            return Err(nothing(format!(
+                "others than root can change a folder above {}",
+                state.display()
+            )));
+        }
+        let public = self.at(PUBLIC);
+        let write = || {
+            write_down(&state.join(NOTE), &note, 0o600)?;
+            std::fs::create_dir_all(&public)?;
+            write_down(&public.join(NOTE), &note, 0o644)
+        };
+        let before = owner_of(&state);
+        if let Err(e) = give(&state, 0, 0, 0o700).and_then(|()| write()) {
+            // The service may start again with the Mac.
+            if let Some(it) = before {
+                let _ = give(&state, it.uid, it.gid, 0o700);
+            }
+            return Err(nothing(e.to_string()));
+        }
+        let mut keep: Vec<_> = places.iter().map(|place| state.join(place)).collect();
+        keep.extend([state.join(NOTE), public.join(NOTE)]);
+        Ok(keep)
     }
 
     /// Stop it, and wait until launchd knows it no more.
@@ -317,7 +386,13 @@ impl Mac {
     /// Take what is iogridd's out of its state folder, and the folder too, unless somebody
     /// has put something else into it. As the installer, root does this only below folders that
     /// nobody else can change.
-    fn empty(&self, state: &Path, left: &mut Vec<String>, say: &mut dyn FnMut(String)) {
+    fn empty(
+        &self,
+        state: &Path,
+        keep: &[PathBuf],
+        left: &mut Vec<String>,
+        say: &mut dyn FnMut(String),
+    ) {
         let state = self.at(state);
         let above = state.parent().unwrap_or(&state);
         if state.symlink_metadata().is_ok() && self.whose(above) != Whose::Root {
@@ -334,7 +409,7 @@ impl Mac {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if is_ours(&name) {
-                remove(&entry.path(), left);
+                remove_but(&entry.path(), keep, left);
             } else {
                 others.push(name);
             }
@@ -343,11 +418,17 @@ impl Mac {
         if std::fs::remove_dir(&state).is_ok() {
             return say(format!("removed {shown}"));
         }
-        // It was closed for everybody but the account that goes now.
-        open_for_all(&state);
-        say(format!(
-            "removed what iogridd had in {shown}. The folder stays"
-        ));
+        if keep.is_empty() {
+            // It was closed for everybody but the account that goes now.
+            open_for_all(&state);
+            say(format!(
+                "removed what iogridd had in {shown}. The folder stays"
+            ));
+        } else {
+            say(format!(
+                "what you keep stays in {shown}, and root alone can open it"
+            ));
+        }
         if !others.is_empty() {
             say(format!(
                 "in it is what is not iogridd's: {}",
@@ -641,6 +722,48 @@ fn remove(path: &Path, left: &mut Vec<String>) -> bool {
     gone
 }
 
+/// The same, without what is in `keep`. Returns whether nothing of it is left. No link is followed on the way down.
+fn remove_but(path: &Path, keep: &[PathBuf], left: &mut Vec<String>) -> bool {
+    if keep.iter().any(|kept| path.starts_with(kept)) {
+        return false;
+    }
+    if !keep.iter().any(|kept| kept.starts_with(path)) {
+        return remove(path, left);
+    }
+    let entries = match std::fs::read_dir(path) {
+        Ok(entries) if !path.is_symlink() => entries,
+        _ => return false,
+    };
+    for entry in entries.flatten() {
+        remove_but(&entry.path(), keep, left);
+    }
+    false
+}
+
+/// Whole or not at all, and on the disk before this returns.
+fn write_down(path: &Path, text: &str, mode: u32) -> std::io::Result<()> {
+    use std::io::Write;
+    let new = path.with_extension("json.tmp.new");
+    let _ = std::fs::remove_file(&new);
+    let write = || {
+        let mut file = std::fs::File::create_new(&new)?;
+        #[cfg(unix)]
+        file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(mode))?;
+        #[cfg(not(unix))]
+        let _ = mode;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        std::fs::rename(&new, path)
+    };
+    if let Err(e) = write() {
+        let _ = std::fs::remove_file(&new);
+        return Err(e);
+    }
+    #[cfg(unix)]
+    std::fs::File::open(path.parent().unwrap_or(path))?.sync_all()?;
+    Ok(())
+}
+
 /// The line about a folder that is not iogridd's.
 #[cfg(unix)]
 fn stays(folder: &Path, there: &Path) -> String {
@@ -666,6 +789,21 @@ fn open_for_all(folder: &Path) {
 
 #[cfg(not(unix))]
 fn open_for_all(_: &Path) {}
+
+#[cfg(unix)]
+fn give(folder: &Path, uid: u32, gid: u32, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    // Only root may, and no test is root.
+    if !cfg!(test) {
+        std::os::unix::fs::chown(folder, Some(uid), Some(gid))?;
+    }
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode))
+}
+
+#[cfg(not(unix))]
+fn give(_: &Path, _: u32, _: u32, _: u32) -> std::io::Result<()> {
+    Ok(())
+}
 
 fn soon(seconds: u32, done: impl Fn() -> bool) -> bool {
     for _ in 0..seconds * 4 {
@@ -787,12 +925,38 @@ esac
         }
 
         fn remove(&self) -> (Result<(), String>, String) {
+            self.remove_and(&|_| Ok(None))
+        }
+
+        fn remove_and(
+            &self,
+            stays: &dyn Fn(&Path) -> Result<Option<Stays>, String>,
+        ) -> (Result<(), String>, String) {
             let mut said = String::new();
             let state = Path::new("/private/var/iogrid");
-            let done = self
-                .mac()
-                .remove_service(state, &mut |line| said += &(line + "\n"));
+            let mut say = |line: String| said += &(line + "\n");
+            let done = self.mac().remove_service(state, stays, &mut say);
             (done, said)
+        }
+
+        /// All files and links below this folder.
+        fn all(&self, folder: &str) -> Vec<String> {
+            let mut all = Vec::new();
+            let mut folders = vec![self.path(folder)];
+            while let Some(folder) = folders.pop() {
+                for entry in std::fs::read_dir(folder).into_iter().flatten() {
+                    let entry = entry.unwrap();
+                    if entry.file_type().unwrap().is_dir() {
+                        folders.push(entry.path());
+                    } else {
+                        let name = entry.path();
+                        let name = name.strip_prefix(self.0.path()).unwrap();
+                        all.push(name.to_str().unwrap().to_owned());
+                    }
+                }
+            }
+            all.sort();
+            all
         }
     }
 
@@ -837,6 +1001,165 @@ esac
                 assert!(calls.contains(call), "{call}: {calls}");
             }
         }
+    }
+
+    const IMAGE: &str = "private/var/iogrid/tart/vms/iogridd-image-26.5-one/disk.img";
+
+    /// A Mac with two images, models and what else there is, of which one image and the models stay.
+    fn with_downloads() -> Test {
+        let test = Test::new(OURS);
+        for name in [
+            "tart/vms/iogridd-image-26.4-old/disk.img",
+            "tart/cache/OCIs/x",
+            "tart-incoming/tmp/half",
+            "ios-image/macos-has-started",
+            "ios-image/report.json",
+            "ai/models/one.gguf",
+            "ai-marks/one",
+            "share-internet-yes",
+            "share-my-internet-month.json",
+            "config.toml",
+            "Library/Caches/x",
+        ] {
+            test.put(&format!("private/var/iogrid/{name}"), "");
+        }
+        test.put(IMAGE, "forty gigabytes");
+        test
+    }
+
+    fn two(_: &Path) -> Result<Option<Stays>, String> {
+        Ok(Some(Stays {
+            places: [
+                "tart/vms/iogridd-image-26.5-one",
+                "ios-image/macos-has-started",
+                "ai",
+                NOTE,
+            ]
+            .map(PathBuf::from)
+            .into(),
+            note: "the note".into(),
+        }))
+    }
+
+    const WHAT_STAYS: [&str; 5] = [
+        "Library/Application Support/iogrid/kept.json",
+        "private/var/iogrid/ai/models/one.gguf",
+        "private/var/iogrid/ios-image/macos-has-started",
+        "private/var/iogrid/kept.json",
+        IMAGE,
+    ];
+
+    fn what_stays(test: &Test) -> Vec<String> {
+        let mut all = test.all("Library/Application Support/iogrid");
+        all.extend(test.all("private/var"));
+        all
+    }
+
+    #[test]
+    fn what_he_keeps_stays_where_it_is() {
+        let test = with_downloads();
+        // A link leads out of the folder. It goes, and not what it leads to.
+        test.put("home/mine/two.jpg", "mine");
+        let link = test.path("private/var/iogrid/tart/vms/away");
+        std::os::unix::fs::symlink(test.path("home/mine"), link).unwrap();
+        let plist = "Library/LaunchDaemons/org.iogrid.daemon.plist";
+        let before = test.all("private/var");
+        // It is asked when nothing works there any more, and nothing is gone yet.
+        let (done, said) = test.remove_and(&|state| {
+            assert!(test.read("calls").contains("pkill -KILL -U 450"));
+            assert!(test.all("private/var") == before && test.path(plist).exists());
+            two(state)
+        });
+        assert_eq!(done, Ok(()), "{said}");
+        assert!(said.contains("what you keep stays in "), "{said}");
+        assert_eq!(what_stays(&test), WHAT_STAYS);
+        assert_eq!(test.read(IMAGE), "forty gigabytes");
+        assert_eq!(test.read("home/mine/two.jpg"), "mine");
+        for (name, mode) in [
+            ("private/var/iogrid", 0o700),
+            ("private/var/iogrid/kept.json", 0o600),
+            ("Library/Application Support/iogrid/kept.json", 0o644),
+        ] {
+            let rights = test.path(name).metadata().unwrap().permissions();
+            assert_eq!(rights.mode() & 0o777, mode, "{name}");
+        }
+        assert_eq!(test.read("account"), "");
+        assert!(!test.path(plist).exists());
+
+        // The same once more changes nothing, and without a word about it all of it goes.
+        assert!(test.mac().has_service());
+        assert_eq!(test.remove_and(&two).0, Ok(()));
+        assert_eq!(what_stays(&test), WHAT_STAYS);
+        assert_eq!(test.remove().0, Ok(()));
+        assert_eq!(what_stays(&test), [""; 0]);
+        assert!(!test.mac().has_service() && !test.path("private/var/iogrid").exists());
+    }
+
+    #[test]
+    fn a_stop_in_the_middle_loses_nothing() {
+        let all = |test: &Test| {
+            let mut all = test.all("private/var/iogrid");
+            all.retain(|name| !name.ends_with(NOTE));
+            all
+        };
+        let whole = all(&with_downloads());
+
+        // What works on it does not end, or nobody can say what there is, or write it down: nothing is deleted.
+        let test = with_downloads();
+        test.put_program("bin/launchctl", "#!/bin/sh\nexit 0\n");
+        assert!(test.remove_and(&|_| panic!("too early")).0.is_err());
+        assert_eq!(all(&test), whole);
+        let test = with_downloads();
+        assert!(test.remove_and(&|_| Err("no".into())).0.is_err());
+        assert_eq!(all(&test), whole);
+        let test = with_downloads();
+        test.put("private/var/iogrid/kept.json/in the way", "");
+        assert!(test.remove_and(&two).0.is_err());
+        std::fs::remove_dir_all(test.path("private/var/iogrid/kept.json")).unwrap();
+        assert_eq!(all(&test), whole);
+        let plist = "Library/LaunchDaemons/org.iogrid.daemon.plist";
+        assert!(test.path(plist).exists(), "it can be tried again");
+
+        // Others can put something else in its place, so nobody can promise anything.
+        let test = with_downloads();
+        std::fs::rename(test.path("private/var"), test.path("private/open")).unwrap();
+        let state = Path::new("/private/open/iogrid");
+        let done = test.mac().remove_service(state, &two, &mut |_| {});
+        assert!(done.unwrap_err().starts_with("nothing was deleted"));
+        assert!(
+            test.path(plist).exists()
+                && test.path("private/open/iogrid/ai/models/one.gguf").exists()
+        );
+
+        // Each step deletes one thing more. After every one of them the notes are there, and the same once more
+        // leaves what he keeps and nothing else.
+        let steps = [
+            "Library/LaunchDaemons",
+            "usr/local/iogrid/iogrid-update",
+            "private/var/iogrid/Library",
+        ];
+        for step in steps {
+            let test = with_downloads();
+            let stopped = test.path(step);
+            let kept = test
+                .mac()
+                .keep(Path::new("/private/var/iogrid"), &two)
+                .unwrap();
+            remove_but(&stopped, &kept, &mut Vec::new());
+            assert!(!stopped.exists());
+            assert_eq!(test.read("private/var/iogrid/kept.json"), "the note");
+            assert_eq!(test.remove_and(&two).0, Ok(()), "{step}");
+            assert_eq!(what_stays(&test), WHAT_STAYS, "{step}");
+        }
+    }
+
+    #[test]
+    fn nothing_to_keep_is_as_it_was_without_a_word() {
+        let test = with_downloads();
+        let (done, said) = test.remove();
+        assert_eq!(done, Ok(()), "{said}");
+        assert_eq!(what_stays(&test), [""; 0]);
+        assert!(!test.path("private/var/iogrid").exists());
     }
 
     #[test]
@@ -1216,7 +1539,7 @@ esac
             let state = format!("/{above}/iogrid");
             let done = test
                 .mac()
-                .remove_service(Path::new(&state), &mut |_| {})
+                .remove_service(Path::new(&state), &|_| Ok(None), &mut |_| {})
                 .unwrap_err();
             assert!(done.contains("others than root can change"), "{done}");
             assert!(test.path(&format!("{above}/iogrid/key.pem")).exists());

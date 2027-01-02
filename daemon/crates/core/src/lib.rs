@@ -32,6 +32,7 @@ pub mod control;
 mod does;
 pub mod host;
 pub mod ios_image;
+pub mod kept;
 #[cfg(unix)]
 mod log_file;
 mod model;

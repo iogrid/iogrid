@@ -34,6 +34,7 @@ use iogrid_sign_in_help::Seen;
 use crate::connect::Connector;
 use crate::does::Does;
 use crate::ios_image::{self, ImageCmd};
+use crate::kept::{Kept, Note, What};
 use crate::modules::{Modules, Parts};
 use crate::program::{Itself, Program};
 use crate::services::{Kind, Secret, Services, Window, PUT_READER};
@@ -102,6 +103,8 @@ pub enum Ask {
     },
     /// What does this computer do for others, and how is each part? See [`crate::modules`].
     Modules,
+    /// What could stay on this Mac when iogridd goes, and how big is it? See [`crate::kept`].
+    Sizes,
     /// Switch a part on or off.
     Switch {
         /// Its word.
@@ -143,6 +146,9 @@ pub(crate) struct Line {
     /// With `modules`, `switch` and `join`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     modules: Option<Modules>,
+    /// With `sizes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kept: Option<Vec<Kept>>,
 }
 
 /// Whose this machine is, what it does for others and which version it has. The menu bar app
@@ -306,7 +312,10 @@ impl Control {
             let reader = &services.reader;
             return reader.serve(question.into_inner(), to, place).await;
         }
-        if !matches!(ask, Ask::Status | Ask::SigningKey | Ask::Modules) {
+        if !matches!(
+            ask,
+            Ask::Status | Ask::SigningKey | Ask::Modules | Ask::Sizes
+        ) {
             if !self.people.may_change(who).await {
                 let words = if cfg!(target_os = "macos") {
                     "only an administrator of this Mac, or the person who installed iogridd, may \
@@ -326,6 +335,7 @@ impl Control {
         let mut machine = None;
         let mut window = None;
         let mut modules = None;
+        let mut kept = None;
         match ask {
             Ask::Status => match DaemonConfig::read(&self.state_dir) {
                 Ok(config) => {
@@ -414,6 +424,15 @@ impl Control {
                 Ok(now) => modules = Some(now),
                 Err(why) => return refuse(&mut to, &why).await,
             },
+            Ask::Sizes if services.is_none() => return refuse(&mut to, UNKNOWN).await,
+            Ask::Sizes => {
+                let state = self.state_dir.clone();
+                let look = move || Note::about(&state, &What::ALL);
+                match tokio::task::spawn_blocking(look).await {
+                    Ok(note) => kept = Some(note.kept),
+                    Err(e) => return refuse(&mut to, &e.to_string()).await,
+                }
+            }
             Ask::Switch { module, on, agreed } => {
                 let done = match (services, Kind::of(&module)) {
                     (Some(_), Some(_)) if on && !agreed => {
@@ -482,6 +501,7 @@ impl Control {
             machine,
             window,
             modules,
+            kept,
             ..Line::default()
         };
         write(&mut to, &end).await

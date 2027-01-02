@@ -274,6 +274,7 @@ case "$1" in -R | -h) shift ;; esac
 owner=$1
 shift
 for file in "$@"; do
+    case "$file" in .) file=$PWD ;; ./*) file=$PWD/${file#./} ;; esac
     printf '%s\t%s\n' "$file" "$owner" >>"$MAC/owners"
     grep -vx "[^ ]* $file" "$MAC/closed" >"$MAC/closed.new"
     /bin/mv "$MAC/closed.new" "$MAC/closed"
@@ -320,7 +321,7 @@ case "$2" in
         if grep -qsx "$3" "$MAC/of-a-person"; then echo 501
         elif grep -qsx "$3" "$MAC/of-the-service"; then id -u _iogrid
         else echo 0; fi ;;
-    %u:%g) owner "$@" ;;
+    %u:%g) owner "$@" | sed "s/^_iogrid:_iogrid\$/$(id -u _iogrid 2>/dev/null):$(id -g _iogrid 2>/dev/null)/" ;;
     %Su) owner "$@" | cut -d: -f1 ;;
     %Lp) if [ -L "$3" ]; then echo 755; else /usr/bin/stat -c %a "$3"; fi ;; # as macOS makes links
 esac
@@ -598,7 +599,7 @@ go() {
     fi
 }
 copies() { ls "$MAC/private/var/root" "$work/tmp"; }
-owner() { run_with stat -f %u:%g "$1"; }
+owner() { run_with stat -f %u:%g "$1" | sed 's/^451:451$/_iogrid:_iogrid/'; }
 # In the folder of the service and in those of a person another account may put a link, at
 # any moment. So whatever root does there is a fault, but for its questions, for what it does
 # with the folder of the service itself, and for the downloads: root checks its own copies.
@@ -608,11 +609,13 @@ root_writes_nothing() {
     local same='one=\$\(cksum <"\$1"\) && two=\$\(cksum <"\$2"\) && test "\$one" = "\$two" && echo yes'
     local whose='stat -f "%u %Lp" "\$1" 2>/dev/null'
     whose+='|left=40 way\(\) \{ [^/]*/?[^/]*/?[^/]* \} way "\$1"'
-    local asks="sh -c ($there|$text|$names|$same|$whose)( printf \.)?( -)?( -[desL])?( /[^ ]*){1,2}"
+    local asks="sh -c ($there|$text|$names|$same|$whose)( printf \.)?( -)?( -[desfL])?( /[^ ]*){1,2}"
     local loads='/bin/sh -c set -eu PATH=.*'
-    local folder="rm -rf $state|mkdir -p $state|chmod 700 $state|chown _iogrid:_iogrid $state"
+    local folder="rm -rf $state|mkdir -p $state|chmod 700 $state|chown (_iogrid:_iogrid|0:0) $state"
+    # What was kept, when the folder is still root's and nobody else can come in.
+    local takes='/bin/sh -c cd "\$1" \|\| exit 1 who=\$2 .*'
     if grep '^sudo ' "$MAC/calls" | grep -F "$state" | grep -v '^sudo -u _iogrid ' \
-        | grep -vE "^sudo (-u root -H -- )?($asks|rm -f $state/[^ /]+|$folder) *\$"; then
+        | grep -vE "^sudo (-u root -H -- )?($asks|rm -f $state/[^ /]+|$folder|$takes) *\$"; then
         fail "$1: root does something in the folder of the service"
     fi
     [ -s "$MAC/of-a-person" ] || return 0
@@ -1863,6 +1866,68 @@ same "$rc" 0 "a machine of the service in another folder"
 same "$(cat "$MAC/own/key.pem")" "its key.pem" "the key of a machine in another folder"
 echo "passed: a folder with other things in it does not become the state folder"
 
+}
+
+part_kept() {
+# As 'iogridd uninstall --keep' leaves it: the folder is root's, and the program and the account are gone.
+kept_mac() { # [file of the settings]...
+    local file
+    new_mac
+    mkdir -p "$state/ios-image/golden" "$state/ai/models" "$public"
+    echo "a big image" >"$state/ios-image/golden/disk.img"
+    echo "a model" >"$state/ai/models/one"
+    echo '{"kept":[]}' | tee "$state/kept.json" >"$public/kept.json"
+    for file in "$@"; do echo "kept $file" >"$state/$file"; done
+    chmod 700 "$state"
+}
+what_is_big() { cat "$state/ios-image/golden/disk.img" "$state/ai/models/one"; }
+big="a big image
+a model"
+kept_mac key.pem cert.pem bearer.txt config.toml
+echo "of somebody else" >"$state/theirs"
+echo "only root reads this" >"$MAC/secret"
+ln -s "$MAC/secret" "$state/ai/models/link"
+ln "$MAC/secret" "$state/ai/second"
+offer 0.1.4
+go me IOGRID_IOS_RUNNER=off
+same "$rc" 0 "a new installation finds what was kept"
+grep -q "Found in $state what was kept" "$work/out" || fail "it does not say that it has found it"
+same "$(what_is_big)" "$big" "what was kept"
+same "$(cat "$state/key.pem")" "kept key.pem" "this Mac is still the one in the account"
+for file in "" /ios-image/golden/disk.img /ai/models /ai/models/one /key.pem; do
+    same "$(owner "$state$file")" _iogrid:_iogrid "owner of $state$file"
+done
+for file in theirs ai/second; do same "$(owner "$state/$file")" 0:0 "what is not ours: $file"; done
+if grep -qF "$MAC/secret" "$MAC/owners"; then fail "a link leads root to a file of the system"; fi
+go me
+same "$rc" 0 "the same again"
+if grep -q "what was kept" "$work/out"; then fail "it takes it over a second time"; fi
+
+# It goes back, and then the folder is root's again: the number of the account can be given to somebody else.
+kept_mac key.pem cert.pem
+offer 0.1.5 broken
+go me IOGRID_IOS_RUNNER=off
+same "$rc" 3 "the program does not come up on a Mac where something was kept"
+same "$(what_is_big)" "$big" "what was kept, after going back"
+same "$(cat "$state/key.pem")" "kept key.pem" "the key, after going back"
+[ -f "$state/kept.json" ] || fail "nobody knows any more that something was kept"
+same "$(owner "$state")" 0:0 "the folder after going back"
+if grep -q '^_iogrid ' "$MAC/users"; then fail "the account is still there after going back"; fi
+offer 0.1.6
+go me IOGRID_IOS_RUNNER=off
+same "$rc" 0 "the next one works"
+same "$(what_is_big)" "$big" "what was kept, after the next one"
+
+# Without the settings this Mac is a new one in the account, and the downloads stay.
+kept_mac
+offer 0.1.4
+go me IOGRID_IOS_RUNNER=off
+same "$(what_is_big)" "$big" "what was kept, without a code"
+go me IOGRID_PAIR_CODE=good IOGRID_IOS_RUNNER=off
+same "$rc" 0 "only downloads were kept"
+same "$(cat "$state/key.pem")" "a new key" "the identity when the settings were not kept"
+same "$(what_is_big)" "$big" "what was kept, with a new identity"
+echo "passed: what somebody kept is found again, and no link leads root out of the folder"
 }
 
 part_above() {
