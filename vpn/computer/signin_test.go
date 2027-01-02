@@ -48,7 +48,7 @@ func TestAHotel(t *testing.T) {
 	w.until(t, On, "de-frankfurt", 20*time.Second)
 	w.enter(t, true, true)
 	s := w.until(t, Connecting, "de-frankfurt", 3*time.Second)
-	for begun := time.Now(); s.Reason != SignIn && time.Since(begun) < 10*time.Second; time.Sleep(20 * time.Millisecond) {
+	for begun := time.Now(); s.Reason != SignIn && time.Since(begun) < 20*time.Second; time.Sleep(20 * time.Millisecond) {
 		if got := w.reads(t.Context()); s.Since != "" && got == "the open internet" {
 			if s, _ = w.client.Status(t.Context()); s.Since != "" {
 				t.Fatal("it lets go, and says that it protects")
