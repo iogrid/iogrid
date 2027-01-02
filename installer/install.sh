@@ -919,11 +919,11 @@ ask_about_ios() {
     can_answer || return 0
     if has_own_xcode; then
         needed=90
-        room="It takes 50 GB of the disk for good, 90 GB have to be free now, and about 36 GB
-    are downloaded once."
+        room="It takes 50 GB of the disk for good. 90 GB have to be free now, and about 36 GB are
+    downloaded once."
     else
         needed=125
-        room="It takes up to 85 GB of the disk for good, 125 GB have to be free now, and up to
+        room="It takes up to 85 GB of the disk for good. 125 GB have to be free now, and up to
     69 GB are downloaded once."
     fi
     free=$(df -Pk / 2>/dev/null | awk 'NR == 2 { print int($4 / 1048576) }')
@@ -936,18 +936,18 @@ This Mac can build iPhone apps for other people, and run phones that they use in
 browser. You get 85 % of what a customer pays for it, in GRID. GRID is on a test network
 and has no value today. Before you say yes:
 
-  - Programs of people whom you do not know run on this Mac. Each one runs in a
-    closed virtual machine that is deleted afterwards. It uses your internet line,
-    but it reaches neither this Mac nor the other devices in your home.
+  - Programs of strangers run on this Mac, each in a closed virtual machine that is
+    deleted afterwards. They use your internet, and reach neither this Mac nor your
+    other devices.
   - $room
   - While a build or a phone runs, it takes 8 GB of memory and most of the processors.
-  - First the Mac prepares itself, for an hour or more. It gets orders only while it is
-    awake. While it is plugged in it stays awake by itself, and its screen goes dark as
-    before. You can say no to that.
+  - Getting ready takes an hour or more. Orders come only while this Mac is awake. On
+    the charger it stays awake by itself, and its screen goes dark as before. You can
+    say no to that.
   - Private apps and phones come only after ioGrid has checked this Mac.
-  - ioGrid keeps itself up to date on this Mac. An update never switches anything on.
-  - Two tools are installed for it, Tart and Softnet. Softnet, which keeps the
-    builds away from your home network, gets administrator rights.
+  - ioGrid keeps itself up to date. An update never switches anything on.
+  - Two tools come with it, Tart and Softnet. Softnet gets administrator rights, to keep
+    the builds away from your home network.
 
 You can end it at any time with IOGRID_IOS_RUNNER=off, or pause it.
 Build iPhone apps for others on this Mac? [y/N] "
@@ -976,20 +976,20 @@ This Mac has $memory GB: it runs Android phones. Building apps and iPhones need 
 Other people use such a phone in their browser. You get 85 % of what a customer pays
 for it, in GRID. GRID is on a test network and has no value today. Before you say yes:
 
-  - Programs of people whom you do not know run on this Mac. Each one runs in a
-    closed virtual machine that is deleted afterwards. It uses your internet line,
-    but it reaches neither this Mac nor the other devices in your home.
-  - It takes 5 GB of the disk for good, and 45 GB have to be free now. Apple's Rosetta is
-    installed with it, under Apple's licence.$room
-  - While a phone runs, it takes 4 GB of memory and up to 4 processors. One runs at a time,
-    and no new one begins while macOS is short of memory.
-  - First the Mac prepares itself, for an hour or more. It gets orders only while it is
-    awake. While it is plugged in it stays awake by itself, and its screen goes dark as
-    before. You can say no to that.
+  - Programs of strangers run on this Mac, each in a closed virtual machine that is
+    deleted afterwards. They use your internet, and reach neither this Mac nor your
+    other devices.
+  - It takes 5 GB of the disk for good. 45 GB have to be free now. Apple's Rosetta comes
+    with it, under Apple's licence.$room
+  - A phone takes 4 GB of memory and up to 4 processors. One runs at a time, and none
+    begins while macOS is short of memory.
+  - Getting ready takes an hour or more. Orders come only while this Mac is awake. On
+    the charger it stays awake by itself, and its screen goes dark as before. You can
+    say no to that.
   - Phones come only after ioGrid has checked this Mac.
-  - ioGrid keeps itself up to date on this Mac. An update never switches anything on.
-  - Two tools are installed for it, Tart and Softnet. Softnet, which keeps the
-    phones away from your home network, gets administrator rights.
+  - ioGrid keeps itself up to date. An update never switches anything on.
+  - Two tools come with it, Tart and Softnet. Softnet gets administrator rights, to keep
+    the phones away from your home network.
 
 You can end it at any time with 'iogridd connect', or pause it.
 Run Android phones for others on this Mac? [y/N] "

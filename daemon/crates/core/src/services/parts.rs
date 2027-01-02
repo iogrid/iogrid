@@ -23,34 +23,33 @@ const LOOK_COUNTS: Duration = Duration::from_secs(60);
 /// of the installer have the same sentences (`OWNER_YES` and the rest in web/src/content/owner-yes.ts), and
 /// web/src/test/mac-needs.test.ts holds them against each other.
 const OTHERS_RUN_HERE: &str =
-    "Programs of people whom you do not know run on this Mac. Each one runs in a closed virtual machine that is deleted \
-     afterwards. It uses your internet line, but it reaches neither this Mac nor the other devices in your home.";
+    "Programs of strangers run on this Mac, each in a closed virtual machine that is deleted afterwards. They use \
+     your internet, and reach neither this Mac nor your other devices.";
 const TAKES_WHILE_IT_RUNS: &str =
     "While a build or a phone runs, it takes 8 GB of memory and most of the processors.";
 const A_PHONE_TAKES: &str =
-    "While a phone runs, it takes 4 GB of memory and up to 4 processors. One runs at a time, and no new one begins while \
-     macOS is short of memory.";
+    "A phone takes 4 GB of memory and up to 4 processors. One runs at a time, and none begins while macOS is short of \
+     memory.";
 const PREPARES: &str =
-    "First the Mac prepares itself, for an hour or more. It gets orders only while it is awake.";
+    "Getting ready takes an hour or more. Orders come only while this Mac is awake.";
 const STAYS_AWAKE: &str =
-    "While it is plugged in it stays awake by itself, and its screen goes dark as before.";
+    "On the charger it stays awake by itself, and its screen goes dark as before.";
 const CHECKED_FIRST: &str = "Private apps and phones come only after ioGrid has checked this Mac.";
 const PHONES_CHECKED_FIRST: &str = "Phones come only after ioGrid has checked this Mac.";
-const UPDATES: &str =
-    "ioGrid keeps itself up to date on this Mac. An update never switches anything on.";
+const UPDATES: &str = "ioGrid keeps itself up to date. An update never switches anything on.";
 const TOOLS: &str =
-    "Two tools are installed for it, Tart and Softnet. Softnet, which keeps the builds away from your home network, gets \
-     administrator rights.";
+    "Two tools come with it, Tart and Softnet. Softnet gets administrator rights, to keep the builds away from your \
+     home network.";
 const TOOLS_FOR_PHONES: &str =
-    "Two tools are installed for it, Tart and Softnet. Softnet, which keeps the phones away from your home network, gets \
-     administrator rights.";
+    "Two tools come with it, Tart and Softnet. Softnet gets administrator rights, to keep the phones away from your \
+     home network.";
 const IPHONE_WITH_XCODE: &str =
-    "It takes 50 GB of the disk for good, 90 GB have to be free now, and about 36 GB are downloaded once.";
+    "It takes 50 GB of the disk for good. 90 GB have to be free now, and about 36 GB are downloaded once.";
 const IPHONE_WITHOUT_XCODE: &str =
-    "It takes up to 85 GB of the disk for good, 125 GB have to be free now, and up to 69 GB are downloaded once.";
+    "It takes up to 85 GB of the disk for good. 125 GB have to be free now, and up to 69 GB are downloaded once.";
 const ANDROID_TAKES: &str =
-    "It takes 5 GB of the disk for good, and 45 GB have to be free now. Apple's Rosetta is installed with it, under \
-     Apple's licence.";
+    "It takes 5 GB of the disk for good. 45 GB have to be free now. Apple's Rosetta comes with it, under Apple's \
+     licence.";
 const GIVES: &str = "You get 85 % of what a customer pays for it, in GRID.";
 const NO_VALUE_TODAY: &str = "GRID is on a test network and has no value today.";
 
