@@ -109,7 +109,7 @@ func isFrom(team, said string) bool {
 }
 
 // whyNot is what macOS says of a package, in its own words: a broken file, an unknown signature and a missing yes of Apple
-// are three different faults, and nobody of us sees that computer.
+// are three different faults, and nobody of us sees that computer. The source is the word of spctl for it.
 func whyNot(said string) string {
 	var says []string
 	last := "nothing"
@@ -118,7 +118,7 @@ func whyNot(said string) string {
 		if line != "" {
 			last = line
 		}
-		if strings.HasPrefix(line, "Status: ") || strings.HasPrefix(line, "Notarization: ") {
+		if strings.HasPrefix(line, "Status: ") || strings.HasPrefix(line, "Notarization: ") || strings.HasPrefix(line, "source=") {
 			says = append(says, line)
 		}
 	}

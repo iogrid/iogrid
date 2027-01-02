@@ -73,7 +73,10 @@ func kindOf(err error) error {
 }
 
 // isAccepted: macOS would let a person install it. Where its owner has switched that question off, it says yes to everything
-// and adds so; then the signature and the yes of Apple count that pkgutil has read before.
+// and adds so; then the signature and the yes of Apple count that pkgutil reads next.
+//
+// It comes before pkgutil, because only this question makes macOS read Apple's ticket in the package. pkgutil asks Apple, and
+// where Apple does not answer it says no to ours as well, and macOS remembers that.
 func isAccepted(ctx context.Context, u *updates, file string) error {
 	words, code := hear(ctx, u.tool(spctl), "--assess", "--type", "install", "-vv", file)
 	if code < 0 {
@@ -83,6 +86,13 @@ func isAccepted(ctx context.Context, u *updates, file string) error {
 	if code != 0 || !says("source=Notarized Developer ID") && !says("override=security disabled") {
 		return notOurs("macOS would not install the package: " + whyNot(words))
 	}
+	return nil
+}
+
+// readsTicket asks the same for the sake of the ticket alone. What counts for the package of the VPN is what pkgutil says next, as
+// it always was.
+func readsTicket(ctx context.Context, u *updates, file string) error {
+	hear(ctx, u.tool(spctl), "--assess", "--type", "install", file)
 	return nil
 }
 

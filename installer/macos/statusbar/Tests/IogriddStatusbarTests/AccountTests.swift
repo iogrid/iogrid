@@ -15,9 +15,9 @@ final class AccountTests: Trial {
 
     /// As on a Mac with the VPN, and with somebody who has just signed in.
     @MainActor
-    private func setting(isIn: Bool = true) throws -> Setting {
+    private func setting(isIn: Bool = true, wasOn: Bool = false) throws -> Setting {
         let path = socket(), drawer = Drawer(), server = try startServer()
-        let service = try start("serve", "--socket", path, "--account")
+        let service = try start("serve", "--socket", path, "--account", wasOn ? "--was-on" : "")
         let vpn = VPN(socket: path, here: athens)
         let account = Account(vpn: vpn, server: server, keeper: drawer, name: "MacBook Air")
         vpn.changed = { account.follow() }
@@ -137,6 +137,38 @@ final class AccountTests: Trial {
         XCTAssertEqual(provoke(it.server), ["MacBook Air"])
     }
 
+    /// The key in the service is that of the person before, and our server gives the next one none just now.
+    @MainActor
+    func testNobodyUsesTheKeyOfThePersonBefore() throws {
+        for no in ["full", "down"] {
+            let it = try setting(), before = it.account.own
+            done { await it.account.go() }
+            until("it is on") { it.vpn.status?.state == .on }
+            provoke(it.server, ["out": "yes"])
+            done { await it.account.look() }
+            XCTAssertEqual(it.account.step, .address)
+            XCTAssertEqual(it.vpn.status?.state, .on, "until somebody else comes")
+
+            provoke(it.server, ["gone": before, no: "yes"])
+            done {
+                await it.account.askForCode("bert@example.com")
+                await it.account.useCode("123456")
+            }
+            XCTAssertTrue(it.account.isSignedIn)
+            XCTAssertEqual(it.account.trouble, no == "full" ? VPNTrouble(title: "Not now.") : VPNTrouble("service_down"))
+            XCTAssertEqual(it.vpn.status?.signedIn, false, no)
+            XCTAssertEqual(it.vpn.status?.state, .off, no)
+            done { await it.account.go() }
+            XCTAssertFalse(comes(within: 1) { it.vpn.status?.state != .off }, no)
+
+            provoke(it.server, [no: "no"])
+            done { await it.account.go() }
+            until("it is on") { it.vpn.status?.state == .on }
+            XCTAssertNotEqual(it.account.own, before)
+            XCTAssertEqual(it.vpn.status?.device, it.account.own)
+        }
+    }
+
     /// It knows neither "sign-in" nor "sign-out".
     @MainActor
     func testAServiceFromBeforeThereWereAccounts() throws {
@@ -178,7 +210,7 @@ final class AccountTests: Trial {
     /// Our server ends the whole session when a renewal comes twice.
     @MainActor
     func testTheSessionIsRenewedOnce() throws {
-        let it = try setting(), account = it.account
+        let it = try setting(), account = it.account, own = account.own
         provoke(it.server, ["old": "yes", "available": "2500000000"])
         done {
             async let one: Void = account.look()
@@ -194,6 +226,12 @@ final class AccountTests: Trial {
         XCTAssertEqual(it.account.wrong, "Sign in again.")
         XCTAssertNil(it.drawer.data)
         XCTAssertEqual(it.vpn.status?.signedIn, true, "the VPN has its own key and goes on")
+        done {
+            await account.askForCode("anna@example.com")
+            await account.useCode("123456")
+        }
+        XCTAssertEqual(account.own, own, "also when the same person signs in again")
+        XCTAssertEqual(it.vpn.status?.device, own)
     }
 
     func testTheKeychain() throws {
@@ -305,6 +343,29 @@ final class AccountTests: Trial {
         XCTAssertNil(window.window)
     }
 
+    /// After an update from a version that asked for no sign-in, with the VPN on.
+    @MainActor
+    func testTheWindowComesOnceWhenTheVPNWasOn() throws {
+        _ = NSApplication.shared
+        let it = try setting(isIn: false, wasOn: true), name = "org.iogrid.test.\(UUID().uuidString)"
+        let kept = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { kept.removePersistentDomain(forName: name) }
+        let window = MainWindow(vpn: it.vpn, account: it.account, parts: others, ways: PanelWays(), stands: true)
+        XCTAssertTrue(it.account.wasOn, "the sign-in says so")
+        window.openIfWasOn(kept)
+        try XCTUnwrap(window.window).close()
+        window.openIfWasOn(kept)
+        XCTAssertNil(window.window)
+
+        done {
+            await it.account.askForCode("anna@example.com")
+            await it.account.useCode("123456")
+        }
+        XCTAssertFalse(it.account.wasOn)
+        let fresh = try setting(isIn: false)
+        XCTAssertFalse(fresh.account.wasOn, "nothing was on here")
+    }
+
     // MARK: pictures
 
     @MainActor
@@ -334,7 +395,10 @@ final class AccountTests: Trial {
             ("account", vpn(), "1600000000", .account),
         ]
         let code = Account.Step.code("anna@example.com")
+        let before = Account(vpn: vpn(["signed_in": false, "was_on": true]), name: "MacBook Air", step: .address)
+        before.follow()
         let typed: [(String, SignIn)] = [
+            ("sign-in-was-on", SignIn(account: before)),
             ("sign-in", SignIn(account: stranger(.address))),
             ("sign-in-wrong", SignIn(account: stranger(.address, "Too many tries. Wait an hour."), email: "anna@example.com")),
             ("code", SignIn(account: stranger(code), code: "491")),

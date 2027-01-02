@@ -18,6 +18,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Problem
+import io.iogrid.vpn.tunnel.Account
 import io.iogrid.vpn.tunnel.Choices
 import io.iogrid.vpn.tunnel.Vpn
 import io.iogrid.vpn.ui.App
@@ -65,7 +66,9 @@ class MainActivity : ComponentActivity() {
     private fun go(to: Place) {
         val now = Vpn.report.value
         if (now.phase != Phase.OFF && now.goalPlace == to) return
-        Choices.of(this).went(to)
+        val choices = Choices.of(this)
+        if (!Account.of(this).isIn) return choices.change { it.copy(place = to.id) }
+        choices.went(to)
         val question = Vpn.permission(this)
         if (question == null) Vpn.go(this) else asking.launch(question)
     }

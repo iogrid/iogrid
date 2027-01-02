@@ -1,14 +1,5 @@
 {
-  "paid_until": "2027-01-31T00:00:00Z",
+  "paid_until": "2027-02-02T00:00:00Z",
   "used_bytes": 0,
-  "free_bytes": 2147483648,
-  "months": 1,
-  "complete": true,
-  "devices": [
-    {
-      "device": "3f2a91c07be4d865",
-      "kind": "iphone",
-      "this": true
-    }
-  ]
+  "free_bytes": 2147483648
 }

@@ -1,4 +1,4 @@
-// The pages of the window, for whoever is signed in.
+// The pages of the window. Without a sign-in there is its page, and "This Mac" as long as this Mac works for others.
 
 import SwiftUI
 
@@ -33,11 +33,17 @@ final class Router: ObservableObject {
 struct Sidebar: View {
     @ObservedObject var router: Router
     @ObservedObject var parts: Parts
+    var isIn = true
 
     var body: some View {
         List(selection: Binding<Page?>(get: { router.page }, set: { if let page = $0 { router.page = page } })) {
-            // A Mac that can do nothing else has no such page.
-            ForEach(Page.allCases.filter { $0 != .mac || !parts.shown.isEmpty }) { page in Label(page.title, systemImage: page.picture).tag(page) }
+            if isIn {
+                // A Mac that can do nothing else has no such page.
+                ForEach(Page.allCases.filter { $0 != .mac || !parts.shown.isEmpty }) { page in Label(page.title, systemImage: page.picture).tag(page) }
+            } else {
+                Label("Sign in", systemImage: Page.account.picture).tag(Page.vpn)
+                Label(Page.mac.title, systemImage: Page.mac.picture).tag(Page.mac)
+            }
         }
         .listStyle(.sidebar)
         .modifier(UnderTitle())
@@ -50,6 +56,7 @@ struct PageView: View {
     let account: Account
     let parts: Parts
     let ways: PanelWays
+    var isIn = true
     var stands = false
     @Environment(\.colorScheme) private var scheme
 
@@ -58,8 +65,9 @@ struct PageView: View {
     var body: some View {
         Group {
             switch router.page {
+            case .vpn where !isIn: SignIn(account: account)
             case .vpn: FirstPage(vpn: vpn, account: account, parts: parts, look: look, ways: ways, stands: stands)
-            case .mac: MacPage(parts: parts, account: account, look: look)
+            case .mac: MacPage(parts: parts, account: account, look: look, isIn: isIn)
             case .account: AccountPage(account: account, parts: parts, look: look)
             }
         }
@@ -144,7 +152,8 @@ struct AccountPage: View {
     let parts: Parts
     let look: Look
     @State private var leaving: Account.Device?
-    @State private var stays = false
+    /// Why this Mac is still signed in.
+    @State private var stays = ""
 
     /// This Mac stands first, also when nobody can read the list.
     private var mine: Account.Device { account.devices.first { $0.id == account.own } ?? Account.Device(id: account.own, name: account.name) }
@@ -165,7 +174,7 @@ struct AccountPage: View {
             } header: {
                 Text("Devices")
             } footer: {
-                let wrong = stays ? "This Mac still shares. Try again." : account.wrong
+                let wrong = stays.isEmpty ? account.wrong : stays
                 if !wrong.isEmpty { Text(wrong).foregroundStyle(look.trouble).frame(maxWidth: .infinity, alignment: .leading) }
             }
         }
@@ -177,8 +186,9 @@ struct AccountPage: View {
             Button("Sign out") {
                 Task {
                     guard device.id == account.own else { return await account.signOut(device) }
-                    stays = await !parts.switchAllOff()
-                    if !stays { await account.signOut() }
+                    let isOff = await parts.switchAllOff()
+                    stays = isOff ? "" : parts.isSharing ? "This Mac still shares. Try again." : "ioGrid does not answer. Try again in a minute."
+                    if isOff { await account.signOut() }
                 }
             }
         } message: { device in

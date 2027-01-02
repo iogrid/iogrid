@@ -57,7 +57,7 @@ const FILES: [&str; 10] = [
 const FOLDERS: [&str; 2] = ["run", "ios-builds"];
 /// What else the service has in its state folder. That is also the home of its account, and
 /// the last two are what macOS puts there. `installer/install.sh` has all these names too.
-const OF_THE_SERVICE: [&str; 20] = [
+const OF_THE_SERVICE: [&str; 23] = [
     // Help with signing in (the crate sign-in-help).
     "sign-in-help.json",
     "connect.json",
@@ -79,6 +79,11 @@ const OF_THE_SERVICE: [&str; 20] = [
     "share-my-internet",
     "share-my-internet-limits.json",
     "share-my-internet-month.json",
+    // The yes to the person's own devices, which a new installation may not find either, and the devices that
+    // came (the crates line and home-vpn). The last one is there while the second is written.
+    "own-devices",
+    "own-devices.json",
+    "own-devices.new",
     NOTE,
     "Library",
     ".CFUserTextEncoding",
@@ -1261,6 +1266,153 @@ esac
         theirs.sort_unstable();
         ours.sort_unstable();
         assert_eq!(theirs, ours);
+    }
+
+    /// The source of the daemon without its tests.
+    fn sources() -> Vec<(PathBuf, String)> {
+        let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("..")];
+        let mut all = Vec::new();
+        while let Some(folder) = folders.pop() {
+            for one in std::fs::read_dir(folder).unwrap() {
+                let path = one.unwrap().path();
+                let name = path.file_name().unwrap().to_str().unwrap();
+                if path.is_dir() && !["tests", "examples", "target"].contains(&name) {
+                    folders.push(path);
+                } else if name.ends_with(".rs") && name != "tests.rs" {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    all.push((path, without_tests(&text)));
+                }
+            }
+        }
+        all
+    }
+
+    fn without_tests(text: &str) -> String {
+        let mut rest = String::new();
+        let mut lines = text.lines().peekable();
+        while let Some(line) = lines.next() {
+            let begins = |next: &&str| next.contains("mod ") && next.ends_with('{');
+            if (line.starts_with("#[cfg(test") || line.starts_with("#[cfg(all(test"))
+                && lines.peek().is_some_and(begins)
+            {
+                lines.by_ref().find(|line| *line == "}");
+            } else {
+                rest += line;
+                rest.push('\n');
+            }
+        }
+        rest
+    }
+
+    fn in_quotes(text: &str) -> Vec<&str> {
+        text.split('"').skip(1).step_by(2).collect()
+    }
+
+    /// The names behind what stands in the brackets of `state_dir.join(...)`. None or nothing: that cannot be read.
+    fn names_of<'a>(
+        word: &'a str,
+        text: &'a str,
+        all: &'a [(PathBuf, String)],
+    ) -> Option<Vec<&'a str>> {
+        if word.starts_with('"') {
+            return Some(in_quotes(word));
+        }
+        if let Some((_, method)) = word.strip_suffix("()").and_then(|w| w.rsplit_once('.')) {
+            let begins = format!("fn {method}(self) -> &'static str {{");
+            let (_, body) = all.iter().find_map(|(_, text)| text.split_once(&begins))?;
+            return Some(in_quotes(body.split("\n    }\n").next()?));
+        }
+        let name = word.rsplit("::").next()?.split('[').next()?;
+        if name.contains(|c: char| !c.is_ascii_uppercase() && c != '_') {
+            return None;
+        }
+        let value = |text: &'a str, begins: &str| -> Option<Vec<&'a str>> {
+            let (_, after) = text.split_once(&format!("{begins}const {name}: "))?;
+            let (_, value) = after.split_once('=')?;
+            Some(in_quotes(value.split_once(';')?.0))
+        };
+        if let Some(own) = value(text, "") {
+            return Some(own);
+        }
+        // Several files may have one of this name: the right one is in the module that this file names.
+        let from = |(path, its): &'a (PathBuf, String)| {
+            let module = format!("{}::", path.file_stem()?.to_str()?);
+            let value = value(its, "pub ").or_else(|| value(its, "pub(crate) "))?;
+            let is_inside = !value.first()?.starts_with('/');
+            is_inside.then(|| (text.contains(&module), value))
+        };
+        let found: Vec<_> = all.iter().filter_map(from).collect();
+        match &found[..] {
+            [(_, only)] => Some(only.clone()),
+            many => {
+                let mut named = many.iter().filter(|(is_named, _)| *is_named);
+                let (_, first) = named.next()?;
+                named.next().is_none().then(|| first.clone())
+            }
+        }
+    }
+
+    // What the lists forget stays on the Mac after a removal, and a yes among it counts again after the next
+    // installation. So this reads in the source what iogridd puts into its folder: each `state_dir.join(...)` and
+    // `state.join(...)`.
+    #[test]
+    fn the_lists_know_every_name_that_the_program_uses() {
+        // A word that stands for several names, which are found at their own places.
+        let words = [
+            ("core/src/kept.rs", "name"),
+            ("core/src/lib.rs", "name"),
+            ("core/src/sharing.rs", "file"),
+            ("platform-mac/src/service.rs", "place"),
+        ];
+        // Only in a container on Linux, where all of the folder goes at once.
+        let never_on_a_mac = ["container-choice", "update"];
+        let all = sources();
+        let (mut used, mut forgotten) = (std::collections::BTreeSet::new(), Vec::new());
+        for (path, text) in &all {
+            for (at, join) in text.match_indices(".join(") {
+                let before = text[..at].trim_end().trim_end_matches("()");
+                let word = |c: char| !c.is_ascii_alphanumeric() && c != '_';
+                if !["state", "state_dir"].contains(&before.rsplit(word).next().unwrap()) {
+                    continue;
+                }
+                let inside = &text[at + join.len()..];
+                let end = inside.find(')').unwrap();
+                // A method without arguments has brackets of its own.
+                let end = end + usize::from(inside[..end].ends_with('('));
+                let inside = inside[..end].trim();
+                let names = names_of(inside, text, &all).unwrap_or_default();
+                let is_a_word =
+                    |(file, word): &(&str, &str)| path.ends_with(file) && *word == inside;
+                if names.is_empty() && !words.iter().any(is_a_word) {
+                    forgotten.push(format!("{}: {inside}?", path.display()));
+                }
+                for name in names {
+                    let name = name.split('/').next().unwrap();
+                    used.insert(name);
+                    if !is_ours(name) && !never_on_a_mac.contains(&name) {
+                        forgotten.push(format!("{}: {name}", path.display()));
+                    }
+                }
+            }
+        }
+        assert!(forgotten.is_empty(), "no list has this: {forgotten:#?}");
+
+        // And it does see them. These come another way: from the installer, from older versions, from home-vpn while it
+        // writes, and from macOS.
+        let others = [
+            "adopted-from",
+            "run",
+            "run/iogridd.sock",
+            "vm.sock",
+            "own-devices.new",
+            "Library",
+            ".CFUserTextEncoding",
+        ];
+        let ours = FILES.iter().chain(&FOLDERS).chain(&OF_THE_SERVICE);
+        let unused: Vec<_> = ours
+            .filter(|name| !used.contains(**name) && !others.contains(name))
+            .collect();
+        assert!(unused.is_empty(), "nothing uses this: {unused:?}");
     }
 
     #[test]

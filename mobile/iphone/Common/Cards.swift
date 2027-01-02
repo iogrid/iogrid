@@ -3,28 +3,34 @@ import SwiftUI
 
 /// The card of the widget. The app shows it too, where it explains the widget.
 struct WorldCard: View {
-    let moment: (isOn: Bool, seen: Seen?, place: Place?, places: [Place])
+    let moment: (sight: Sight, seen: Seen?, place: Place?, places: [Place])
     let isWide: Bool
+
+    private var isOn: Bool { moment.sight == .on }
 
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Label(moment.isOn ? "Protected" : "Off", systemImage: moment.isOn ? "lock.fill" : "lock.open")
-                    .font(.caption.weight(.semibold)).foregroundStyle(moment.isOn ? Color.sun : Color.soft)
+                Label(moment.sight.word, systemImage: moment.sight.sign)
+                    .font(.caption.weight(.semibold)).foregroundStyle(isOn ? Color.sun : Color.soft)
                 Spacer(minLength: 0)
-                if let place = moment.place {
+                if moment.sight == .unsure {
+                    Text("Open the app to see where you are").font(.headline).foregroundStyle(Color.ink).minimumScaleFactor(0.7)
+                } else if let place = moment.place {
                     Text(place.flag).font(.title)
                     Text(place.countryName).font(.headline.width(.expanded)).foregroundStyle(Color.ink).minimumScaleFactor(0.7).lineLimit(2)
                 } else {
                     Text("No internet").font(.headline).foregroundStyle(Color.ink)
                 }
-                Toggle(isOn: moment.isOn, intent: SwitchIntent()) {
-                    Text(moment.isOn ? "Disconnect" : "Connect").font(.footnote.weight(.bold)).frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .foregroundStyle(moment.isOn ? Color.ink : Color.onSun)
-                        .background(moment.isOn ? AnyShapeStyle(Color.veil.opacity(0.14)) : AnyShapeStyle(Color.sun), in: .capsule)
+                if moment.sight != .unsure {
+                    Toggle(isOn: isOn, intent: SwitchIntent()) {
+                        Text(isOn ? "Disconnect" : "Connect").font(.footnote.weight(.bold)).frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .foregroundStyle(isOn ? Color.ink : Color.onSun)
+                            .background(isOn ? AnyShapeStyle(Color.veil.opacity(0.14)) : AnyShapeStyle(Color.sun), in: .capsule)
+                    }
+                    .toggleStyle(Bare()).padding(.top, 4)
                 }
-                .toggleStyle(Bare()).padding(.top, 4)
             }
             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
             if isWide {
@@ -49,7 +55,7 @@ struct WorldCard: View {
             Canvas { context, size in
                 let globe = GlobeScene()
                 let point = moment.place.flatMap { $0.point ?? World.countries[$0.country] } ?? Point(latitude: 30, longitude: 20)
-                globe.stand(over: point, light: moment.isOn ? moment.place : nil)
+                globe.stand(over: point, light: isOn ? moment.place : nil)
                 globe.draw(in: context, center: CGPoint(x: isWide ? size.width * 0.42 : size.width * 0.82, y: size.height * 0.42), radius: size.height * 0.52)
             }
             .opacity(0.9)

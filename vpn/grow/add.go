@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -67,16 +68,23 @@ func (m *Mac) Add(ctx context.Context) (err error) {
 	return m.install(ctx)
 }
 
-// isNewer: an older package over a newer one could not read its settings any more. What somebody else can have put there is not
-// started to ask it. The installer says then whose the folder has to be.
+// isNewer: an older package over a newer one could not read its settings any more.
 func (m *Mac) isNewer(ctx context.Context) bool {
-	if !m.isThere(program) || m.foreign(program) != "" {
-		return false
+	return computer.IsNewer(m.version(ctx, program), m.Own)
+}
+
+// version is what an iogridd on this Mac says of itself. What somebody else can have put there is not started to ask it. The
+// installer says then whose the folder has to be.
+func (m *Mac) version(ctx context.Context, its string) string {
+	if !m.isThere(its) || m.foreign(its) != "" {
+		return ""
 	}
 	var said string
-	_ = m.Run(ctx, func(line string) { said += line + "\n" }, m.at(program), "version")
-	words := strings.Fields(said)
-	return len(words) > 1 && words[0] == "iogridd" && computer.IsNewer(words[1], m.Own)
+	_ = m.Run(ctx, func(line string) { said += line + "\n" }, m.at(its), "version")
+	if words := strings.Fields(said); len(words) > 1 && words[0] == "iogridd" {
+		return words[1]
+	}
+	return ""
 }
 
 func (m *Mac) install(ctx context.Context) (err error) {
@@ -160,5 +168,7 @@ func Order(ctx context.Context, heard func(line string), command ...string) erro
 			heard(line)
 		}
 	}
+	// The scanner gives up at a line that is too long. Whoever is not read any more waits for ever.
+	_, _ = io.Copy(io.Discard, said)
 	return c.Wait()
 }

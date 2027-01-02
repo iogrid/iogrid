@@ -80,6 +80,8 @@ type memory struct {
 	// themselves. Without an account and without that, this computer was signed out, and says so.
 	Account *account `json:"account,omitempty"`
 	Left    bool     `json:"left,omitempty"`
+	// WasOn: see Status. It stays until somebody signs in.
+	WasOn bool `json:"was_on,omitempty"`
 	// Look is when it asks for a new version again.
 	Look time.Time `json:"look,omitzero"`
 	// Told is the place in the command that has made the container, and File stands for the code that came with it.

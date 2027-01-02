@@ -43,7 +43,7 @@ func (t *Traffic) Did(ctx context.Context, since time.Time) ([]goal.Did, error) 
 			FROM c
 		)
 		SELECT n.all + r.none + r.broken, answered, none, broken + n.all - answered - late - gone, late, gone, COALESCE(half, 0)::bigint, COALESCE(nine, 0)::bigint
-		FROM n, r`, since, tooYoung, tooLate.Milliseconds(), []string{RefusedNoComputer, RefusedNoKind}, RefusedFault)
+		FROM n, r`, since, tooYoung, tooLate.Milliseconds(), []string{RefusedNoComputer, RefusedNoKind, RefusedFull}, RefusedFault)
 	if err != nil {
 		return nil, err
 	}

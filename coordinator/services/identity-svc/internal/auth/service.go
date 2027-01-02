@@ -354,7 +354,8 @@ func (s *Service) CompleteMagicLink(ctx context.Context, rawToken string, req *h
 // --- Session lifecycle --------------------------------------------------
 
 // Refresh rotates the refresh token. Each call mints a fresh access +
-// refresh pair; the old refresh token is invalidated on commit.
+// refresh pair; the old refresh token ends when the new one is used, because
+// the answer can be lost: a phone that changes its network keeps its sign-in.
 func (s *Service) Refresh(ctx context.Context, refreshToken string, req *http.Request) (*Bundle, error) {
 	if refreshToken == "" {
 		return nil, Refusal{errors.New("auth: missing refresh token")}
@@ -382,7 +383,7 @@ func (s *Service) Refresh(ctx context.Context, refreshToken string, req *http.Re
 		}
 		newHash := tokens.SHA256Hex(newToken)
 		newExpiry := time.Now().Add(s.RefreshTokenTTL)
-		if err := s.Store.RotateSession(ctx, tx, sess.ID, newHash, newExpiry); err != nil {
+		if err := s.Store.RotateSession(ctx, tx, sess.ID, hash, newHash, newExpiry); err != nil {
 			return err
 		}
 		identifiers, err := s.Store.ListIdentifiersForUser(ctx, tx, user.ID)

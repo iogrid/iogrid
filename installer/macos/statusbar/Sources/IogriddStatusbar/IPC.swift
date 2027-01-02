@@ -65,6 +65,14 @@ enum IogriddIPC {
         ("help_others", "help other people sign in to Apple"),
     ]
 
+    /// These go off on the page on this Mac (`openServices`), and the rest on that of the website (`connect`).
+    static let onThisMac = ["programs", "programs_of_others", "help_others"]
+
+    /// What of `Reply.machine` is for others, and not for the person himself.
+    static func forOthers(_ machine: [String]?) -> [String] {
+        (machine ?? []).dropFirst().filter { !["help", "own_devices"].contains($0) }
+    }
+
     enum IPCError: Error, CustomStringConvertible {
         case unreachable(String)
         case noAnswer(String)

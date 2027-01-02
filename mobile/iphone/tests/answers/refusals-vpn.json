@@ -1,0 +1,39 @@
+{
+  "no_computer": {
+    "status": 503,
+    "answer": {
+      "code": "no_provider",
+      "detail": "no healthy peer in region — retry shortly",
+      "error": "no_peer_available",
+      "kind": "",
+      "message": "no healthy peer in region — retry shortly",
+      "region": "ch-zurich",
+      "retry_after_sec": 15
+    }
+  },
+  "used_up": {
+    "status": 402,
+    "answer": {
+      "balance": {
+        "available": "0",
+        "price_per_gb": "1000000000"
+      },
+      "code": "balance_empty",
+      "message": "Your GRID is used up. The VPN works again when there is more in your balance."
+    }
+  },
+  "account_stopped": {
+    "status": 403,
+    "answer": {
+      "code": "account_frozen",
+      "message": "We have stopped this account, so its VPN is off."
+    }
+  },
+  "key_ended": {
+    "status": 401,
+    "answer": {
+      "code": "unauthenticated",
+      "message": "invalid api_key"
+    }
+  }
+}

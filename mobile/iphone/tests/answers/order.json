@@ -1,5 +1,5 @@
 {
-  "id": "f5a2536a-5a0c-4e5e-a261-fd157612834a",
+  "id": "a7c8c3b0-bb52-464d-94b2-a98aa07790d3",
   "units": 100,
   "amount": "100000000000",
   "price": 800,
@@ -8,6 +8,6 @@
   "added": "0",
   "taken_back": "0",
   "pay_at": "https://pay.example/1",
-  "expires_at": "2026-12-31T17:11:41.274239Z",
-  "created_at": "2026-12-31T16:11:41.151843Z"
+  "expires_at": "2027-01-02T11:30:53.415876Z",
+  "created_at": "2027-01-02T10:30:53.300034Z"
 }
