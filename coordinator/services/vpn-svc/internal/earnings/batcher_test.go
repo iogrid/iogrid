@@ -222,3 +222,21 @@ func TestNew_RejectsNilDeps(t *testing.T) {
 		t.Errorf("expected error on nil publisher")
 	}
 }
+
+// A message waits for two weeks, and for a month when nobody can read it. So the number of a phone is not in it, or whoever
+// had it deleted would be there again. An account stays in it: that one sees its own use.
+func TestBatcher_TheNumberOfAPhoneStaysHere(t *testing.T) {
+	st := store.NewMemory()
+	phone, account := uuid.NewSHA1(uuid.NameSpaceOID, []byte("1234567890123456")), uuid.New()
+	for customer, want := range map[uuid.UUID]func(session uuid.UUID) uuid.UUID{
+		phone:   func(session uuid.UUID) uuid.UUID { return session },
+		account: func(uuid.UUID) uuid.UUID { return account },
+	} {
+		s := mkSession(t, st, 1<<30, 0)
+		s.CustomerID = customer
+		e := buildEvent(s)
+		if e.WorkspaceID != want(s.ID).String() || e.WorkloadID != s.ID.String() || e.ProviderID != s.CurrentProvider.String() || e.CostCents != providerShareCentsPerGiB {
+			t.Errorf("the message of a connection of %s: %+v", customer, e)
+		}
+	}
+}

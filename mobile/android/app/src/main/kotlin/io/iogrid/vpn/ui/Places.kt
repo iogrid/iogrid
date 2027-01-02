@@ -49,9 +49,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.SecureFlagPolicy
 import io.iogrid.vpn.R
+import io.iogrid.vpn.core.Kind
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Report
+import io.iogrid.vpn.core.hasBoth
 import io.iogrid.vpn.core.search
 import io.iogrid.vpn.core.suggested
 import io.iogrid.vpn.tunnel.Choices
@@ -76,7 +78,7 @@ fun Page(title: String, close: () -> Unit, isSecret: Boolean = false, content: @
 
 /** Every place, to go there with one tap. */
 @Composable
-fun PlacesPage(choices: Choices, places: List<Place>, chosen: Chosen, report: Report, isLate: Boolean, close: () -> Unit, pick: (Place) -> Unit) {
+fun PlacesPage(choices: Choices, places: List<Place>, kinds: Map<Place, Kind>, chosen: Chosen, report: Report, isLate: Boolean, close: () -> Unit, pick: (Place) -> Unit) {
     val context = LocalContext.current
     var search by rememberSaveable { mutableStateOf("") }
     var isByWay by rememberSaveable { mutableStateOf(false) }
@@ -85,7 +87,7 @@ fun PlacesPage(choices: Choices, places: List<Place>, chosen: Chosen, report: Re
     val found = remember(places, search, isByWay) { places.search(search) { it.title(context) }.let { all -> if (isByWay) all.sortedBy { way(it) ?: 1e9 } else all } }
     val row: @Composable LazyItemScope.(Place, String?) -> Unit = { place, note ->
         PlaceLine(
-            place, note, way(place), isStar = place.id in chosen.favourites, isHere = report.phase == Phase.ON && report.place == place.id, Modifier.animateItem(),
+            place, kinds[place], note, way(place), isStar = place.id in chosen.favourites, isHere = report.phase == Phase.ON && report.place == place.id, Modifier.animateItem(),
             star = { choices.change { it.copy(favourites = if (place.id in it.favourites) it.favourites - place.id else it.favourites + place.id) } },
         ) { pick(place) }
     }
@@ -99,6 +101,7 @@ fun PlacesPage(choices: Choices, places: List<Place>, chosen: Chosen, report: Re
         )
         LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(0.94f).navigationBarsPadding(), contentPadding = PaddingValues(bottom = 24.dp)) {
             if (search.isBlank()) {
+                if (kinds.values.hasBoth()) item("kinds") { Note(stringResource(R.string.who_needs_which)) }
                 places.suggested(choices.here)?.let { near ->
                     item("suggested") { Head(R.string.suggested) }
                     item("suggested/${near.id}") { row(near, stringResource(R.string.nearest_hub)) }
@@ -149,14 +152,14 @@ fun Note(text: String) {
 }
 
 @Composable
-private fun PlaceLine(place: Place, note: String?, way: Double?, isStar: Boolean, isHere: Boolean, modifier: Modifier, star: () -> Unit, pick: () -> Unit) {
+private fun PlaceLine(place: Place, kind: Kind?, note: String?, way: Double?, isStar: Boolean, isHere: Boolean, modifier: Modifier, star: () -> Unit, pick: () -> Unit) {
     val touch = LocalHapticFeedback.current
     Row(modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.go_there), role = Role.Button, onClick = pick).heightIn(min = 60.dp).padding(start = 24.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(place.flag, fontSize = 28.sp)
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(place.title(LocalContext.current), fontSize = 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val below = note ?: place.countryName.takeIf { place.city.isNotEmpty() }
-            if (below != null) Text(below, color = Look.soft, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val below = listOfNotNull(note ?: place.countryName.takeIf { place.city.isNotEmpty() }, kind?.let { stringResource(it.word) }).joinToString(" · ")
+            if (below.isNotEmpty()) Text(below, color = Look.soft, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (isHere) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
