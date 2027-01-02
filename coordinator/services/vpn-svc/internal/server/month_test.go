@@ -158,7 +158,7 @@ func TestMonth_NeedsAKeyAndASecret(t *testing.T) {
 	}
 }
 
-// The app makes what is paid itself (mobile/iphone, App/Month.swift), and billing-svc makes it of what opens the month
+// Whoever pays makes what is paid himself (web/src/lib/month.ts), and billing-svc makes it of what opens the month
 // (ledger.PaidWith): it has to be the same in all three.
 func TestMonth_TheFingerprints(t *testing.T) {
 	if got := paidWith(aSecret); got != "d40fdedcc4de33170bc70a7bcd5a92e891d6f1942990035554722bfbf4f3abd3" {

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { LegalPage } from "@/components/marketing/legal-page";
-import { exitsAre, VPN } from "@/content/products";
+import { exitsAre, VPN, VPN_PRICE } from "@/content/products";
 import { homesArePlaces } from "@/lib/hosts";
 
 export const metadata: Metadata = {
@@ -58,8 +58,8 @@ export default function MobileEulaPage() {
       <h3>2. Price and $GRID</h3>
       <ul>
         <li>
-          {VPN.freeGB} GB a month are free, then the VPN stops until the first of the
-          next month. A month that you have paid runs to its end, and does not
+          {VPN_PRICE}, and it is taken from your balance. When your balance is empty the VPN ends, and you
+          owe nothing. A month that you have paid before runs to its end, and does not
           renew itself.
         </li>
         <li>
@@ -85,13 +85,7 @@ export default function MobileEulaPage() {
 
       <h3>4. Signing in, and what can be lost</h3>
       <p>
-        The VPN needs no name, no mail address and no sign-in: the app makes
-        up a number for it and keeps that on your iPhone. A month that you
-        have paid belongs to a code that the app shows you. We do not have
-        that code and cannot give it to you again: keep it.
-      </p>
-      <p>
-        For your $GRID balance you sign in with your mail address and a code
+        For the VPN and your $GRID balance you sign in with your mail address and a code
         that we send there, and nowhere else. If you can no longer read the
         mails of that address, you do not get to the balance either.
       </p>

@@ -27,8 +27,6 @@ enum class Standing {
     CLOSED,
     /** Nobody is at the other end, and Android has no tunnel of ours either. */
     OPEN,
-    /** The same, and no other try changes it. So nobody is looked for until the person does something. */
-    HELD,
     /** The phone itself has no internet. */
     OFFLINE,
     /** To another place, as somebody has asked. Nothing leaves the phone beside the tunnel. */
@@ -58,7 +56,7 @@ enum class Standing {
             }
             report.opens -> CHANGING
             report.isAsked -> MOVING
-            else -> if (report.problem?.isFinal == true) HELD else CLOSED
+            else -> CLOSED
         }
     }
 }

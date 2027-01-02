@@ -1,21 +1,15 @@
 package io.iogrid.vpn.tunnel
 
+import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
-import io.iogrid.vpn.core.Answer
-import io.iogrid.vpn.core.Device
-import io.iogrid.vpn.core.MonthCode
-import io.iogrid.vpn.core.MonthCodes
-import io.iogrid.vpn.core.News
-import io.iogrid.vpn.core.Plan
 import io.iogrid.vpn.core.Problem
-import io.iogrid.vpn.core.Refusal
 import io.iogrid.vpn.core.Trouble
-import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,15 +33,11 @@ import javax.crypto.KeyGeneratorSpi
 import javax.crypto.SecretKey
 import javax.crypto.spec.SecretKeySpec
 
-/** The number of the phone, and a paid month with it, when the Keystore of Android loses its key or falls. */
+/** What the phone keeps, when the Keystore of Android loses its key or falls. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class KeystoreTest {
-    private val app = RuntimeEnvironment.getApplication()
-    private val code = MonthCode.of("0123456789ABCDEFGHJK")!!
-    private val asked = mutableListOf<String>()
-    private val month = Answer(200, """{"paid_until":"2099-01-31T00:00:00Z","used_bytes":1,"free_bytes":2147483648,"months":1,"complete":true,"devices":[]}""")
-    private val free = Answer(200, """{"used_bytes":1,"free_bytes":2147483648}""")
+    private val vault = Vault(RuntimeEnvironment.getApplication())
 
     @Before fun begin() {
         Security.addProvider(SafeProvider())
@@ -59,101 +49,44 @@ class KeystoreTest {
         Safe.falls = false
     }
 
-    private fun pass(answer: (String) -> Answer) = Pass(Vault(app), { Identity.number(app) }) { path, body, _ ->
-        asked += path + body?.let { if ("\"back\":true" in it) " back" else "" }.orEmpty()
-        answer(path)
+    private fun faultOfReading() = assertThrows(Trouble::class.java) { vault.read(Vault.DEVICE) }.problem
+
+    @Test fun aTextStaysAndIsNotTheOneOfAnotherName() {
+        vault.write(Vault.DEVICE, "a key")
+        assertEquals("a key", vault.read(Vault.DEVICE))
+        val place = RuntimeEnvironment.getApplication().getSharedPreferences("vault", Context.MODE_PRIVATE)
+        val sealed = place.getString(Vault.DEVICE, null)!!
+        assertFalse("a key" in sealed)
+        place.edit().putString(Vault.LEFT, sealed).commit()
+        assertNull(vault.read(Vault.LEFT))
     }
 
-    @Test fun theNumberStays() {
-        val number = Identity.number(app)
-        assertEquals(number, Identity.number(app))
-        assertNull(Vault(app).news)
-    }
-
-    @Test fun aLostKeyMakesANewNumberAndSaysSo() {
-        val number = Identity.number(app)
+    @Test fun aLostKeyOfAndroidIsNoFaultAndTheNextTextStaysAgain() {
+        vault.write(Vault.DEVICE, "a key")
         Safe.keys.clear()
-        val now = Identity.number(app)
-        assertNotEquals(number, now)
-        assertEquals(now, Identity.number(app))
-        assertEquals(News.NEW_NUMBER, Vault(app).news)
+        assertNull(vault.read(Vault.DEVICE))
+        assertTrue(vault.has(Vault.DEVICE))
+        vault.write(Vault.DEVICE, "another")
+        assertEquals("another", vault.read(Vault.DEVICE))
     }
 
     /** An old Android then says that it has no key. */
-    @Test fun aKeystoreThatDoesNotAnswerTakesNoNumberAway() {
-        val number = Identity.number(app)
+    @Test fun aKeystoreThatDoesNotAnswerTakesNothingAway() {
+        vault.write(Vault.DEVICE, "a key")
         val keys = HashMap(Safe.keys)
         Safe.keys.clear()
         Safe.falls = true
-        assertEquals(Problem.NO_KEY, assertThrows(Trouble::class.java) { Identity.number(app) }.problem)
+        assertEquals(Problem.NO_KEY, faultOfReading())
+        assertEquals(Problem.NO_KEY, assertThrows(Trouble::class.java) { vault.change(mapOf(Vault.DEVICE to null, Vault.SIGN_IN to "x")) }.problem)
         Safe.keys.putAll(keys)
         Safe.falls = false
-        assertEquals(number, Identity.number(app))
-        assertNull(Vault(app).news)
+        assertEquals("a key", vault.read(Vault.DEVICE))
     }
 
     @Test fun noFaultOfAKeystoreGetsOut() {
-        Safe.falls = true
-        assertEquals(Problem.NO_KEY, assertThrows(Trouble::class.java) { Identity.number(app) }.problem)
+        vault.write(Vault.DEVICE, "a key")
         Security.removeProvider("AndroidKeyStore")
-        assertEquals(Problem.NO_KEY, assertThrows(Trouble::class.java) { Identity.number(app) }.problem)
-    }
-
-    @Test fun aPhoneWithANewNumberHasItsMonthAgainByTheCode() = runTest {
-        Identity.number(app)
-        Safe.keys.clear()
-        val pass = pass { if (it == "months") month else free }
-        pass.refresh()
-        assertEquals(News.NEW_NUMBER, pass.news.value)
-        assertNull(pass.plan.value?.paidUntil)
-        pass.enter(code)
-        assertNull(pass.news.value)
-        assertEquals("2099-01-31T00:00:00Z", pass.plan.value?.paidUntil)
-        // And at every start, so that the month after this one is found.
-        pass(asked.also { it.clear() }.let { { month } }).refresh()
-        assertEquals(listOf("months"), asked)
-    }
-
-    @Test fun anotherDeviceGivesItsPlace() = runTest {
-        var isFree = false
-        val pass = pass { path ->
-            when {
-                path == "months/take-off" -> Answer(204, "").also { isFree = true }
-                isFree -> month
-                else -> Answer(409, """{"code":"month_full","message":"","devices":[{"device":"b41c9","kind":"iphone","this":false}]}""")
-            }
-        }
-        val refusal = runCatching { pass.enter(code) }.exceptionOrNull() as Refusal
-        assertEquals(Refusal.Why.FULL, refusal.why)
-        assertEquals(listOf("iPhone B41C"), refusal.devices.map { "${it.name} ${it.mark}" })
-        assertEquals(MonthCodes(), MonthCodes.of(Vault(app).read("codes")))
-        pass.enter(code, insteadOf = refusal.devices.first())
-        assertEquals(listOf("months back", "months/take-off", "months back"), asked)
-        assertEquals(MonthCodes(code), MonthCodes.of(Vault(app).read("codes")))
-    }
-
-    @Test fun whoWasTakenOffReadsIt() = runTest {
-        pass { month }.enter(code)
-        val pass = pass { if (it == "months") Answer(409, """{"code":"taken_off","message":""}""") else free }
-        pass.refresh()
-        assertEquals(News.TAKEN_OFF, pass.news.value)
-        assertEquals(Plan(1, 2_147_483_648), pass.plan.value)
-        pass.forget()
-        asked.clear()
-        pass.refresh()
-        assertEquals(listOf(true), asked.map { it.startsWith("customers/") })
-        assertNull(pass.news.value)
-    }
-
-    @Test fun nothingIsLostWithoutAnAnswer() = runTest {
-        val pass = pass { month }
-        pass.enter(code)
-        val later = pass { Answer(503, "") }
-        later.refresh()
-        assertNull(later.plan.value)
-        assertNull(later.news.value)
-        assertEquals(Problem.SERVICE_DOWN, (runCatching { later.enter(code, Device("b41c9", "iphone")) }.exceptionOrNull() as Trouble).problem)
-        assertEquals(MonthCodes(code), MonthCodes.of(Vault(app).read("codes")))
+        assertEquals(Problem.NO_KEY, faultOfReading())
     }
 }
 

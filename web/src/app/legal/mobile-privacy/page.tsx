@@ -15,41 +15,44 @@ export default function MobilePrivacyPage() {
     <LegalPage title="ioGrid VPN for iPhone and Android: what it knows about you" lastUpdated="2027-01-02">
       <h2>In short</h2>
       <p>
-        The VPN needs no name, no mail address and no sign-in. We count how much goes through and not what. About a
-        month after a connection has ended, we no longer know whose it was. There is no advertising and no tracking in the app.
+        You sign in with your mail address and six digits that we send there. We know your account, its GRID and how much
+        went through the VPN, and not what. About a month after a connection has ended, we no longer know whose it was. There
+        is no advertising and no tracking in the app.
       </p>
 
       <h2>What stays on your phone</h2>
       <ul>
         <li>
-          <strong>Your number.</strong> The app makes up 16 digits, and they are your account for the VPN. On an iPhone
-          they are kept in its keychain. On Android they lie in the app’s own folder, which no other app can read, locked
-          with a key that stays in the phone, and no backup has them: whoever takes the app off and puts it on again has
-          another number. You can copy the number and write it down.
+          <strong>Your sign-in and the key of this phone.</strong> The VPN works with the key and never with your sign-in. On
+          an iPhone both are kept in its keychain. On Android they lie in the app’s own folder, which no other app can read,
+          locked with a key that stays in the phone. No backup has them. When you sign out, they are taken off the phone, and
+          the key ends at our server too.
         </li>
         <li>
-          <strong>The keys of the VPN.</strong> The app makes them itself, and we never get the private ones.
+          <strong>The keys of the tunnel.</strong> The app makes them itself, new ones at each sign-in, and we never get the
+          private ones.
         </li>
         <li>
           <strong>What you have set:</strong> the last places, your favourites and what to block. On an iPhone also the
-          Wi-Fi networks that you trust, and the sign-in of your GRID balance if you use it.
+          Wi-Fi networks that you trust.
         </li>
       </ul>
 
       <h2>What our servers get</h2>
       <ul>
         <li>
-          <strong>When you connect:</strong> your number, the place that you picked and the public keys of the phone. We
-          choose a computer there and tell the two about each other. We store which computer it was, when it began and
-          ended, and how much went through. That is how the free share of a month is counted. Our
-          server sees the address of your internet connection while it answers, as every website does. The VPN does not
-          write it down. It only counts how many new numbers come from one address, so that no program can make them
-          without end. We look at an address only when very many come from it, and the count forgets it about a day after
-          the last one. When it is far too many we can hold new free shares back there for a time. So long, and an hour
-          longer at the most, we keep that address.
+          <strong>When you sign in:</strong> your mail address, and for this sign-in the address of your internet connection
+          and the name of the app, so that you can see it and end it.
         </li>
         <li>
-          <strong>About a month after the end</strong>, and after 34 days at the latest, we take your number, your keys,
+          <strong>When you connect:</strong> the key of this phone, the place that you picked and the public keys of the
+          tunnel. We choose a computer there and tell the two about each other. We store which computer it was, when it began
+          and ended, and how much went through: that is what your GRID pays for. Our books keep one sum for each day, without
+          the place. Our server sees the address of your internet connection while it answers, as every website does. The VPN
+          does not write it down.
+        </li>
+        <li>
+          <strong>About a month after the end</strong>, and after 34 days at the latest, we take your account, your keys,
           your address in the tunnel and the time of day out of it. What stays is that somebody was connected to that
           computer on that day, and how much it was. Copies of our databases, made to repair them after a failure, are
           kept for up to 37 days, and it is in the older ones until then.
@@ -84,32 +87,28 @@ export default function MobilePrivacyPage() {
         <li>
           <strong>GitHub</strong> keeps the newest Android app for us. If you have the app from our own page and not from a
           store, it looks there once a day, when you open it, whether there is a newer one. GitHub sees then the address that
-          the question comes from, and that is the address of the VPN while it is on. Your number is not in it.
+          the question comes from, and that is the address of the VPN while it is on. Nothing of your account is in it.
         </li>
         <li>
           <strong>Your internet provider</strong> sees that you use a VPN and not what you open.
         </li>
       </ul>
 
-      <h2>GRID, on the iPhone</h2>
+      <h2>Your GRID</h2>
       <p>
-        The app for Android has no sign-in and no balance. On an iPhone you sign in with your mail address and a code when
-        you want to see your balance. That is your ioGrid account, and what we keep for it is on our page
-        about <a href="/privacy">privacy</a>. Ping takes the payment when you buy GRID. When you pay a
-        month of the VPN with GRID, the app makes up a random word for it and hands that in under your number: our books say
-        that a month was sold and not to which number.
+        The app shows what is left. It belongs to your ioGrid account, and what we keep for that is on our page
+        about <a href="/privacy">privacy</a>. Ping takes the payment when you buy GRID in the app for the iPhone.
       </p>
 
       <h2>What you can do</h2>
       <p>
-        For the VPN there is nothing to delete that has your name, and whose a connection was is forgotten by itself. If
-        you do not want to wait for that, have your number deleted at{" "}
-        <a href="/vpn/delete">iogrid.org/vpn/delete</a>. It takes the 16 digits and no account, and the page says what
-        goes and what stays. If you want to know what we have about your number, write to us and name it.
+        You can sign out in the app at any time, and delete your ioGrid account at{" "}
+        <a href="/you/leave">iogrid.org/you/leave</a>.
       </p>
       <p>
-        You can sign out of your GRID balance in the iPhone app at any time, and delete your ioGrid account at{" "}
-        <a href="/you/leave">iogrid.org/you/leave</a>.
+        Older versions of the app work with a number of 16 digits and without a sign-in. Once you have signed in, that number
+        is not used any more. You can have it deleted at <a href="/vpn/delete">iogrid.org/vpn/delete</a>. It takes the 16
+        digits and no account, and the page says what goes and what stays.
       </p>
 
       <h2>Contact</h2>

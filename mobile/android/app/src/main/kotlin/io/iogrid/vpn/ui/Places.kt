@@ -19,7 +19,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -47,7 +46,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.SecureFlagPolicy
 import io.iogrid.vpn.R
 import io.iogrid.vpn.core.Kind
 import io.iogrid.vpn.core.Phase
@@ -61,12 +59,10 @@ import io.iogrid.vpn.tunnel.Chosen
 
 /** A page that comes up from below. "Back", a tap beside it and a pull downwards close it. */
 @OptIn(ExperimentalMaterial3Api::class)
-/** [isSecret]: in no picture of the screen, and not in that of the open apps. */
 @Composable
-fun Page(title: String, close: () -> Unit, isSecret: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+fun Page(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     ModalBottomSheet(
         close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Look.sheet, contentColor = Look.ink,
-        properties = ModalBottomSheetProperties(securePolicy = if (isSecret) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f).semantics { heading() }, fontSize = 24.sp, fontWeight = FontWeight.Bold)

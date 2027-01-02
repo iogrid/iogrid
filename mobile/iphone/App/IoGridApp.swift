@@ -26,10 +26,11 @@ enum Pictures {
             let zurich = Place(id: "ch-zurich"), places = ["fr-paris", "us-california", "jp-tokyo"].map(Place.init(id:))
             VStack(spacing: 24) {
                 HStack(spacing: 24) {
-                    card(WorldCard(moment: (true, nil, zurich, []), isWide: false), 158)
-                    card(WorldCard(moment: (false, nil, Place(id: "om-"), []), isWide: false), 158)
+                    card(WorldCard(moment: (.on, nil, zurich, []), isWide: false), 158)
+                    card(WorldCard(moment: (.off, nil, Place(id: "om-"), []), isWide: false), 158)
                 }
-                card(WorldCard(moment: (true, nil, zurich, places), isWide: true), 340)
+                card(WorldCard(moment: (.on, nil, zurich, places), isWide: true), 340)
+                card(WorldCard(moment: (.unsure, nil, nil, places), isWide: true), 340)
                 card(TripView(state: .init(place: "ch-zurich"), isStale: false).padding(18), 340, 84)
                 card(TripView(state: .init(place: "ch-zurich", isThere: true), isStale: false).padding(18), 340, 84)
             }
@@ -60,10 +61,17 @@ enum Pictures {
     static func play(_ vpn: VPN, _ world: World, open: (HomeView.Sheet) -> Void) {
         #if targetEnvironment(simulator)
         guard let name = scene else { return }
-        Choices.shared.welcomed = name != "welcome"
         let place = place
         Choices.shared.isDouble = name.hasPrefix("two")
         Choices.shared.isDisguised = name == "disguise"
+        switch name {
+        case "signin": Account.shared.play(left: nil)
+        case "code": Account.shared.play(left: nil, asked: "you@example.org")
+        case "signed-out": Account.shared.play(left: nil, wasSignedOut: true)
+        case "used-up": Account.shared.play(left: 0)
+        case "wallet", "buy": Account.shared.play(left: 1284.5)
+        default: Account.shared.play(left: 1.6)
+        }
         switch name {
         case "connecting": vpn.play(.connecting, at: place)
         case "on": vpn.play(.on, at: place)
@@ -71,25 +79,8 @@ enum Pictures {
         case "problem": vpn.play(.off, at: place, problem: .noAnswer)
         case "places", "found": open(.places)
         case "protection": open(.protection)
-        case "wallet", "buy", "month", "month-ask", "month-code", "month-one", "month-new", "month-enter", "month-full":
-            let all = ["iphone", "mac", "windows", "iphone", "android"]
-            Wallet.shared.play(email: "you@example.org")
-            Pass.shared.play(isPaid: ["month", "month-code", "month-one", "month-new"].contains(name),
-                             devices: ["month": all, "month-code": Array(all.prefix(3)), "month-full": all, "month-one": ["iphone"], "month-new": ["iphone"]][name] ?? [])
-            open(.wallet)
-        case "month-own", "month-return":
-            Wallet.shared.play(email: "you@example.org")
-            Pass.shared.play(isPaid: false, isTakenOff: true)
-            open(.wallet)
-        case "signin":
-            Pass.shared.play(isPaid: false)
-            open(.wallet)
-        case "used-up": vpn.play(.off, at: place, problem: .shareUsed)
-        case "stopped":
-            vpn.play(.off, at: place, problem: .stopped)
-            Pass.shared.play(isPaid: false, stopped: "Spam was sent from this connection.")
-        case "code":
-            Wallet.shared.play(email: nil, asked: "you@example.org")
+        case "wallet", "buy":
+            Wallet.shared.play()
             open(.wallet)
         case "two", "two-proof", "two-on":
             vpn.play(.on, at: place)

@@ -21,6 +21,7 @@ import io.iogrid.vpn.MainActivity
 import io.iogrid.vpn.core.Driver
 import io.iogrid.vpn.core.Ground
 import io.iogrid.vpn.core.HERE
+import io.iogrid.vpn.core.Hop
 import io.iogrid.vpn.core.Order
 import io.iogrid.vpn.core.Phase
 import io.iogrid.vpn.core.Problem
@@ -83,6 +84,11 @@ object Vpn {
         if (!TunnelService.start(context, TunnelService.END)) Notice.off(context)
     }
 
+    /** Somebody signs out. */
+    fun end(context: Context) {
+        if (running != null || Choices.of(context).isWanted) leave(context)
+    }
+
     /** Goes on where nobody has switched it off and nothing of it is there any more. */
     fun resume(context: Context) {
         if (running != null) return
@@ -140,7 +146,7 @@ class TunnelService : VpnService(), Ground {
     // One thread, so nothing of the driver happens twice at a time.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
     private lateinit var choices: Choices
-    private lateinit var web: Web
+    private lateinit var account: Account
     private lateinit var ways: Ways
     private lateinit var driver: Driver
     private var proof: Job? = null
@@ -178,7 +184,7 @@ class TunnelService : VpnService(), Ground {
     override fun onCreate() {
         super.onCreate()
         choices = Choices.of(this)
-        web = Web(this)
+        account = Account.of(this)
         ways = Ways.of(this)
         driver = Driver(this, Engine, scope)
         Vpn.running = this
@@ -247,6 +253,7 @@ class TunnelService : VpnService(), Ground {
             if (!isByHand && driver.report.value.phase != Phase.OFF) return@launch
             isAsked = isByHand
             try {
+                account.settle()
                 driver.go(choices.order(), isStubborn)
             } catch (error: Exception) {
                 driver.stop(Problem.of(error))
@@ -410,7 +417,9 @@ class TunnelService : VpnService(), Ground {
     }
 
     // VpnService has it already, and its name is the same: protect(socket).
-    override suspend fun ask(order: Order, question: String): Session = web.session(order, question)
+    override suspend fun ask(order: Order, question: String): Session = account.session(order, question)
+
+    override suspend fun follow(hop: Hop): Problem? = account.follow(hop)
 
     override val isOnline: Boolean get() = ways.best.value != null
 

@@ -23,10 +23,10 @@ struct ChoosePlaces: WidgetConfigurationIntent {
 }
 
 /// What the widget says: whether the VPN is on, and what a website sees at this moment. It asks for itself, so it is
-/// right also when the app sleeps.
+/// right also when the app sleeps. The tunnel tells it to look again at its start and at its end.
 struct Moment: TimelineEntry {
     var date = Date.now
-    var isOn: Bool
+    var sight: Sight
     var seen: Seen?
     var places: [Place]
 
@@ -46,12 +46,18 @@ struct Moments: AppIntentTimelineProvider {
     }
 
     func timeline(for choice: ChoosePlaces, in context: Context) async -> Timeline<Moment> {
-        Timeline(entries: [await now(choice)], policy: .after(.now.addingTimeInterval(20 * 60)))
+        let now = await now(choice)
+        let entries = Sight.ahead(isOn: now.sight == .on, from: now.date).map { one in
+            Moment(date: one.at, sight: one.sight, seen: one.sight == .unsure ? nil : now.seen, places: now.places)
+        }
+        return Timeline(entries: entries, policy: .after(.now.addingTimeInterval(20 * 60)))
     }
 
     private func now(_ choice: ChoosePlaces) async -> Moment {
-        let isOn = Remote.isOn
-        return Moment(isOn: isOn, seen: await Seen.look(), places: await places(choice))
+        async let stays = Sight.isUpToStay()
+        let (seen, places) = (await Seen.look(), await places(choice))
+        let isOn = await stays && Sight.isUp
+        return Moment(sight: isOn ? .on : .off, seen: seen, places: places)
     }
 
     @MainActor
@@ -64,7 +70,7 @@ struct Moments: AppIntentTimelineProvider {
     }
 
     static let sample = Moment(
-        isOn: true, seen: Seen(address: "203.0.113.24", country: "CH", delay: 46),
+        sight: .on, seen: Seen(address: "203.0.113.24", country: "CH", delay: 46),
         places: ["ch-zurich", "fr-paris", "us-california"].map(Place.init(id:)))
 }
 
@@ -84,17 +90,17 @@ struct WorldView: View {
 
     var body: some View {
         switch family {
-        case .accessoryInline: Label(short, systemImage: moment.isOn ? "lock.fill" : "lock.open")
+        case .accessoryInline: Label(short, systemImage: moment.sight.sign)
         case .accessoryCircular:
-            Toggle(isOn: moment.isOn, intent: SwitchIntent()) { Image(systemName: moment.isOn ? "lock.fill" : "lock.open").font(.title2) }
+            Toggle(isOn: moment.sight == .on, intent: SwitchIntent()) { Image(systemName: moment.sight.sign).font(.title2) }
                 .toggleStyle(.button).containerBackground(.clear, for: .widget)
         case .accessoryRectangular:
             VStack(alignment: .leading) {
-                Label(moment.isOn ? "Protected" : "Off", systemImage: moment.isOn ? "lock.fill" : "lock.open").font(.headline)
-                Text(short)
+                Label(moment.sight.word, systemImage: moment.sight.sign).font(.headline)
+                if moment.sight == .unsure { Text("Open the app to see where you are") } else { Text(short) }
             }
             .frame(maxWidth: .infinity, alignment: .leading).containerBackground(.clear, for: .widget)
-        default: WorldCard(moment: (moment.isOn, moment.seen, moment.place, moment.places), isWide: family == .systemMedium).containerBackground(Color.night, for: .widget)
+        default: WorldCard(moment: (moment.sight, moment.seen, moment.place, moment.places), isWide: family == .systemMedium).containerBackground(Color.night, for: .widget)
         }
     }
 
@@ -106,7 +112,7 @@ struct WorldView: View {
 struct SwitchControl: ControlWidget {
     struct Now: ControlValueProvider {
         let previewValue = true
-        func currentValue() async throws -> Bool { Remote.isOn }
+        func currentValue() async throws -> Bool { await Sight.isUpToStay() }
     }
 
     var body: some ControlWidgetConfiguration {
