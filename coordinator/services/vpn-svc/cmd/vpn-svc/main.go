@@ -126,6 +126,11 @@ func main() {
 	computers := providerauth.NewRemote(os.Getenv("PROVIDERS_SVC_URL"), serviceToken, providerauth.KindBandwidth)
 	billingURL := os.Getenv("BILLING_SVC_URL")
 	access := server.Access{ServiceToken: serviceToken, ProviderKeys: computers.Key, Held: computers.Held, HeldNow: computers.HeldNow, Uplink: computers.Uplink}
+	abuseURL := os.Getenv("ANTIABUSE_SVC_URL")
+	access.BadHosts = server.NewBadHosts(abuseURL, logger)
+	if abuseURL == "" {
+		logger.Warn("ANTIABUSE_SVC_URL is not set: there is no list of bad hosts, so no home lets in a guest")
+	}
 	if pool != nil {
 		counts, err := db.NewPool(ctx, db.Config{URL: databaseURL, MaxConns: store.TrafficConns})
 		if err != nil {

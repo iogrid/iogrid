@@ -20,8 +20,8 @@ daemon so providers can audit them via the local UI bridge.
 | Adult domains | `domains.adult` | Static list (pornhub, onlyfans, …) | BLOCK unless provider opted-in (`category=ADULT_CONTENT`) |
 | Per-customer RPS | `ratelimit.customer` | 100 RPS default / 1000 RPS premium | BLOCK + `retry_after` |
 | Per-provider per-dest RPS | `ratelimit.provider_destination` | 10 RPS to LinkedIn / Facebook / Twitter / Google / Instagram | BLOCK + `retry_after` |
-| PhishTank | `phishtank` | URL feed, refreshed every 24h | BLOCK on match |
-| OpenPhish | `openphish` | URL feed, refreshed every 6h | BLOCK on match |
+| PhishTank | `phishtank` | URL feed, refreshed every 24h, after a failure every hour | BLOCK on match |
+| OpenPhish | `openphish` | URL feed, refreshed every 6h, after a failure every 5 minutes | BLOCK on match |
 | Google Safe Browsing | `google_safe_browsing` | per-request lookup, 5-min cache | BLOCK on match |
 | NCMEC PhotoDNA | `ncmec_photodna` | hash lookup against NCMEC (stub until partnership) | BLOCK on CSAM hit |
 | Container registry allowlist | `registry.docker_allowlist` | ghcr.io, docker.io/library, Bitnami/Grafana/Redis namespaces, quay.io, registry.k8s.io | BLOCK on miss |
@@ -71,6 +71,13 @@ Connect-RPC (HTTP/1.1 + HTTP/2 + gRPC + gRPC-Web) mounted at
 | `CheckContainerImage(CheckContainerImageRequest)` | Registry allowlist check (Docker workload submission) |
 | `ReportEvent(ReportEventRequest)` | Audit-event ingestion from other services (proxy-gateway, daemon) |
 | `ListFilters(ListFiltersRequest)` | Rule snapshot + ruleset hash (daemon mirror) |
+
+`GET /v1/bad-hosts` is for vpn-svc, which passes it on to the computers of the owners who share their internet
+([ADR 0033](../../../docs/adr/0033-a-home-is-a-place-of-the-vpn.md)): the hosts of both phishing feeds and the domains of
+`BLOCK_DOMAINS`, with a hash and with the age of the newest feed. A host that many people use for themselves (a file
+store, a shortener of links) is left out, because a computer there knows a host and never a page. `?have=<hash>` leaves
+the names out when nothing has changed. 503 until a feed has been loaded. Like the other routes it is open to whom the
+NetworkPolicy lets in.
 
 The legacy JSON probe at `/v1/` returns
 `{"service":"antiabuse-svc","status":"ready","rpc":"iogrid.antiabuse.v1.AbuseFilterService"}`

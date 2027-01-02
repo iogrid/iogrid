@@ -11,7 +11,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -82,19 +84,7 @@ func (b *Backend) Disable() { b.enabled = false }
 
 // Start launches the background refresh loop.
 func (b *Backend) Start(ctx context.Context) {
-	go func() {
-		_ = b.Refresh(ctx)
-		t := time.NewTicker(b.refresh)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				_ = b.Refresh(ctx)
-			}
-		}
-	}()
+	go filters.KeepFresh(ctx, Name, b.refresh, 5*time.Minute, b.Refresh)
 }
 
 // Refresh fetches the feed and rebuilds the cache.
@@ -120,13 +110,15 @@ func (b *Backend) Refresh(ctx context.Context) error {
 	scanner.Buffer(make([]byte, 0, 256*1024), 1024*1024)
 	for scanner.Scan() {
 		line := normalizeURL(scanner.Text())
-		if line == "" {
-			continue
+		if filters.IsURL(line) {
+			next[line] = struct{}{}
 		}
-		next[line] = struct{}{}
 	}
 	if err := scanner.Err(); err != nil {
 		return fmt.Errorf("openphish scan: %w", err)
+	}
+	if len(next) == 0 {
+		return fmt.Errorf("openphish fetch: %w", filters.ErrNoURL)
 	}
 	b.mu.Lock()
 	b.urls = next
@@ -148,6 +140,13 @@ func (b *Backend) LastSync() time.Time {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return b.lastSync
+}
+
+// URLs are the addresses of the feed, in no order.
+func (b *Backend) URLs() []string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return slices.Collect(maps.Keys(b.urls))
 }
 
 // CheckURL performs the lookup against the cached set.

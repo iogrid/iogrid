@@ -11,8 +11,10 @@
 package domains
 
 import (
+	"maps"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/publicsuffix"
@@ -108,6 +110,21 @@ func (p *Policy) LoadBlocked(patterns []string) {
 // ListFilters / metrics.
 func (p *Policy) BlockedCount() int {
 	return len(p.blockedExact) + len(p.blockedGlob)
+}
+
+// Blocked is the deny-list as domains that are closed with everything below them, and apart from them the patterns that
+// say something else.
+func (p *Policy) Blocked() (closed, others []string) {
+	closed = slices.Collect(maps.Keys(p.blockedExact))
+	for _, pattern := range p.blockedGlob {
+		if domain, ok := strings.CutPrefix(pattern, "*."); ok && !strings.ContainsAny(domain, "*?[") {
+			closed = append(closed, domain)
+		} else {
+			others = append(others, pattern)
+		}
+	}
+	slices.Sort(closed)
+	return closed, others
 }
 
 // matchesBlocked returns true if the lowercased host matches the env

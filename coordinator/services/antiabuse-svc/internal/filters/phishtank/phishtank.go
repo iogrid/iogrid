@@ -20,7 +20,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -53,11 +55,11 @@ var syntheticPhishHosts = map[string]struct{}{
 
 // Backend implements filters.Backend against the PhishTank feed.
 type Backend struct {
-	apiKey   string
-	feedURL  string
-	refresh  time.Duration
-	client   *http.Client
-	enabled  bool
+	apiKey  string
+	feedURL string
+	refresh time.Duration
+	client  *http.Client
+	enabled bool
 
 	mu       sync.RWMutex
 	urls     map[string]struct{}
@@ -119,34 +121,20 @@ func (b *Backend) Disable() { b.enabled = false }
 // immediate fetch and then re-fetches every Options.Refresh interval.
 // Returns immediately; cancelling ctx stops the loop.
 func (b *Backend) Start(ctx context.Context) {
-	go func() {
-		// First fetch is best-effort; failures are logged but do not
-		// disable the backend (the cache may already be warm from a
-		// prior process).
-		_ = b.Refresh(ctx)
-		t := time.NewTicker(b.refresh)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				_ = b.Refresh(ctx)
-			}
-		}
-	}()
+	// Without a key PhishTank gives the list about once an hour.
+	go filters.KeepFresh(ctx, Name, b.refresh, time.Hour, b.Refresh)
 }
 
 // Refresh performs a single feed download + cache rebuild.
 func (b *Backend) Refresh(ctx context.Context) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.feedURL, nil)
 	if err != nil {
-		return err
+		return filters.WithoutURL(err)
 	}
 	req.Header.Set("User-Agent", "iogrid-antiabuse-svc/1.0")
 	resp, err := b.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("phishtank fetch: %w", err)
+		return fmt.Errorf("phishtank fetch: %w", filters.WithoutURL(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -161,9 +149,12 @@ func (b *Backend) Refresh(ctx context.Context) error {
 	}
 	next := make(map[string]struct{}, len(rows))
 	for _, r := range rows {
-		if u := normalizeURL(r.URL); u != "" {
+		if u := normalizeURL(r.URL); filters.IsURL(u) {
 			next[u] = struct{}{}
 		}
+	}
+	if len(next) == 0 {
+		return fmt.Errorf("phishtank fetch: %w", filters.ErrNoURL)
 	}
 	b.mu.Lock()
 	b.urls = next
@@ -185,6 +176,13 @@ func (b *Backend) LastSync() time.Time {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return b.lastSync
+}
+
+// URLs are the addresses of the feed, in no order.
+func (b *Backend) URLs() []string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return slices.Collect(maps.Keys(b.urls))
 }
 
 // CheckURL performs the lookup against the cached set.

@@ -45,6 +45,8 @@ type Access struct {
 	Homes *Homes
 	// UsedUp are the networks that many new numbers came from. nil: there is no such route.
 	UsedUp func() []UsedUp
+	// BadHosts is what no guest of a home reaches. nil: there is no such route.
+	BadHosts *BadHosts
 	// Kept says what is kept about one person. nil: there is no database, and nothing stays.
 	Kept http.HandlerFunc
 }
@@ -96,6 +98,9 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 		}
 		if access.UsedUp != nil {
 			MountUsedUp(r, access.UsedUp)
+		}
+		if access.BadHosts != nil {
+			MountBadHosts(r, access.BadHosts)
 		}
 		if access.Kept != nil {
 			r.Post(kept.Path, access.Kept)

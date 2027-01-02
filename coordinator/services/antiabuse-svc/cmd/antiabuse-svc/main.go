@@ -26,6 +26,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/openphish"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/phishtank"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/photodna"
+	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/guests"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/handler"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/ports"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/ratelimit"
@@ -64,7 +65,7 @@ func main() {
 	}()
 
 	cfg := config.Load()
-	svc, cleanup := build(cfg, logger)
+	svc, badHosts, cleanup := build(cfg, logger)
 	defer cleanup()
 
 	hr := health.New()
@@ -75,7 +76,7 @@ func main() {
 		Logger:      logger,
 		Health:      hr,
 		Mount: func(r chi.Router) {
-			server.Mount(r, svc)
+			server.Mount(r, svc, badHosts.Handle)
 		},
 	}); err != nil {
 		logger.Error("server exited with error", slog.String("error", err.Error()))
@@ -85,8 +86,8 @@ func main() {
 
 // build composes every dependency into the handler.Service and returns
 // a cleanup func that releases background resources (NATS, Redis,
-// feed-refresh goroutines).
-func build(cfg config.Config, logger *slog.Logger) (*handler.Service, func()) {
+// feed-refresh goroutines). The lists are for the guests in somebody's home.
+func build(cfg config.Config, logger *slog.Logger) (*handler.Service, guests.Lists, func()) {
 	cleanups := []func(){}
 	addCleanup := func(f func()) { cleanups = append(cleanups, f) }
 
@@ -201,6 +202,11 @@ func build(cfg config.Config, logger *slog.Logger) (*handler.Service, func()) {
 		logger.Info("loaded operator deny-list from BLOCK_DOMAINS",
 			slog.Int("count", domainPolicy.BlockedCount()))
 	}
+	closed, others := domainPolicy.Blocked()
+	if len(others) > 0 {
+		logger.Warn("some patterns of BLOCK_DOMAINS do not hold for the guests in a home: only a domain and *.domain do",
+			slog.Any("patterns", others))
+	}
 
 	// No real SBOM / vulnerability scanner is wired yet (osv-scanner /
 	// Trivy is a follow-on). Scanner stays nil; when REQUIRE_IMAGE_SCANNER
@@ -231,5 +237,5 @@ func build(cfg config.Config, logger *slog.Logger) (*handler.Service, func()) {
 			cleanups[i]()
 		}
 	}
-	return svc, cleanup
+	return svc, guests.Lists{Feeds: []guests.Feed{pt, op}, Closed: closed}, cleanup
 }

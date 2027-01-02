@@ -85,6 +85,9 @@ spec:
             # daemon can connect.
             - name: PROVIDERS_SVC_URL
               value: "http://providers-svc.iogrid.svc.cluster.local:8080"
+            # The list of bad hosts that the computers ask for. Without it no home lets in a guest.
+            - name: ANTIABUSE_SVC_URL
+              value: "http://antiabuse-svc.iogrid.svc.cluster.local:8080"
             # DATABASE_URL points at the shared CNPG Postgres cluster
             # used by other coordinator services. The DB user is
             # provisioned by Atlas migration or, in dev, by the vpn-svc
