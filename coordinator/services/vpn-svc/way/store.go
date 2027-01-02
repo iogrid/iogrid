@@ -38,6 +38,7 @@ const MostDevices = 10
 
 // Store keeps the devices and the codes that let them in.
 type Store interface {
+	// AddCode adds the one code of this account that counts from now on: an older one is over.
 	AddCode(ctx context.Context, hash []byte, account string, until time.Time) error
 	// UseCode takes the code away and adds the device to its account, both or neither.
 	UseCode(ctx context.Context, hash []byte, d Device) (Device, error)
@@ -61,10 +62,16 @@ func (Nothing) RemoveAll(context.Context, string) ([]string, error) { return nil
 type Postgres struct{ Pool *pgxpool.Pool }
 
 func (p Postgres) AddCode(ctx context.Context, hash []byte, account string, until time.Time) error {
-	_, err := p.Pool.Exec(ctx, `
-		WITH old AS (DELETE FROM vpn_way_codes WHERE expires_at < now())
-		INSERT INTO vpn_way_codes (code_hash, account_id, expires_at) VALUES ($1, $2, $3)`, hash, account, until)
-	return err
+	return pgx.BeginFunc(ctx, p.Pool, func(tx pgx.Tx) error {
+		// Two new codes of one account may come at the same moment.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('vpn_way_codes:' || $1, 0))`, account); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			WITH old AS (DELETE FROM vpn_way_codes WHERE account_id = $2 OR expires_at < now())
+			INSERT INTO vpn_way_codes (code_hash, account_id, expires_at) VALUES ($1, $2, $3)`, hash, account, until)
+		return err
+	})
 }
 
 func (p Postgres) UseCode(ctx context.Context, hash []byte, d Device) (Device, error) {
@@ -77,10 +84,7 @@ func (p Postgres) UseCode(ctx context.Context, hash []byte, d Device) (Device, e
 		if err != nil {
 			return err
 		}
-		// Two codes of one account may be used at the same moment.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('vpn_way_devices:' || $1, 0))`, d.Account); err != nil {
-			return err
-		}
+		// Nobody adds another device to this account now: it has no second code, and a new one waits for this one (AddCode).
 		err = tx.QueryRow(ctx, `
 			INSERT INTO vpn_way_devices (id, account_id, name, public_key, secret_hash)
 			SELECT $1, $2, $3, $4, $5 WHERE (SELECT count(*) FROM vpn_way_devices WHERE account_id = $2) < $6
@@ -172,6 +176,7 @@ func (m *Memory) AddCode(_ context.Context, hash []byte, account string, until t
 	if m.codes == nil {
 		m.codes = map[string]code{}
 	}
+	maps.DeleteFunc(m.codes, func(_ string, c code) bool { return c.account == account })
 	m.codes[string(hash)] = code{account, until}
 	return nil
 }

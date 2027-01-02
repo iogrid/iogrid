@@ -99,7 +99,8 @@ type Hub struct {
 	relayed *prometheus.CounterVec
 	ways    *prometheus.CounterVec
 	visits  *prometheus.CounterVec
-	tries   limiters
+	codes   *prometheus.CounterVec
+	wrong   wrongCodes
 	unknown sharedserver.UnknownCallers
 }
 
@@ -190,9 +191,11 @@ func New(cfg Config) *Hub {
 			Help: "How often a home has said that its way to a device is now a direct one, or not."}, []string{"direct"}),
 		visits: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "vpn_way_visits_total",
 			Help: "Visits of ours to homes that are there for others, and whether they got out."}, []string{"out"}),
+		codes: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "vpn_way_codes_total",
+			Help: "Codes that were made for a device, and what came of each try to join: used, wrong, refused after too many wrong ones, or full, when the account has as many devices as it may."}, []string{"is"}),
 	}
 	if cfg.Metrics != nil {
-		cfg.Metrics.MustRegister(h.relayed, h.ways, h.visits, prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		cfg.Metrics.MustRegister(h.relayed, h.ways, h.visits, h.codes, prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Name: "vpn_way_homes", Help: "Homes that are here now."}, func() float64 { homes, _ := h.count(); return float64(homes) }),
 			prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 				Name: "vpn_way_devices", Help: "Devices that are here now."}, func() float64 { _, devices := h.count(); return float64(devices) }),

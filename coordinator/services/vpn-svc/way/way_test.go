@@ -21,6 +21,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/iogrid/iogrid/coordinator/shared/ownhome"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
@@ -653,30 +654,62 @@ func TestCodes(t *testing.T) {
 			if _, err := store.UseCode(t.Context(), hash("AAAAA-AAAAA"), d); !errors.Is(err, ErrNoCode) {
 				t.Fatal(err)
 			}
-			// More devices than an account may have, some at the same moment; the last code stays unused.
-			done := make(chan error)
-			for i := range MostDevices + 2 {
-				go func() {
-					h := hash(fmt.Sprint(account, i))
-					if err := store.AddCode(t.Context(), h, account, time.Now().Add(time.Minute)); err != nil {
-						done <- err
-						return
-					}
-					_, err := store.UseCode(t.Context(), h, Device{ID: uuid.NewString(), Name: "x", PublicKey: make([]byte, 32), SecretHash: h})
-					done <- err
-				}()
+			// Many codes at the same moment: one of them counts, and that one is over as well when the next one comes.
+			add := func(i int) error {
+				return store.AddCode(t.Context(), hash(fmt.Sprint(account, i)), account, time.Now().Add(time.Minute))
 			}
-			refused := 0
-			for range MostDevices + 2 {
-				if err := <-done; errors.Is(err, ErrTooMany) {
-					refused++
-				} else if err != nil {
+			use := func(i int) error {
+				h := hash(fmt.Sprint(account, i))
+				_, err := store.UseCode(t.Context(), h, Device{ID: uuid.NewString(), Name: "x", PublicKey: make([]byte, 32), SecretHash: h})
+				return err
+			}
+			const many = 20
+			done := make(chan error)
+			for i := range many {
+				go func() { done <- add(i) }()
+			}
+			for range many {
+				if err := <-done; err != nil {
 					t.Fatal(err)
 				}
 			}
+			in := 1
+			for i := range many {
+				if err := use(i); err == nil {
+					in++
+				} else if !errors.Is(err, ErrNoCode) {
+					t.Fatal(err)
+				}
+			}
+			if in != 2 {
+				t.Fatalf("%d codes of %d counted", in-1, many)
+			}
+			if err := errors.Join(add(0), add(1)); err != nil {
+				t.Fatal(err)
+			}
+			if err := use(0); !errors.Is(err, ErrNoCode) {
+				t.Fatal("an older code counts beside the newest one:", err)
+			}
+			// Another account's stays.
+			if err := store.AddCode(t.Context(), hash(account), uuid.NewString(), time.Now().Add(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			if err := use(1); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.UseCode(t.Context(), hash(account), d); err != nil {
+				t.Fatal(err)
+			}
+			// As many devices as an account may have, and a code more, which stays unused.
+			for in++; in <= MostDevices; in++ {
+				err := errors.Join(add(in), use(in))
+				if full := in == MostDevices; full != errors.Is(err, ErrTooMany) || (!full && err != nil) {
+					t.Fatalf("after %d devices: %v", in, err)
+				}
+			}
 			all, err := store.Devices(t.Context(), account)
-			if err != nil || refused != 3 || len(all) != MostDevices {
-				t.Fatalf("%d refused, %d devices, %v", refused, len(all), err)
+			if err != nil || len(all) != MostDevices {
+				t.Fatalf("%d devices, %v", len(all), err)
 			}
 			if err := store.Seen(t.Context(), all[0].ID); err != nil {
 				t.Fatal(err)
@@ -702,23 +735,56 @@ func TestCodes(t *testing.T) {
 			if _, err := store.Device(t.Context(), all[0].ID); !errors.Is(err, ErrNoDevice) {
 				t.Fatal(err)
 			}
-			for i := range MostDevices + 2 {
-				if _, err := store.UseCode(t.Context(), hash(fmt.Sprint(account, i)), d); !errors.Is(err, ErrNoCode) {
-					t.Fatal(err)
-				}
+			if err := use(MostDevices); !errors.Is(err, ErrNoCode) {
+				t.Fatal(err)
 			}
 		})
 	}
 }
 
+// tries joins with a code that is none.
+func (w *world) tries(code string) int {
+	w.t.Helper()
+	answer, _ := w.call("POST", "/v1/vpn/devices", "", map[string]string{"code": code, "public_key": testKey(1)})
+	return answer
+}
+
 func TestNobodyTriesManyCodes(t *testing.T) {
 	w := newWorld(t, &Memory{}, nil)
-	last := 0
-	for range 11 {
-		last, _ = w.call("POST", "/v1/vpn/devices", "", map[string]string{"code": "AAAAA-BBBBB", "public_key": testKey(1)})
+	// Many good ones from one address are nothing bad.
+	for i := range 15 {
+		w.device(fmt.Sprint("somebody-", i), "phone", 1)
 	}
-	if last != http.StatusTooManyRequests {
-		t.Fatal(last)
+	for range 10 {
+		if code := w.tries("AAAAA-BBBBB"); code != http.StatusNotFound {
+			t.Fatal(code)
+		}
+	}
+	for _, next := range []string{"AAAAA-BBBBB", "x"} {
+		if code := w.tries(next); code != http.StatusTooManyRequests {
+			t.Fatal(code)
+		}
+	}
+	w.address = "203.0.113.2"
+	w.device("ann", "phone", 1)
+	for is, want := range map[string]float64{"made": 16, "used": 16, "wrong": 10, "refused": 2, "full": 0} {
+		if got := testutil.ToFloat64(w.hub.codes.WithLabelValues(is)); got != want {
+			t.Errorf("%s: %v", is, got)
+		}
+	}
+}
+
+// Where the edge does not say who comes, one caller with wrong codes keeps nobody out.
+func TestWrongCodesKeepNobodyElseOut(t *testing.T) {
+	w := newWorld(t, &Memory{}, nil)
+	w.address = ""
+	for i := range 300 {
+		if code := w.tries("AAAAA-BBBBB"); code != http.StatusNotFound {
+			t.Fatal(code)
+		}
+		if i%30 == 29 {
+			w.device(fmt.Sprint("somebody-", i), "phone", 1)
+		}
 	}
 }
 

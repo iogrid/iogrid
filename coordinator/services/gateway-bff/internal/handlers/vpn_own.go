@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/iogrid/iogrid/coordinator/services/gateway-bff/internal/auth"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
 )
 
@@ -16,7 +17,8 @@ import (
 // devices and brings the two together (docs/contracts/vpn-way-v1.md); here it becomes known who asks.
 //
 //	GET    /api/v1/vpn/own               {"on","computers","devices","not_offered_in"}
-//	POST   /api/v1/vpn/own/codes         201 {"code","expires_at"}: the next phone joins with it, once
+//	POST   /api/v1/vpn/own/codes         201 {"code","expires_at"}: the next phone joins with it, once. The one before is over.
+//	                                     403 sign_in_again when the sign-in is not of the last minutes
 //	DELETE /api/v1/vpn/own/devices/{id}  204
 //
 // Whoever has the code goes out through this home. It stands in that one answer, and in no address, no log and no cache.
@@ -65,7 +67,15 @@ func (a *API) vpnOwn(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"on": true, "computers": computers, "devices": is.Devices, "not_offered_in": is.NotOfferedIn})
 }
 
+// newVPNCode wants a sign-in of the last minutes: a device that has joined stays, so a minute at somebody's open browser
+// must not be enough for one.
 func (a *API) newVPNCode(w http.ResponseWriter, r *http.Request) {
+	if claims, ok := auth.FromContext(r.Context()); ok && !claims.SignedInNow(time.Now()) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeError(w, http.StatusForbidden, "sign_in_again",
+			"Sign in again first, with the mail that we send you: whoever has the code goes into the internet through your home, so it is there only in the first five minutes after that.")
+		return
+	}
 	a.changeOwn(w, r, http.MethodPost, "/device-codes", http.StatusCreated)
 }
 
