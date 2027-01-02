@@ -258,12 +258,10 @@ export const tooSmall = (needs: string) =>
 export const MAC_NEEDS_WORDS = `an Apple chip, macOS ${MAC_NEEDS.macos} or newer and ${MAC_NEEDS.memory} GB of memory; with ${MAC_NEEDS.phones.memory} GB it runs Android phones alone. Free space: ${MAC_NEEDS.android.free} GB for Android, ${MAC_NEEDS.withXcode.free} GB for the iPhone, or ${MAC_NEEDS.withoutXcode.free} GB if Xcode is not on it. A Mac that has less is connected all the same. ${READY_FOR_NETWORK}`;
 
 const UNLESS = "carries nobody's traffic unless you switch that on, and that is not open yet.";
-/** The program that has this switch. Who has an older one reads the sentences below too. */
-export const SINCE = "That is so from version 0.1.7 of the program on.";
-/** What owners read on their internet connection. */
-export const CONNECTION = `Your internet connection ${UNLESS} ${SINCE}`;
+/** What owners read on their internet connection. Whoever has a program without this switch reads that on the page of his computer. */
+export const CONNECTION = `Your internet connection ${UNLESS}`;
 /** The same where builds and phones can run: they use it too. The installer for Macs says it as well. */
-export const CONNECTION_OF_A_MAC = `Apart from the builds and phones that you allow, your internet connection ${UNLESS} ${SINCE}`;
+export const CONNECTION_OF_A_MAC = `Apart from the builds and phones that you allow, your internet connection ${UNLESS}`;
 
 /** The name, with the state behind it as long as not everybody can order the work. */
 export function label(product: Product): string {

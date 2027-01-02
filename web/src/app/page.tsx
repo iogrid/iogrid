@@ -43,8 +43,8 @@ export default async function PublicPage() {
           <div className="words1">
             <h1>Everyone’s computers, one network.</h1>
             <p className="lead">
-              Open an iPhone in your browser, turn your code into a finished app, or go online from another country. Share your own
-              computer, and what it earns pays for what you use.
+              Use an Android in your browser, and an iPhone later. Turn your code into a finished app, or go online from another
+              country. Share your own computer, and what it earns pays for what you use.
             </p>
             <div className="row">
               <ButtonLink className="go" href={closed ? ask() : door(MY.phones)}>
