@@ -14,7 +14,7 @@ const CENTS = `${MINUTE_GRID} GRID, ${MINUTE_GRID * GRID_DOLLARS * 100} cents,`;
 /** What one can do with each, and the one thing to know before. */
 const SAYS: Record<ServiceKey, [title: string, more: string]> = {
   vpn: ["Go online from another country.", `Choose a place, and websites meet you there. ${VPN.freeGB} GB a month are free on each device.`],
-  phones: ["An iPhone or Android in your browser.", `${CENTS} for each of the first ${FIRST_MINUTES} minutes of a day. Then nearly nothing.`],
+  phones: ["An Android in your browser, an iPhone later.", `${CENTS} for each of the first ${FIRST_MINUTES} minutes of a day. Then nearly nothing.`],
   builds: ["Your code becomes a finished app.", `${CENTS} for each minute that it takes.`],
   computers: ["A home for your website or bot.", "Day and night, on somebody else’s computer."],
   models: ["Answers, pictures and speech.", "From AI models on somebody else’s computer."],

@@ -1,6 +1,9 @@
 package domains
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestClassify_Banking(t *testing.T) {
 	p := NewDefaultPolicy()
@@ -123,6 +126,15 @@ func TestClassify_BlockedExact(t *testing.T) {
 		if got := p.Classify(c); got != ClassBlocked {
 			t.Errorf("Classify(%q) = %v, want blocked", c, got)
 		}
+	}
+}
+
+func TestBlocked_AsDomains(t *testing.T) {
+	p := NewDefaultPolicy()
+	p.LoadBlocked([]string{"*.evil.example", "malware.test", "evil-*.com", "*.a*.example"})
+	closed, others := p.Blocked()
+	if !slices.Equal(closed, []string{"evil.example", "malware.test"}) || !slices.Equal(others, []string{"evil-*.com", "*.a*.example"}) {
+		t.Errorf("closed %v, others %v", closed, others)
 	}
 }
 

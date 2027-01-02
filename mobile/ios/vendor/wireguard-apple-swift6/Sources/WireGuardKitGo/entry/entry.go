@@ -51,7 +51,7 @@ const forget = "replace_peers=true\n"
 func NewDevice(tun tun.Device, log *device.Logger) *Device {
 	n := &network{direct: conn.NewStdNetBind()}
 	out := &wardrobe{Bind: n}
-	return &Device{Device: device.NewDevice(tun, out, log), log: log, net: n, out: out}
+	return &Device{Device: device.NewDevice(tun, beginsAlone(out), log), log: log, net: n, out: out}
 }
 
 // IpcSet takes the settings. Nothing of the phone ever goes to an exit past the entry that belongs to it: the exit of
@@ -136,7 +136,7 @@ func (d *Device) open(address netip.Addr, settings string, wears *disguise) erro
 	}
 	door := newDoor(address)
 	inTo := &wardrobe{Bind: conn.NewStdNetBind(), wears: wears}
-	entry := device.NewDevice(door, inTo, &device.Logger{
+	entry := device.NewDevice(door, beginsAlone(inTo), &device.Logger{
 		Verbosef: func(format string, args ...interface{}) { d.log.Verbosef("entry: "+format, args...) },
 		Errorf:   func(format string, args ...interface{}) { d.log.Errorf("entry: "+format, args...) },
 	})

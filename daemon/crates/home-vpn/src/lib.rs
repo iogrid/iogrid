@@ -34,16 +34,17 @@ mod state;
 mod stun;
 mod tcp;
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use iogrid_routing::beside_vpn;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-pub use guests::ForGuests;
+pub use guests::{for_guests, ForGuests};
 pub use outside::{Dial, Found, Outside};
 use socket::{Sender, Socket};
 
@@ -83,14 +84,16 @@ pub struct Config {
     /// The file in which the devices' keys are remembered.
     pub state: PathBuf,
     pub outside: Arc<dyn Outside>,
-    /// The same for guests.
-    pub outside_for_guests: Arc<dyn Outside>,
+    /// The same for the guest with this id.
+    pub outside_for_guests: ForEach,
     /// The owner has said no to guests on our website. It writes that down here, and says whether it is written.
     pub stop: Arc<dyn Fn() -> bool + Send + Sync>,
     pub clock: Clock,
     #[cfg(feature = "pretend")]
     pub pretend: Option<Pretend>,
 }
+
+pub type ForEach = Arc<dyn Fn(&str) -> Arc<dyn Outside> + Send + Sync>;
 
 type Takes = (usize, bool, Option<&'static str>);
 
@@ -231,7 +234,7 @@ impl Config {
             return all.iter().find(|ip| ip.is_ipv4() == to.is_ipv4()).copied();
         }
         let any: IpAddr = match to {
-            SocketAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+            SocketAddr::V4(to) => beside_vpn::from(*to.ip()).into(),
             SocketAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
         };
         let socket = UdpSocket::bind((any, 0)).ok()?;

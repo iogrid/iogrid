@@ -47,8 +47,12 @@ type Access struct {
 	UsedUp func() []UsedUp
 	// NetworkStops are the networks from which no new free numbers come. nil: none, and nobody can stop one.
 	NetworkStops NetworkStops
+	// OwnHome: somebody can go out through their own computer at home. The list of the places says so to an app.
+	OwnHome bool
 	// Kept says what is kept about one person. nil: there is no database, and nothing stays.
 	Kept http.HandlerFunc
+	// BadHosts is what no guest of a home reaches. nil: there is no such route.
+	BadHosts *BadHosts
 }
 
 // MountGuarded is Mount with access control in front; main uses only this one.
@@ -81,7 +85,7 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 				}
 			})
 		})
-		if err = Mount(r, holding{st, access.Held, access.HeldNow, access.Uplink}, logger, validator, escrow, access.Homes); err == nil && access.Traffic != nil {
+		if err = Mount(r, holding{st, access.Held, access.HeldNow, access.Uplink}, logger, validator, escrow, access.Homes, access.OwnHome); err == nil && access.Traffic != nil {
 			MountTraffic(r, access.Traffic)
 		}
 		if err == nil && access.Months != nil && validator != nil {
@@ -101,6 +105,9 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 		}
 		if access.NetworkStops != nil {
 			MountNetworkStop(r, access.NetworkStops)
+		}
+		if access.BadHosts != nil {
+			MountBadHosts(r, access.BadHosts)
 		}
 		if access.Kept != nil {
 			r.Post(kept.Path, access.Kept)

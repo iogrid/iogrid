@@ -3,6 +3,8 @@ package handler
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/domains"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters"
+	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/destroylist"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/phishtank"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/photodna"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/ports"
@@ -394,6 +397,44 @@ func TestCheckUrl_BlocksAllOutboundSMTPVariants(t *testing.T) {
 		if resp.Msg.Verdict.Decision != antiabusev1.FilterDecision_FILTER_DECISION_BLOCK {
 			t.Errorf("port %d: Decision = %v, want BLOCK", p, resp.Msg.Verdict.Decision)
 		}
+	}
+}
+
+// The proxy asks for a host and a port and never for a page (preflight in
+// proxy-gateway): https://<host>:<port>/. Both lists have to know that.
+func TestTheListsCloseTheHostTheProxyAsksFor(t *testing.T) {
+	serve := func(says string) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(says)) }))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	pt := phishtank.New(phishtank.Options{Least: 1, FeedURL: serve(`[{"url":"https://login.evil.example/a/page"},{"url":"https://docs.google.com/forms/d/x"},{"url":"https://www.google.fr/amp/s/x"},{"url":"https://www.messenger.com/"}]`)})
+	dl := destroylist.New(destroylist.Options{Least: 1, FeedURL: serve("# Destroylist | 3 domains | 2027-01-01 20:15 UTC\nwallet.example\nbit.ly\nwww.booking.com\n")})
+	for _, load := range []func(context.Context) error{pt.Refresh, dl.Refresh} {
+		if err := load(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &Service{Domains: domains.NewDefaultPolicy(), Ports: ports.NewDefaultPolicy(), Reputation: filters.NewOrchestrator(pt, dl)}
+	for host, want := range map[string]string{
+		"login.evil.example": "phishtank_listed", "wallet.example": "destroylist_listed", "WALLET.example.": "destroylist_listed",
+		"good.example": "allow",
+		// Many people have a page there, and one of them is bad.
+		"docs.google.com": "allow", "bit.ly": "allow", "www.google.fr": "allow", "www.messenger.com": "allow", "www.booking.com": "allow",
+	} {
+		r, err := s.CheckUrl(t.Context(), connect.NewRequest(&antiabusev1.CheckUrlRequest{Url: "https://" + host + ":443/"}))
+		if err != nil || r.Msg.Verdict.Reason != want {
+			t.Errorf("%s: %v, %v, want %s", host, r.Msg.GetVerdict(), err, want)
+		}
+		d, err := s.CheckDomain(t.Context(), connect.NewRequest(&antiabusev1.CheckDomainRequest{Domain: host, Port: 443}))
+		if err != nil || d.Msg.Verdict.Reason != want {
+			t.Errorf("%s as a name: %v, %v, want %s", host, d.Msg.GetVerdict(), err, want)
+		}
+	}
+	// Who knows the page is told of that one.
+	r, err := s.CheckUrl(t.Context(), connect.NewRequest(&antiabusev1.CheckUrlRequest{Url: "https://docs.google.com/forms/d/x"}))
+	if err != nil || r.Msg.Verdict.Reason != "phishtank_listed" {
+		t.Errorf("the bad page itself: %v, %v", r.Msg.GetVerdict(), err)
 	}
 }
 

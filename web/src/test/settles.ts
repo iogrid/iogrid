@@ -8,5 +8,5 @@ export async function settles(button: HTMLElement): Promise<void> {
   const waits = () => button.closest('[aria-disabled="true"]:not([aria-busy])');
   if (!waits()) return;
   if (vi.isFakeTimers()) return act(async () => void (await vi.advanceTimersByTimeAsync(MOMENT)));
-  await waitFor(() => expect(waits()).toBeNull(), { timeout: MOMENT + 1_000 });
+  await waitFor(() => expect(waits()).toBeNull());
 }

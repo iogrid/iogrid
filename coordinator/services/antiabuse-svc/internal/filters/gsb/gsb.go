@@ -1,6 +1,6 @@
 // Package gsb wraps Google Safe Browsing v4 (threatMatches:find).
 //
-// Unlike PhishTank / OpenPhish this backend is per-request: there is
+// Unlike PhishTank / Destroylist this backend is per-request: there is
 // no bulk feed to cache. We POST the URL to
 // https://safebrowsing.googleapis.com/v4/threatMatches:find and parse
 // the response. The implementation keeps a small per-process LRU

@@ -1,10 +1,10 @@
 // The panel of the VPN. It shows what the service says and never what was clicked, in the words of the panel on the Mac
 // (installer/macos/statusbar). What is said is docs/contracts/vpn-computer-v1.md.
 
+import { $, text, showTrouble } from './dom.js'
+import { Earning } from './earning.js'
 import { Globe } from './globe.js'
 import { flag, placeOf, search, suggested } from './places.js'
-
-const $ = (id) => document.getElementById(id)
 
 const troubles = {
   nobody_there: ['Nobody is there right now', 'The computer in this place is switched off. Pick another one.'],
@@ -20,6 +20,7 @@ const troubles = {
   interrupted: ['The VPN has stopped by itself', 'You are on your own connection now. Switch it on again.'],
   not_allowed: ['Somebody else sits at this computer', 'Only the person at the screen can switch the VPN.'],
   no_month: ['No paid month has this code', 'Please look at it again.'],
+  month_over: ['The paid month is over', 'The next one counts here too, once it is paid. If it has a new code, enter that one.'],
   month_full: ['Five devices use this month', 'Take one of them off, then this computer can use it.'],
   month_worn_out: ['This month takes no more devices', 'Ten different ones have used it. The next month takes new ones.'],
   taken_off: ['This computer was taken off the month', 'To bring it back, enter the code again.'],
@@ -38,6 +39,7 @@ const vpn = {
   isAsking: false, // an order is under way, and a second click would be one too many
   refused: '', // of the last order or the last look, besides what the status says itself
   placesRefused: '',
+  isClosed: false, // the printers and disks here, while the VPN is on. undefined: here they never are
   month: { isAsking: false, refused: '', full: [] },
 }
 
@@ -46,7 +48,7 @@ const vpn = {
 const pause = (seconds) => new Promise((done) => setTimeout(done, seconds * 1000))
 
 // Once our program has ended, any account of this computer can have its port and answer here. So each answer has to prove
-// that it knows the secret that came with the page (door_linux.go). In a window without a port there is none, and needs none.
+// that it knows the secret that came with the page (door.go). In a window without a port there is none, and needs none.
 const bytes = (words) => new TextEncoder().encode(words)
 const secret = $('secret') && crypto.subtle.importKey('raw', bytes($('secret').value), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify'])
 const seal = $('secret') && crypto.subtle.digest('SHA-256', bytes($('secret').value)).then((key) => crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']))
@@ -126,6 +128,7 @@ async function look(order) {
   vpn.isAsking = false
   take(answer)
   show()
+  lookBeside()
   if (!document.hidden) next = setTimeout(look, 1000 * (vpn.status?.state === 'connecting' ? 0.5 : vpn.status ? 1.5 : 2))
 }
 
@@ -145,6 +148,18 @@ function take(answer) {
     silentSince ||= Date.now()
     if (Date.now() - silentSince < 15000) vpn.refused = ''
   }
+}
+
+/** As often as the status, so that the line goes as soon as the person has said "private". */
+let isLookingBeside = false
+async function lookBeside() {
+  if (isLookingBeside || vpn.isClosed === undefined || vpn.status?.state !== 'on') return
+  isLookingBeside = true
+  const at = await call('beside')
+  isLookingBeside = false
+  if (!at) return
+  vpn.isClosed = at.closed
+  show()
 }
 
 const go = (place = now()) => look(place ? { do: 'on', place: place.id } : { do: 'on' })
@@ -210,20 +225,6 @@ function words(s, place) {
   return ['Where to?', 'Click a light and browse from there']
 }
 
-/** Only what is new is written, so that nobody hears the same twice. */
-function text(element, words) {
-  if (element.textContent !== words) element.textContent = words
-}
-
-function showTrouble(box, code) {
-  const trouble = troubleOf(code)
-  if (trouble) {
-    text(box.querySelector('b'), trouble[0])
-    text(box.querySelector('span'), trouble[1])
-  }
-  box.hidden = !trouble
-}
-
 /** Everything is counted by 1024, as the free 2 GB are. */
 function size(bytes) {
   if (!bytes) return '0 GB'
@@ -262,7 +263,7 @@ function showTimer() {
 
 function show() {
   const s = fresh(), place = now(), isOn = s?.state === 'on', isGoing = s?.state === 'connecting' || vpn.isAsking
-  const [title, under] = words(s, place), code = vpn.refused || s?.reason || ''
+  const [title, under] = words(s, place), code = vpn.refused || s?.reason || '', isClosed = isOn && !code && !!vpn.isClosed
   text($('title'), title)
   text($('under'), under)
   $('under').hidden = isOn
@@ -274,9 +275,10 @@ function show() {
   button.classList.toggle('none', !s)
   button.hidden = $('choice').hidden = vpn.hasEnded
   button.classList.toggle('going', isGoing)
-  showTrouble($('trouble'), code)
+  showTrouble($('trouble'), troubleOf(code))
   $('sign-in').hidden = code !== 'sign_in'
-  text($('said'), [title, isOn ? 'Protected' : under.trim(), ...troubleOf(code) ?? []].filter(Boolean).join('. '))
+  $('closed').hidden = !isClosed
+  text($('said'), [title, isOn ? 'Protected' : under.trim(), ...troubleOf(code) ?? [], isClosed && 'Printers and disks here are closed'].filter(Boolean).join('. '))
 
   text($('choice-name'), place?.name ?? 'Choose a place')
   text($('choice-note'), !place ? '' : vpn.status?.place ? place.country : 'Suggested')
@@ -297,10 +299,11 @@ function showMonth(s) {
   text($('month-what'), count ? 'Your month' : trouble ? trouble[0] : 'I have a month on another device')
   text($('month-much'), count ? `${count} of 5 devices` : '')
 
-  showTrouble($('month-trouble'), m.full.length ? '' : m.refused || (isKnown ? s.month_reason : vpn.refused))
+  showTrouble($('month-trouble'), m.full.length ? null : troubleOf(m.refused || (isKnown ? s.month_reason : vpn.refused)))
   $('mine').hidden = !count
   $('entry').hidden = !isKnown || !!count
   $('month-full').hidden = !!count || !m.full.length
+  $('forget').hidden = !!count || s?.month_reason !== 'month_over'
   $('month').classList.toggle('asking', m.isAsking)
   $('use').setAttribute('aria-disabled', m.isAsking || !$('code').value.trim())
   text($('used-on'), `${count} of 5 devices`)
@@ -342,7 +345,7 @@ function icon(name) {
 // MARK: the list of the places
 
 function list() {
-  if ($('places').hidden) return
+  if ($('where').hidden) return
   const words = $('search').value.trim(), found = words ? search(vpn.places, words) : vpn.places
   const near = !words && suggested(vpn.places, vpn.here), all = []
   if (near) all.push(make('h2', '', 'Suggested'), row(near, near.isHub ? 'Nearest hub' : near.country))
@@ -376,17 +379,24 @@ function pick(place) {
   go(place)
 }
 
-// MARK: the three pages
+// MARK: the pages, each with what opens it
+
+const pages = { home: '', where: 'choice', month: 'to-month', earning: 'to-earning' }
 
 function open(page) {
-  const from = ['home', 'places', 'month'].find((id) => !$(id).hidden)
-  for (const id of ['home', 'places', 'month']) $(id).hidden = id !== page
+  const from = Object.keys(pages).find((id) => !$(id).hidden)
+  for (const id in pages) $(id).hidden = id !== page
   globe.show(page === 'home' && !document.hidden)
   if (page === 'home') {
-    $(from === 'places' ? 'choice' : 'to-month').focus({ preventScroll: true })
+    $(pages[from]).focus({ preventScroll: true })
     return
   }
-  if (page === 'places') {
+  if (page === 'earning') {
+    earning.open()
+    $('earning').querySelector('.back').focus()
+    return
+  }
+  if (page === 'where') {
     $('search').value = ''
     list()
     findPlaces()
@@ -402,6 +412,7 @@ function open(page) {
   ;($('entry').hidden ? $('month').querySelector('.back') : $('code')).focus()
 }
 
+const earning = new Earning(call)
 const globe = new Globe($('globe'), (place) => { if (fresh() && !vpn.isAsking) go(place) })
 
 $('switch').addEventListener('click', () => {
@@ -409,12 +420,19 @@ $('switch').addEventListener('click', () => {
   if (vpn.status.state === 'on' || vpn.status.state === 'connecting') look({ do: 'off' })
   else go()
 })
-$('choice').addEventListener('click', () => open('places'))
+$('choice').addEventListener('click', () => open('where'))
 $('to-month').addEventListener('click', () => open('month'))
+$('to-earning').addEventListener('click', (e) => {
+  if (!earning.isKnown) return // the website says how
+  e.preventDefault()
+  open('earning')
+})
+$('settings').addEventListener('click', () => call('settings', {}))
 for (const back of document.querySelectorAll('.back')) back.addEventListener('click', () => open('home'))
 $('search').addEventListener('input', () => { list(); $('list').scrollTop = 0 })
 $('code').addEventListener('input', show)
 $('entry').addEventListener('submit', (e) => { e.preventDefault(); enter() })
+$('forget').addEventListener('click', () => askMonth({ do: 'month-off' }))
 $('leave').addEventListener('click', () => leaving(true))
 $('leave-no').addEventListener('click', () => leaving(false))
 $('leave-yes').addEventListener('click', () => { leaving(false); askMonth({ do: 'month-off' }) })
@@ -425,9 +443,12 @@ function leaving(isSure) {
   $(isSure ? 'leave-no' : 'leave').focus()
 }
 
+// A window of its own has nothing to go back to, to save or to print. In a field one can paste.
+addEventListener('contextmenu', (e) => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault() })
+
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('home').hidden) return open('home')
-  if ($('places').hidden) return
+  if ($('where').hidden) return
   const rows = [...$('list').querySelectorAll('button')], at = rows.indexOf(document.activeElement)
   if (e.key === 'Enter' && document.activeElement === $('search') && $('search').value.trim()) rows[0]?.click()
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
@@ -446,6 +467,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) return clearTimeout(next)
   show() // without what has become old meanwhile
   look()
+  if (!$('earning').hidden) earning.look()
 })
 setInterval(showTimer, 1000)
 
@@ -455,8 +477,11 @@ call('here').then((at) => {
   show()
 })
 look()
-if (location.hash === '#places') open('places')
+// No part of the page has one of these names: the browser would go there by itself and take the keys away.
+if (location.hash === '#places') open('where')
 else findPlaces()
+if (location.hash === '#earn') open('earning')
+else earning.look()
 
 // A browser window without tabs is as large as the page needs (Width and Height in app.go).
 if (!matchMedia('(display-mode: browser)').matches) resizeTo(320 + outerWidth - innerWidth, 620 + outerHeight - innerHeight)

@@ -13,7 +13,11 @@ const heard = async () => (await fetch(test + '/heard')).json()
 
 const browser = await chromium.launch()
 const page = await (await browser.newContext({ viewport: { width: 320, height: 620 } })).newPage()
-const says = () => page.evaluate(() => ({ title: document.getElementById('title').textContent, isProtected: !document.getElementById('safe').hidden }))
+const says = () => page.evaluate(() => ({
+  title: document.getElementById('title').textContent,
+  isProtected: !document.getElementById('safe').hidden,
+  earns: document.querySelector('.part .switch').getAttribute('aria-checked') === 'true',
+}))
 /** As when the person goes to another window, and when they come back. What it says then, before anything else happens. */
 const hide = (isHidden) => page.evaluate((isHidden) => {
   Object.defineProperty(document, 'hidden', { value: isHidden, configurable: true })
@@ -28,6 +32,7 @@ if (what === 'month') {
   await page.click('#to-month')
   await page.fill('#code', code)
 }
+if (what === 'earning') await page.click('#to-earning')
 if (what === 'under-way') { // the program ends by itself, with the order in its hands
   await page.click('#to-month')
   await page.fill('#code', code)
@@ -47,9 +52,11 @@ const [old, over] = what === 'mute' ? [7, 50] : [2.5, 14]
 while (Date.now() - from < over * 1000) {
   Object.assign(last, await says())
   if (last.isProtected) last.protectedFor = (Date.now() - from) / 1000
+  if (last.earns) last.hasEarned = true
   await pause(0.1)
 }
 check('"Protected" goes away', !(last.protectedFor > old), last)
+check('nobody else says what earns here', !last.hasEarned)
 check('it says that it has ended', last.title === 'This page has ended', last)
 
 const then = await heard()

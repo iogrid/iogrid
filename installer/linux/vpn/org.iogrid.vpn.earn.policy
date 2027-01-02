@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- The question for the administrator when the panel adds a part or takes all away: docs/adr/0036. It is for
+     "iogrid-vpn earn" and for no other command, and it is asked each time. -->
+<policyconfig>
+  <vendor>ioGrid</vendor>
+  <vendor_url>https://iogrid.org</vendor_url>
+  <action id="org.iogrid.vpn.earn">
+    <description>Change what this computer does for ioGrid</description>
+    <message>ioGrid wants to change what this computer does to earn. That needs an administrator.</message>
+    <icon_name>iogrid-vpn</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/iogrid-vpn</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">earn</annotate>
+  </action>
+</policyconfig>

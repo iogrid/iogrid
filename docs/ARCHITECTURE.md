@@ -901,12 +901,16 @@ signature. At its end the owner's browser opens `/connect`, and there he connect
 `IOGRID_WINDOWS_VPN_DOWNLOAD_URL` for the one for Windows. `IOGRID_LINUX_VPN_HAS_SIGN` says that the one for Linux has the
 panel and the sign beside the clock.
 `IOGRID_ANDROID_VPN_DOWNLOAD_URL` offers the Android app without a store. That app finds its newer versions itself: it reads
-`iogrid-vpn-android.json` there once a day, loads `iogrid-vpn.apk` and offers it only when it is signed by who signed the app.
+`iogrid-vpn-android.json` there once a day, loads `iogrid-vpn.apk` and offers it only when it is signed by who signed the app, or
+by the key that this one has named as the next. A tag `android-v*` signs and publishes it
+([mobile/android/RELEASE.md](../mobile/android/RELEASE.md)).
 
 For Docker and Podman the same address serves `iogrid-container-amd64.tar.gz` and `-arm64`: an image around the program of the
 release, for the shared internet alone ([ADR 0034](adr/0034-iogrid-as-a-container.md)). `IOGRID_CONTAINER_FOLDER_URL` of `web`
 offers it on `/install`; empty, no page does. `iogrid-vpn-container-amd64.tar.gz` and `-arm64` have the VPN alone, for other containers
 that use its network ([ADR 0037](adr/0037-the-vpn-as-a-container.md)); `IOGRID_VPN_CONTAINER_FOLDER_URL` offers it on `/vpn`.
+
+The VPN alone on a Mac fetches its next version itself from 0.1.24 on (ADR 0035). `IOGRID_MAC_VPN_UPDATES_ITSELF` lets `/vpn` say so.
 
 ### 11.4 Settings of a machine
 

@@ -204,7 +204,7 @@ describe("/connect", () => {
     expect(document.body).toHaveTextContent("It is in your account a@example.org.");
     expect(document.body).toHaveTextContent(/It does nothing for others, so it earns nothing\..*iogridd connect/);
     expect(screen.queryByTestId("last-customers")).toBeNull();
-    expect(kept()!.mac.secret, "it has done its work").toBe("");
+    expect(kept(), "it has done its work").toMatchObject({ mac: { secret: "" }, done: true });
   });
 
   it("asks for the yes in the words of the installer, before it connects", async () => {
@@ -469,6 +469,17 @@ describe("/connect", () => {
       expect(wentTo().part).not.toHaveProperty("mbits");
     });
 
+    it("and says once more that he has to choose when he had it on before the last update", async () => {
+      shares = its();
+      await open(facts(KNOWS));
+      expect(line()).not.toHaveTextContent("once more");
+      await open(facts({ ...KNOWS, again: "share" }));
+      expect(line()).toHaveTextContent("It was on before the last update. Now you read first what it means, so it asks you once more.");
+      fireEvent.click(screen.getByRole("switch", { name: NAME }));
+      expect(line()).not.toHaveTextContent("once more");
+      expect(screen.getByText("Before you share your internet")).toBeInTheDocument();
+    });
+
     it("and nothing is said of it when he changes something else", async () => {
       shares = its({ state: "on", takes: 5 });
       await open(facts({ ...KNOWS, share: "on", mbits: "35" }));
@@ -694,7 +705,7 @@ describe("/connect", () => {
 
   it("without a Mac says how one gets here, at any time", async () => {
     await open("");
-    expect(heading()).toBe("Connect a Mac");
+    expect(heading()).toBe("Connect a computer");
     expect(document.body).toHaveTextContent(/click the ioGrid icon at the top of the screen.*iogridd connect.*any other day/);
 
     // Half an hour is over. The same words, and the icon brings a new secret.
@@ -702,7 +713,7 @@ describe("/connect", () => {
     vi.useFakeTimers({ now: Date.now() + 31 * 60_000 });
     cleanup();
     render(<ConnectMac account={of("a@example.org")} leave={leave} />);
-    expect(heading()).toBe("Connect a Mac");
+    expect(heading()).toBe("Connect a computer");
     vi.useRealTimers();
     await open(facts());
     expect(heading()).toBe("Connect this Mac?");

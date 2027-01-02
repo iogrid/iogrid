@@ -108,7 +108,7 @@ services:
     image:
       repository: antiabuse-svc
       tag: latest
-    allowFrom: [gateway-bff, proxy-gateway]
+    allowFrom: [gateway-bff, proxy-gateway, vpn-svc]
     allowTo: [internet]
     # Operator deny-list (BLOCK_DOMAINS). Empty by default; staging /
     # e2e overlays pre-seed known-bad fixtures here, prod sources from

@@ -237,7 +237,7 @@ func TestAVisit(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := w.hub
-	home := &line{home: true, id: "pc-1", account: "ann", key: key.PublicKey().Bytes(), ready: make(chan struct{}, 1), close: func(error) {}}
+	home := &line{home: true, hasLists: true, id: "pc-1", account: "ann", key: key.PublicKey().Bytes(), ready: make(chan struct{}, 1), close: func(error) {}}
 	h.place(home, nil)
 	h.homeTakes(t.Context(), home, 1, "")
 	var meet words

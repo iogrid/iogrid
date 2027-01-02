@@ -49,24 +49,32 @@ type sharesComputer struct {
 
 // sharesOf asks vpn-svc; nil: homes are no places of the VPN here.
 func (a *API) sharesOf(ctx context.Context, owner string) (*vpnShares, error) {
+	is := new(vpnShares)
+	if on, err := a.askVPN(ctx, owner, "/shared", is); err != nil || !on {
+		return nil, err
+	}
+	return is, nil
+}
+
+// askVPN asks vpn-svc about an account. It is false where the service is missing or has this switched off.
+func (a *API) askVPN(ctx context.Context, owner, rest string, out any) (bool, error) {
 	if a.VPNSvcBaseURL == "" {
-		return nil, nil
+		return false, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	resp, err := callService(ctx, a.at(a.VPNSvcBaseURL), http.MethodGet, accountPath(owner, "/shared"), nil)
+	resp, err := callService(ctx, a.at(a.VPNSvcBaseURL), http.MethodGet, accountPath(owner, rest), nil)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	switch resp.StatusCode {
 	case http.StatusOK:
-		is := new(vpnShares)
-		return is, json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(is)
+		return true, json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out)
 	case http.StatusNotFound:
-		return nil, nil
+		return false, nil
 	}
-	return nil, fault.Away("vpn-svc answered " + resp.Status)
+	return false, fault.Away("vpn-svc answered " + resp.Status)
 }
 
 // monthForNothing: the home of this person has been a place of the VPN for long enough in the last days, so that a month

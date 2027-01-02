@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -24,7 +25,7 @@ func TestTheLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if is, err := os.Stat(file); err != nil || is.Mode().Perm() != 0o600 {
+	if is, err := os.Stat(file); err != nil || is.Mode().Perm() != 0o600 && runtime.GOOS != "windows" { // there its folder has the rights
 		t.Error("others can read it", err)
 	}
 	read := func() string {

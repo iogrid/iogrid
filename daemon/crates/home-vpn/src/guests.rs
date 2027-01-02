@@ -12,23 +12,36 @@ use std::sync::Arc;
 use futures::FutureExt;
 use iogrid_anti_abuse::{Filter, FilterRequest, Verdict};
 use iogrid_routing::egress::{EgressError, EgressGuard};
-use tokio::sync::Semaphore;
 
-use crate::outside::{Dial, Found, Outside};
+use crate::outside::{Dial, Found, Names, Outside};
 use crate::packet::HOME;
 use crate::tcp::Time;
+use crate::ForEach;
 
-/// Where guests may go: the one guard of this computer with the owner's yes to them, and the lists that our server keeps.
+/// Where a guest may go: the one guard of this computer with the owner's yes to them, and the lists that our server keeps.
 pub struct ForGuests {
     pub guard: Arc<EgressGuard>,
     pub lists: Arc<dyn Filter>,
+    /// The lists can have a limit for each one, and whoever is at theirs takes nothing from the others.
+    pub id: String,
+}
+
+/// One of them for each guest.
+pub fn for_guests(guard: Arc<EgressGuard>, lists: Arc<dyn Filter>) -> ForEach {
+    Arc::new(move |id| {
+        Arc::new(ForGuests {
+            guard: guard.clone(),
+            lists: lists.clone(),
+            id: id.into(),
+        })
+    })
 }
 
 impl ForGuests {
     async fn lists_have(&self, host: String, port: Option<u16>) -> bool {
         let asked = FilterRequest {
             destination_url: host,
-            customer_id: String::new(),
+            customer_id: self.id.clone(),
             port,
             content_hash: None,
         };
@@ -152,8 +165,9 @@ const ALL: Most = Most {
     sockets: 1000,
     to_one: 128,
 };
-/// How many names of guests are looked up at once.
-const NAMES_AT_ONCE: usize = 32;
+/// How many names of guests are looked up at once, and how many of one at most ([`Everybody::names`]).
+const NAMES_AT_ONCE: usize = 128;
+const NAMES_OF_ONE: usize = 8;
 /// Connections of one guest wait here for a line that is slower.
 pub const MEMORY: usize = 8 << 20;
 /// Slower than this nothing comes to an end.
@@ -212,7 +226,7 @@ pub struct Everybody {
     /// Bytes that go to them or that they send.
     speed: RefCell<Bucket>,
     lost: Cell<u64>,
-    pub names: Rc<Semaphore>,
+    names: Names,
 }
 
 impl Everybody {
@@ -226,8 +240,15 @@ impl Everybody {
             counts: RefCell::new(Counts::new(&most)),
             speed: RefCell::new(Bucket::new(0.0, LEAST_RATE as f64)),
             lost: Cell::new(0),
-            names: Rc::new(Semaphore::new(NAMES_AT_ONCE)),
+            names: Names::new(NAMES_AT_ONCE),
         })
+    }
+
+    /// For one more guest, where so many may be at the same time. Each of them has places that are there for him,
+    /// however slow the names of all the others are.
+    pub fn names(&self, guests: usize) -> Names {
+        let his = NAMES_AT_ONCE / guests.max(1);
+        self.names.with(his.clamp(1, NAMES_OF_ONE))
     }
 
     /// So many bytes a second from now on. What may go at once is little, so that it does not stand in the router.
@@ -366,10 +387,7 @@ mod tests {
             ..Default::default()
         };
         lists.install(snapshot, ["phish.example".into()].into(), [].into());
-        let home = ForGuests {
-            guard: guard.clone(),
-            lists: Arc::new(lists),
-        };
+        let home = for_guests(guard.clone(), Arc::new(lists))("one");
 
         // Without the owner's yes to guests nothing goes, whatever else they have said yes to.
         guard.let_own_devices(true);
@@ -417,6 +435,25 @@ mod tests {
         }
         assert!(network.dialled.lock().unwrap().is_empty());
         assert_eq!(*network.lookups.lock().unwrap(), 0);
+    }
+
+    /// The lists can say how often one may ask. That is for each guest, and not for all of them as if they were one.
+    #[test]
+    fn a_guest_at_their_limit_takes_nothing_from_the_others() {
+        use iogrid_anti_abuse::{InMemoryFilter, RulesetSnapshot};
+        let lists = InMemoryFilter::new();
+        let snapshot = RulesetSnapshot {
+            per_customer_rpm: 2,
+            ..Default::default()
+        };
+        lists.install(snapshot, [].into(), [].into());
+        let guard = Arc::new(EgressGuard::new("https://api.example.com", None));
+        let each = for_guests(guard, Arc::new(lists));
+        let (one, two) = (each("one"), each("two"));
+        let shop = SocketAddrV4::new(SHOP, 443);
+        let says = |guest: &Arc<dyn Outside>| [(); 3].map(|()| guest.is_listed(shop));
+        assert_eq!(says(&one), [false, false, true]);
+        assert_eq!(says(&two), [false, false, true]);
     }
 
     #[test]

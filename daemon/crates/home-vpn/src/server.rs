@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures::{SinkExt, StreamExt};
+use iogrid_routing::beside_vpn;
 use rand::Rng;
 use serde::Deserialize;
-use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Notify};
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -180,7 +180,7 @@ async fn once(
         _ => 443,
     });
     let socket = async {
-        let tcp = TcpStream::connect((host, port)).await?;
+        let tcp = beside_vpn::connect((host, port)).await?;
         tcp.set_nodelay(true)?;
         // The system would take in megabytes, and everything behind them would be late.
         let _ = socket2::SockRef::from(&tcp).set_send_buffer_size(MOST_WAIT);

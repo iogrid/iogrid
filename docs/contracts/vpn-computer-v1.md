@@ -2,13 +2,16 @@
 
 What a menu, a window or a script says to the VPN of the computer it runs on. The service runs as the system's own and does the work; whoever sits at the computer switches it. The code: `vpn/computer`, and `vpn/cmd/iogrid-vpn`.
 
-| | macOS | Linux |
-|---|---|---|
-| Program | `/usr/local/bin/iogrid-vpn` | `/usr/bin/iogrid-vpn` from the package, `/usr/local/bin/iogrid-vpn` after `iogrid-vpn install` |
-| Socket, a stream of lines | `/var/run/iogrid-vpn.sock` | `/run/iogrid-vpn/iogrid-vpn.sock` |
-| Folder, for the system alone | `/Library/Application Support/iogrid-vpn` | `/var/lib/iogrid-vpn` |
-| Log | `/var/log/iogrid-vpn.log` | `journalctl -u iogrid-vpn`; on Alpine `/var/log/iogrid-vpn.log` |
-| Who may use it | the person who sits at the screen, and the administrator (root) | the same. Where no screen is, also who is in the group `iogrid-vpn`; nobody is in it by itself |
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| Program | `/usr/local/bin/iogrid-vpn` | `/usr/bin/iogrid-vpn` from the package, `/usr/local/bin/iogrid-vpn` after `iogrid-vpn install` | `C:\Program Files\ioGrid VPN\iogrid-vpn.exe` |
+| Where it listens, to a stream of lines | the socket `/var/run/iogrid-vpn.sock` | the socket `/run/iogrid-vpn/iogrid-vpn.sock` | the pipe `\\.\pipe\ProtectedPrefix\Administrators\iogrid-vpn` |
+| Folder, for the system alone | `/Library/Application Support/iogrid-vpn` | `/var/lib/iogrid-vpn` | `C:\Program Files\ioGrid VPN\Data`, for administrators too |
+| Log | `/var/log/iogrid-vpn.log` | `journalctl -u iogrid-vpn`; on Alpine `/var/log/iogrid-vpn.log` | `service.log` in that folder |
+| Who may use it | the person who sits at the screen, and the administrator (root) | the same. Where no screen is, also who is in the group `iogrid-vpn`; nobody is in it by itself | the person whose session is shown on a screen now, also over remote desktop, and a program that runs as administrator |
+| To take it away | `sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall` | the package, or after `install`: `sudo iogrid-vpn uninstall` | `"C:\Program Files\ioGrid VPN\iogrid-vpn.exe" uninstall`, as administrator |
+
+Windows can have the folder for programs in another place: ask it for `FOLDERID_ProgramFiles`.
 
 The service asks the system who is at the other end, for each line; anybody else hears `{"error":"not_allowed"}` and the connection ends. On a Mac the socket belongs to the person at the screen, so anybody else does not even get a connection (`EACCES`): that means `not_allowed` too. A second after somebody else has sat down it is theirs.
 
@@ -17,6 +20,14 @@ Each account has places of its own, so nobody can take those of somebody else: a
 **In a container** ([ADR 0037](../adr/0037-the-vpn-as-a-container.md)) the program is `/usr/bin/iogrid-vpn`, the socket is `/var/lib/iogrid-vpn/iogrid-vpn.sock` in the same folder, the log is what `docker logs` shows, and only the account that the service runs as may use it: whoever may say `docker exec`.
 
 Each line is one JSON object, at most 256 bytes long, and gets one line back, in order. A connection may stay open for more lines; after 30 seconds without one the service ends it. No connection: the service is not installed or is just starting, so try again after a second.
+
+**On Windows a program lets the service see who it is,** or it hears `not_allowed`: `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION` for `CreateFile`, with the rights `0x12019b` (to read and to write). In .NET:
+
+```
+new NamedPipeClientStream(".", @"ProtectedPrefix\Administrators\iogrid-vpn", PipeDirection.InOut, PipeOptions.None, TokenImpersonationLevel.Identification)
+```
+
+Only an administrator can make a pipe with such a name, so what answers there is the service.
 
 ## Ask
 
@@ -51,7 +62,7 @@ Every field is always there.
 | `version` | of the service |
 | `closed` | `true` in a container: while the VPN is off or looks for a way there is no internet, so "its own connection" is not true there. A program that does not find the field takes it as `false` |
 
-**The free amount and a paid month belong to the number of this computer.** The service makes it at its first start and keeps it in `state.json` in its folder, for the system alone. Without that file it is a new computer, and the paid month is lost to it. So `uninstall` (on a Mac `sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall`) leaves the file there with the number alone, and takes the key and the codes out of it. A month that is paid then goes on after a new installation. For a later one the code has to be entered again, and the device that paid shows it; whoever offers to remove the VPN says so before. Whoever installs or removes the service must not delete the folder. Only the same with `--forget` takes the number away too, or `apt purge` of the package. A file that cannot be read is kept beside the new one, and the log says so.
+**The free amount and a paid month belong to the number of this computer.** The service makes it at its first start and keeps it in `state.json` in its folder, for the system alone. Without that file it is a new computer, and the paid month is lost to it. So `uninstall` (the line "To take it away" above) leaves the file there with the number alone, and takes the key and the codes out of it. A month that is paid then goes on after a new installation. For a later one the code has to be entered again, and the device that paid shows it; whoever offers to remove the VPN says so before. Whoever installs or removes the service must not delete the folder. Only the same with `--forget` takes the number away too, or `apt purge` of the package, or the box in the window of Windows' package. A file that cannot be read is kept beside the new one, and the log says so.
 
 **The code of a paid month** lies in the same file. Nobody gets it back over the socket, and it never stands in the log. Our server gets a fingerprint of it. The service asks with it at its first look, then about once an hour, and when the free amount is used up. When a person enters another code, it keeps the one before as well, until our server has said that nothing more is paid with that one.
 
@@ -59,7 +70,7 @@ Every field is always there.
 
 **When nothing answers** and the computer is on its own connection already (a hotel whose page goes silent, our server away, a place where nobody is), the wish stays. The service tries again after 5 seconds, then after twice as long each time, at most every two minutes; in another network, after a sleep and when somebody asks for "on" at once. Only the person ends that, with `off`, or another person who sits down. The very first try of a person is the exception: when it does not work it is `failed`, and they decide. While the firewall is closed it stays closed.
 
-**When another person sits down** at a Mac (they sign in, or the user is changed), the VPN goes off within five seconds (`failed`, `other_person`). They have not asked for it, have no sign of it at the top of their screen, and would not know that the owner of another computer sees which websites they visit. When the same person signs out and in again it stays on. On Linux the service does not look for that yet: there it stays on, and whoever sits down can switch it off.
+**When another person sits down** at a Mac or a Windows computer (they sign in, or the user is changed), the VPN goes off within five seconds (`failed`, `other_person`). They have not asked for it, on a Mac have no sign of it at the top of their screen, and would not know that the owner of another computer sees which websites they visit. When the same person signs out and in again it stays on. On Linux the service does not look for that yet: there it stays on, and whoever sits down can switch it off.
 
 **The log** is for the system alone, and as a file at most 256 KB long. It says when the VPN went on and off and what went wrong, and never which place it was.
 

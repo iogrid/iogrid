@@ -39,15 +39,6 @@ type tray struct {
 	does    map[int32]func()
 }
 
-// entry is a line of the menu. One without words is a line between two parts.
-type entry struct {
-	id       string
-	words    string
-	do       func() // nil: only to read
-	isMarked bool   // a place: the one that is in use
-	isPlace  bool
-}
-
 type pixels struct {
 	Width, Height int32
 	Data          []byte

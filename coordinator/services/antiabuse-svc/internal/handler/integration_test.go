@@ -1,14 +1,14 @@
 //go:build integration
 
 // Integration tests for the antiabuse-svc handler. Requires Redis +
-// a local HTTP mock for the PhishTank / OpenPhish feeds.
+// a local HTTP mock for the PhishTank / Destroylist feeds.
 //
 // Run with:
 //
 //	go test -tags=integration ./internal/handler/...
 //
 // REDIS_URL (default redis://localhost:6379/0) controls the rate-limit
-// backend. The PhishTank + OpenPhish feeds are mocked inside the test
+// backend. The PhishTank + Destroylist feeds are mocked inside the test
 // so no public Internet is needed.
 package handler
 
@@ -27,7 +27,7 @@ import (
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/domains"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters"
-	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/openphish"
+	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/destroylist"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/phishtank"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/ports"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/ratelimit"
@@ -47,11 +47,11 @@ func TestIntegration_EndToEnd(t *testing.T) {
 		_, _ = w.Write([]byte(`[{"url":"https://malicious.example/login"}]`))
 	}))
 	defer pt.Close()
-	// Mock OpenPhish.
-	op := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("https://malicious.example/login\n"))
+	// Mock Destroylist.
+	dl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("# Destroylist | 1 domains | 2027-01-01 20:15 UTC\nwallet.example\n"))
 	}))
-	defer op.Close()
+	defer dl.Close()
 
 	opt, err := redis.ParseURL(redisURL())
 	if err != nil {
@@ -65,20 +65,20 @@ func TestIntegration_EndToEnd(t *testing.T) {
 		t.Skipf("redis not reachable (%v): skipping integration test", err)
 	}
 
-	ptB := phishtank.New(phishtank.Options{FeedURL: pt.URL})
+	ptB := phishtank.New(phishtank.Options{FeedURL: pt.URL, Least: 1})
 	if err := ptB.Refresh(ctx); err != nil {
 		t.Fatalf("PhishTank refresh: %v", err)
 	}
-	opB := openphish.New(openphish.Options{FeedURL: op.URL})
-	if err := opB.Refresh(ctx); err != nil {
-		t.Fatalf("OpenPhish refresh: %v", err)
+	dlB := destroylist.New(destroylist.Options{FeedURL: dl.URL, Least: 1})
+	if err := dlB.Refresh(ctx); err != nil {
+		t.Fatalf("Destroylist refresh: %v", err)
 	}
 
 	s := &Service{
 		Domains:    domains.NewDefaultPolicy(),
 		Ports:      ports.NewDefaultPolicy(),
 		Limiter:    ratelimit.New(ratelimit.Config{DefaultCustomerRate: 5}, rdb),
-		Reputation: filters.NewOrchestrator(ptB, opB),
+		Reputation: filters.NewOrchestrator(ptB, dlB),
 		Registry:   registry.NewDefaultPolicy(),
 	}
 

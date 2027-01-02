@@ -172,6 +172,7 @@ bounded under churn.
 | `JWKS_URL`                | `http://identity-svc:8080/v1/.well-known/jwks.json`           | Identity-svc JWKS endpoint.                            |
 | `PROXY_ENDPOINT`          | `proxy.iogrid.org:443`                                        | Proxy address for a new customer. Empty: no proxy here. |
 | `BUILDS_OFF`              | `false`                                                       | `true` where no `build-gateway` runs and the public address for builds leads here: its paths then answer 403 `builds_off` |
+| `IOGRID_EARN_OPEN`        | (empty)                                                       | The parts with which a computer can earn today, such as `programs`. The application offers no other one |
 | `JWT_ISSUER`              | `https://api.iogrid.org/identity`                             | Expected `iss` claim.                                  |
 | `JWT_AUDIENCE`            | `gateway-bff`                                                 | Expected entry in `aud`.                               |
 | `JWKS_REFRESH_INTERVAL`   | `15m`                                                         | How often to re-poll the JWKS.                         |

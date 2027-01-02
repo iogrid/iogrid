@@ -60,6 +60,33 @@ func TestPanelHandsOn(t *testing.T) {
 	}
 }
 
+// Only Windows closes the printers and disks beside it, and the page asks nowhere else twice.
+func TestBeside(t *testing.T) {
+	c, opened := pretend(), 0
+	if w := request(Panel(c), "GET", "/beside", ""); strings.TrimSpace(w.Body.String()) != `{}` {
+		t.Error("on another system: ", w.Body)
+	}
+	if w := request(Panel(c), "POST", "/settings", ""); w.Code != http.StatusOK {
+		t.Error("on another system: ", w.Code)
+	}
+	isClosed := true
+	c.IsClosed, c.Settings = func() bool { return isClosed }, func() error { opened++; return errors.New("no page") }
+	h := Panel(c)
+	if w := request(h, "GET", "/beside", ""); strings.TrimSpace(w.Body.String()) != `{"closed":true}` {
+		t.Error("closed: ", w.Body)
+	}
+	isClosed = false
+	if w := request(h, "GET", "/beside", ""); strings.TrimSpace(w.Body.String()) != `{"closed":false}` {
+		t.Error("open: ", w.Body)
+	}
+	if w := request(h, "GET", "/settings", ""); w.Code == http.StatusOK || opened != 0 {
+		t.Error("a link opens the settings")
+	}
+	if w := request(h, "POST", "/settings", ""); w.Code != http.StatusOK || opened != 1 {
+		t.Error("the button: ", w.Code, opened)
+	}
+}
+
 // Every file of the page is served with its kind, and nothing else is.
 func TestFilesOfThePage(t *testing.T) {
 	h := Panel(pretend())

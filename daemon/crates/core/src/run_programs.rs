@@ -22,6 +22,9 @@ const LOOK: Duration = Duration::from_secs(1);
 /// What the owner reads where there is no place for programs yet.
 const NOT_HERE: &str = "not on this system yet";
 
+/// What he reads until this program has asked for the first time.
+pub(crate) const NOT_ASKED_YET: &str = "not asked for any yet";
+
 /// Whether this computer takes programs: the owner's yes, and a system with a place for them.
 pub fn is_on(config: &DaemonConfig) -> bool {
     config.programs
@@ -42,7 +45,7 @@ pub(crate) fn first_words(config: &DaemonConfig) -> String {
     match (config.programs, is_on(config)) {
         (false, _) => String::new(),
         (true, false) => NOT_HERE.into(),
-        (true, true) => "not asked for any yet".into(),
+        (true, true) => NOT_ASKED_YET.into(),
     }
 }
 
@@ -125,25 +128,35 @@ fn is_a_test() -> bool {
     cfg!(feature = "stand-in-mac") && std::env::var_os("IOGRID_TEST_PLACE").is_some()
 }
 
+/// What the service of root says at this moment.
+#[cfg(target_os = "linux")]
+pub(crate) async fn cards_now() -> Result<Vec<Card>, String> {
+    use iogrid_workload_program::{host::SOCKET, socket::Remote};
+    if is_a_test() {
+        return Ok(Vec::new());
+    }
+    let cards = Remote::new(SOCKET).cards().await?;
+    let own = |c: iogrid_workload_program::gvisor::Card| Card {
+        name: c.name,
+        memory_mib: c.memory_mib.into(),
+        driver: c.driver,
+        cannot: c.cannot,
+    };
+    Ok(cards.into_iter().map(own).collect())
+}
+
+/// Nobody asks for that elsewhere ([`crate::modules`]).
+#[cfg(all(unix, not(target_os = "linux")))]
+pub(crate) async fn cards_now() -> Result<Vec<Card>, String> {
+    Err(NOT_HERE.into())
+}
+
 /// The service of root may start a little later than this program. `None`: it is not there.
 #[cfg(target_os = "linux")]
 async fn cards() -> Option<Vec<Card>> {
-    use iogrid_workload_program::{host::SOCKET, socket::Remote};
-    if is_a_test() {
-        return Some(Vec::new());
-    }
-    let place = Remote::new(SOCKET);
     for _ in 0..12 {
-        match place.cards().await {
-            Ok(cards) => {
-                let own = |c: iogrid_workload_program::gvisor::Card| Card {
-                    name: c.name,
-                    memory_mib: c.memory_mib.into(),
-                    driver: c.driver,
-                    cannot: c.cannot,
-                };
-                return Some(cards.into_iter().map(own).collect());
-            }
+        match cards_now().await {
+            Ok(cards) => return Some(cards),
             Err(e) => tracing::info!(error = %e, "the graphics cards are not known yet"),
         }
         tokio::time::sleep(Duration::from_secs(5)).await;

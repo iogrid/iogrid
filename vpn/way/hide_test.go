@@ -36,11 +36,11 @@ func (c counted) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 func TestALineThatHangsIsLeftSoon(t *testing.T) {
 	var lines, hangs atomic.Int64
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lines.Add(1) // before it answers: the test counts as soon as the line is up
 		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}})
 		if err != nil {
 			return
 		}
-		lines.Add(1)
 		for hangs.Load() == 0 || lines.Load() > 1 {
 			limited, stop := context.WithTimeout(r.Context(), time.Minute)
 			_, _, err := ws.Read(limited) // it answers a ping, too

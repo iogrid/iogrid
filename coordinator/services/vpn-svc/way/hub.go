@@ -126,6 +126,7 @@ type line struct {
 	waits              string // why it takes none although its owner has said yes
 	ours               string // why we bring it nobody, where its owner would not know that
 	onlyGuests         bool   // not for its owner's own devices
+	hasLists           bool   // its program keeps guests off the hosts on our lists
 	guests             []string
 	expected           map[string]time.Time
 	byUs               bool

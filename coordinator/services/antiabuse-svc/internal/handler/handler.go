@@ -4,7 +4,7 @@
 //   - domain classification (banking / .gov / .mil / adult)
 //   - outbound-port policy
 //   - per-customer + per-provider rate limits
-//   - PhishTank + OpenPhish + Google Safe Browsing + NCMEC PhotoDNA
+//   - PhishTank + Destroylist + Google Safe Browsing + NCMEC PhotoDNA
 //     reputation backends
 //   - audit-event emission to NATS JetStream
 //
@@ -78,7 +78,7 @@ func (s *Service) CheckUrl(ctx context.Context, req *connect.Request[antiabusev1
 	return connect.NewResponse(&antiabusev1.CheckUrlResponse{Verdict: verdict}), nil
 }
 
-// CheckDomain runs the pipeline minus the URL-hash reputation feeds.
+// CheckDomain runs the same pipeline for a name alone.
 func (s *Service) CheckDomain(ctx context.Context, req *connect.Request[antiabusev1.CheckDomainRequest]) (*connect.Response[antiabusev1.CheckDomainResponse], error) {
 	in := req.Msg
 	if in == nil || strings.TrimSpace(in.Domain) == "" {
@@ -317,8 +317,7 @@ type evaluateInput struct {
 //  1. Port policy
 //  2. Domain class (gov / banking / adult opt-in)
 //  3. Customer + provider-destination rate limits
-//  4. External reputation feeds (URL only — domain skips PhishTank /
-//     OpenPhish which are URL-bound)
+//  4. External reputation feeds (for a domain, those that know hosts)
 //
 // The strictest BLOCK wins; otherwise the most-severe REVIEW; otherwise
 // ALLOW.
@@ -418,8 +417,7 @@ func (s *Service) evaluate(ctx context.Context, in evaluateInput) *antiabusev1.F
 		}
 	}
 
-	// 4) Reputation feeds. URLs hit every backend; domains hit the
-	// host-level feeds only (GSB + PhotoDNA stub).
+	// 4) Reputation feeds.
 	if s.Reputation != nil {
 		var v filters.Verdict
 		if in.IsURL {

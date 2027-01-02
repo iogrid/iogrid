@@ -66,11 +66,13 @@ if env -u DISPLAY -u WAYLAND_DISPLAY runuser -u nobody -- iogrid-vpn-app --sign 
 grep -q "no screen" "$said" || fail "without a screen it does not say so"
 
 # The panel opens for the account that has started it, once, and for no other one, not even for root. The xdg-open here only
-# writes the address down.
+# writes the address down, and the xdg-settings names no browser: a real Chrome without a screen can take more than three
+# seconds to give up, and until then the switch believes that it shows the panel.
 there=$(mktemp -d)
 # shellcheck disable=SC2016 # its own $1
 printf '#!/bin/sh\necho "$1" >"%s/address"\n' "$there" >"$there/xdg-open"
-chmod 755 "$there" "$there/xdg-open"
+printf '#!/bin/sh\nexit 1\n' >"$there/xdg-settings"
+chmod 755 "$there" "$there/xdg-open" "$there/xdg-settings"
 chown nobody "$there"
 DISPLAY=:77 HOME=$there PATH=$there:$PATH runuser -u nobody -- /usr/bin/iogrid-vpn-app 2>"$said" &
 for _ in {1..30}; do

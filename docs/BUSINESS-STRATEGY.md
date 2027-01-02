@@ -1018,7 +1018,7 @@ These are blockers for Phase 1. They must be functional and verified before we o
 For every outbound destination, before iogrid relays traffic:
 
 1. **CSAM filter** — destination URL host + hash check against NCMEC's PhotoDNA database (free for registered orgs) and INTERPOL's hash list.
-2. **Phishing / fraud filter** — check destination against PhishTank, OpenPhish, Google Safe Browsing (free APIs).
+2. **Phishing / fraud filter** — check destination against PhishTank, Destroylist, Google Safe Browsing (free APIs).
 3. **Outbound port restrictions:**
    - No SMTP outbound (port 25, 465, 587, 2525) — no spam.
    - No IRC (port 6667, 6697) — no DDoS coordination.
