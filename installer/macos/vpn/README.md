@@ -9,7 +9,7 @@ part of it, so such a Mac does nothing for others.
 | `Makefile` | makes the program of both kinds of Mac one file, then the package, and for each what the signing service has to know |
 | `programs.sh` | builds the program of a release out of `vpn/` and leaves it for the signing service. `installer-ci.yml` runs it |
 | `scripts/postinstall` | starts the service, and the sign for the person at the screen |
-| `uninstall` | takes it away again, but for the number of the Mac, which the month belongs to that is paid now; `--forget` takes that too. The menu calls it, and so does `iogrid-vpn parts remove` at its end. `vpn/computer/uninstall` is a copy for the program: change both |
+| `uninstall` | takes it away again, but for the number of the Mac, which the month belongs to that is paid now; `--forget` takes that too. If the network is not back it stops there and can be asked again. The menu calls it, and so does `iogrid-vpn parts remove` at its end. `vpn/computer/uninstall` is a copy for the program: change both |
 | `stand-in.swift` | answers the menu as the service does, and changes nobody's connection. For trials and tests |
 
 What is where on the Mac:

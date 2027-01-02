@@ -27,17 +27,21 @@ for word; do
 done
 cd /
 
-# The service puts the network back as it was and removes its own files. The folder goes when nothing else is in it.
+# The service puts the network back as it was and removes its own files. The folder goes when nothing else is in it. If the
+# network is not back, the service stays and is asked again. If it has gone itself and could not remove a file, nobody is left to
+# ask: all the rest goes, and the fault comes at the end.
 program=/Library/PrivilegedHelperTools/io.iogrid.vpn
 folder="/Library/Application Support/iogrid-vpn"
-[ ! -x "$program" ] || "$program" uninstall ${forget:+"$forget"}
+failed=0
+[ ! -x "$program" ] || "$program" uninstall ${forget:+"$forget"} || failed=$?
+[ "$failed" = 0 ] || [ ! -e "$program" ] || exit "$failed"
 rm -rf "$folder/package" "$folder/update" "$folder/earn" "$folder/uninstall" /var/run/iogrid-vpn-earn.json
 [ -z "$forget" ] || rm -rf "$folder"
 rmdir "$folder" 2>/dev/null || true
 pkgutil --forget io.iogrid.vpn >/dev/null 2>&1 || true
 
 # The sign at the top of the screen and its app are also those of the whole ioGrid. The last one takes them along.
-[ ! -e /Library/LaunchDaemons/org.iogrid.daemon.plist ] || exit 0
+[ ! -e /Library/LaunchDaemons/org.iogrid.daemon.plist ] || exit "$failed"
 rm -rf /Applications/iogridd.app
 signs=
 for home in /Users/*; do
@@ -52,8 +56,9 @@ for home in /Users/*; do
         signs="$signs $number"
     fi
 done
-[ -z "$ends_itself" ] || exit 0
+[ -z "$ends_itself" ] || exit "$failed"
 # At the very end: this also ends the menu that has started this script.
 for number in $signs; do
     launchctl bootout "gui/$number/io.iogrid.statusbar" 2>/dev/null || true
 done
+exit "$failed"
