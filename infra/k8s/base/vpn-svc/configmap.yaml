@@ -25,6 +25,10 @@ data:
   VPN_NEW_IN_AN_HOUR: "10"
   # The direct way between a person's own devices and their own computer (docs/contracts/vpn-way-v1.md).
   VPN_DIRECT: "off"
+  # Where the keys are that sign the passes of customers' programs (docs/contracts/direct-v1.md). With it such a program
+  # finds its computer over the same line, also while VPN_DIRECT is off. Empty: none is let in. The value:
+  # http://program-gateway.iogrid.svc.cluster.local:8080/v1/direct/keys
+  VPN_WAY_PASS_KEYS: ""
   # Homes whose owners share their internet are places of the VPN for others (ADR 0033). Only together with VPN_DIRECT.
   VPN_HOMES: "off"
   # Whose computers may be such a home: ids of accounts with commas, or all for everybody's. Empty: nobody's. All others
