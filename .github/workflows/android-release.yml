@@ -4,15 +4,14 @@ name: android-release
 #
 # The keys are in the environment "android-app" of the repository, which only a tag android-v* reaches. One job sees them. It runs
 # nothing that somebody else wrote but GitHub's own actions, each by its commit, and the kit that is on GitHub's machine already.
-# Who signs stands in mobile/android/release/signer.txt, and no package with another certificate comes out. The tag
-# android-replace-<version> does the same with the next key, from "android-app-next" (docs/RUNBOOKS.md, section 14).
+# Who signs stands in mobile/android/release/signer.txt, and no package with another certificate comes out.
 #
 # The app itself is tested where all of ours is, before it is on main. A pull request that changes these steps makes the same packages
 # with keys of the moment (release/try.sh), and publishes nothing.
 
 on:
   push:
-    tags: ["android-v*", "android-replace-*"]
+    tags: ["android-v*"]
   pull_request:
     paths:
       - ".github/workflows/android-release.yml"
@@ -50,7 +49,7 @@ jobs:
           code=$(sed -n 's/^ *versionCode = \([0-9]*\)$/\1/p' "$build")
           test -n "$version"
           test -n "$code"
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "android-v$version" ] && [ "$GITHUB_REF_NAME" != "android-replace-$version" ]; then
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "android-v$version" ]; then
             echo "::error::the tag is $GITHUB_REF_NAME, but $build says $version"
             exit 1
           fi
@@ -124,7 +123,7 @@ jobs:
     needs: [version, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: ${{ startsWith(github.ref_name, 'android-replace-') && 'android-app-next' || 'android-app' }}
+    environment: android-app
     permissions:
       contents: read
     steps:

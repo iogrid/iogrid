@@ -11,11 +11,11 @@ other signing keys, and keeps them there in two places. Nobody sees their passwo
 | Key | What it signs | Where it lies |
 |---|---|---|
 | The app's | Every package that people get | There, and in the environment `android-app` of this repository, which only a tag `android-v*` reaches |
-| The next one | Nothing. It takes the place of the first one when that is lost or stolen ([RUNBOOKS, section 14](../../docs/RUNBOOKS.md#14-the-key-of-the-android-app)) | There, and in the environment `android-app-next`, which only a tag `android-replace-*` reaches |
-| The upload key | What we hand in at Google's store. Google can replace it | There, and in both environments |
+| The next one | Nothing. It takes the place of the first one when that is lost or stolen ([RUNBOOKS, section 14](../../docs/RUNBOOKS.md#14-the-key-of-the-android-app)) | There alone. A second copy outside that computer is still owed |
+| The upload key | What we hand in at Google's store. Google can replace it | There, and in the same environment |
 
-So that computer can be lost, or GitHub, and the updates go on. Whoever may push a tag into this repository can reach both environments:
-that has to stay a small circle.
+Whoever may push a tag into this repository can reach the environment: that has to stay a small circle. So the next key is never laid
+there before its day, or one stolen login would take both.
 
 `release/signer.txt` says who signs: the SHA-256 of the app's certificate, that of the next one, and the proof that the first key has
 named the next one. Nothing in it is a secret. `release/signer.sh` looks with Google's own tool whether it is whole, on the pull request

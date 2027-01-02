@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # publish.sh <version> <code> [folder]: puts the package, its checksum and its list where our page and the apps read them. Without a
-# folder it only says whether this version may go out. It needs gh with GH_TOKEN, GITHUB_REPOSITORY and GITHUB_REF_NAME, the tag.
+# folder it only says whether this version may go out. It needs gh with GH_TOKEN, and GITHUB_REPOSITORY.
 #
 # They go into the release of the tag, and into provider-latest, where https://releases.iogrid.org/latest/ leads to.
 set -euo pipefail
 shopt -s inherit_errexit
 version=$1 code=$2 folder=${3:-}
-tag=$GITHUB_REF_NAME latest=provider-latest repo=$GITHUB_REPOSITORY page=https://releases.iogrid.org/latest
+tag=android-v$version latest=provider-latest repo=$GITHUB_REPOSITORY page=https://releases.iogrid.org/latest
 package=iogrid-vpn.apk list=iogrid-vpn-android.json
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

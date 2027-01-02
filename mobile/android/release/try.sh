@@ -27,6 +27,10 @@ signing() {
   printf 'certificate %s\nproof %s\n' "$(sum next)" "$(base64 -w 0 "$work/proof")" >"$work/loose.txt"
   printf 'certificate %s\nnext %s\nproof %s\n' "$(sum first)" "$(sum next)" "$(head -c 900 "$work/proof" | base64 -w 0)" >"$work/cut.txt"
   printf 'certificate %s\nnext %s\nproof %s\n' "$(sum first)" "$(sum foreign)" "$(base64 -w 0 "$work/proof")" >"$work/other.txt"
+  # The key has changed, and a third one is named to come after it.
+  "$kit/apksigner" rotate --in "$work/proof" --out "$work/proof3" --old-signer --ks "$work/keys/next.p12" --ks-pass env:KEY_PASSWORD --new-signer --ks "$work/keys/foreign.p12" --ks-pass env:KEY_PASSWORD
+  printf 'certificate %s\nnext %s\nproof %s\n' "$(sum next)" "$(sum foreign)" "$(base64 -w 0 "$work/proof3")" >"$work/forgotten.txt"
+  { cat "$work/forgotten.txt"; echo "before $(sum first)"; } >"$work/three.txt"
   sign() { # <key> <signer.txt>
     rm -rf "$work/out"
     APP_KEY=$(base64 -w 0 "$work/keys/$1.p12") UPLOAD_KEY=$(base64 -w 0 "$work/keys/upload.p12") bash "$here/sign.sh" "$built" "$work/out" "$2" >"$work/said" 2>&1
@@ -52,6 +56,9 @@ signing() {
   [ "$("$kit/apksigner" lineage --in "$work/out/page/iogrid-vpn.apk" --print-certs | sed -n 's/.*certificate SHA-256 digest: //p')" = "$(sum first)"$'\n'"$(sum next)" ] || fail "the package does not prove whom it comes from"
   "$kit/apksigner" verify --min-sdk-version 29 --verbose --print-certs "$work/out/page/iogrid-vpn.apk" | grep -E "^Verified using v[123]|SHA-256 digest"
   ! sign first "$work/changed.txt" || fail "the stolen key signs on"; refused "the stolen key"
+  ! sign next "$work/forgotten.txt" || fail "the key before is forgotten, and no phone would take the package"; refused "the key before is forgotten"; says "does not name the key before"
+  sign next "$work/three.txt" || fail "with a third key named, the second one cannot sign"
+  [ "$("$kit/apksigner" lineage --in "$work/out/page/iogrid-vpn.apk" --print-certs | sed -n 's/.*certificate SHA-256 digest: //p')" = "$(sum first)"$'\n'"$(sum next)" ] || fail "with a third key named, the package does not prove whom it comes from"
   [ -z "$(ls -A "$work/temp")" ] || fail "something stays: $(ls "$work/temp")"
   echo "signing 0"
 }
@@ -101,7 +108,7 @@ EOF
   local files=$work/files latest=$HUB/provider-latest
   mkdir "$files"; echo else >"$latest/iogridd.json"; : >"$HUB/.drafts"
   put() { echo "package $2" >"$files/iogrid-vpn.apk"; (cd "$files" && sha256sum iogrid-vpn.apk >iogrid-vpn.apk.sha256); echo "{\"code\":$1,\"sdk\":29}" >"$files/iogrid-vpn-android.json"; }
-  publish() { GITHUB_REF_NAME=${tag:-android-v$1} bash "$here/publish.sh" "$@" >"$work/said" 2>&1; }
+  publish() { bash "$here/publish.sh" "$@" >"$work/said" 2>&1; }
   out() { (cd "$files" && for file in *; do cmp "$file" "$latest/$file" >>"$work/said" 2>&1 || exit 1; done) && [ -z "$(find "$latest" -name 'next-*')" ] && [ -s "$latest/iogridd.json" ]; }
 
   put 1 one; publish 1.0 1 || fail "nothing there, and it may not go out"
@@ -131,8 +138,6 @@ EOF
   ! publish 1.6 6 "$files" || fail "a list with this number is there"; [ -s "$HUB/.drafts" ] || fail "it clears away what a list may name"
   put 7 seven; echo "7 true android-v1.6 somebody" >"$HUB/.drafts"; ! publish 1.6 7 "$files" || fail "two releases for one tag"; says "somebody has made a draft"
   [ -s "$HUB/.drafts" ] || fail "the draft of somebody is gone"
-  tag=android-replace-1.6 publish 1.6 7 "$files" || fail "the tag of the next key does not go out"; out || fail "the version of the next key is not there"
-  cmp "$files/iogrid-vpn.apk" "$HUB/android-replace-1.6/iogrid-vpn.apk" || fail "the release of its tag is not there"
   echo "publishing 0"
 }
 

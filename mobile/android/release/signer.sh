@@ -21,4 +21,6 @@ said=$("$kit/apksigner" lineage --in "$proof" --print-certs 2>&1) || stop "the p
 line=$(sed -n 's/.*certificate SHA-256 digest: //p' <<<"$said")
 names=$(named before; named certificate; named next)
 [ "$(tail -n "$(wc -l <<<"$names")" <<<"$line")" = "$names" ] || stop "the proof in $signer is about ${line//$'\n'/, then }, and not about the keys it names"
+# After a change of the key the first one leads the proof. Without "before" sign.sh would leave the proof out, and no phone would take it.
+[ -n "$(named before)" ] || [ "$(head -n 1 <<<"$line")" = "$(named certificate)" ] || stop "$signer does not name the key before"
 echo "signer.txt is whole: ${names//$'\n'/, then }"
