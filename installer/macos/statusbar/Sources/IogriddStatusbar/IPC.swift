@@ -8,7 +8,8 @@
 //   answer   : any number of {"say":"<words>"}\n, then {"ok":true,"code":4}\n without a code
 //              for 0, or {"ok":false,"error":"<why>"}\n. That of `status` also has
 //              "machine":{"account":"al…@example.com","iphone":true,"android":false,"connection":false,
-//              "programs":false,"help":false,"help_others":false,
+//              "programs":false,"programs_of_others":false,"help":false,"help_others":false,
+//              "share_internet":false,"own_devices":false,
 //              "update":{"version":"0.1.8","words":"Version 0.1.8 is there. …","can":true}}
 //
 //   question : {"cmd":"question"}\n, and with what the person has pressed {"cmd":"question","yes":true}\n
@@ -53,9 +54,12 @@ enum IogriddIPC {
         var can: Bool
     }
 
-    /// What a Mac can do for others: the word of the service, and ours.
+    /// What a Mac can do for others: the word of the service, and ours. What is missing here stands nowhere in the menu,
+    /// and the menu does not say either that it has changed.
     static let services = [
         ("iphone", "iPhone"), ("android", "Android"), ("connection", "your internet connection"),
+        ("share_internet", "your internet for people at our VPN"),
+        ("own_devices", "the way home for your own devices"),
         ("programs", "voice and other AI"),
         ("programs_of_others", "programs of other people"), ("help", "help with signing in to Apple"),
         ("help_others", "help other people sign in to Apple"),

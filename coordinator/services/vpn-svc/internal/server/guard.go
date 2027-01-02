@@ -49,6 +49,8 @@ type Access struct {
 	OwnHome bool
 	// Kept says what is kept about one person. nil: there is no database, and nothing stays.
 	Kept http.HandlerFunc
+	// BadHosts is what no guest of a home reaches. nil: there is no such route.
+	BadHosts *BadHosts
 }
 
 // MountGuarded is Mount with access control in front; main uses only this one.
@@ -98,6 +100,9 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 		}
 		if access.UsedUp != nil {
 			MountUsedUp(r, access.UsedUp)
+		}
+		if access.BadHosts != nil {
+			MountBadHosts(r, access.BadHosts)
 		}
 		if access.Kept != nil {
 			r.Post(kept.Path, access.Kept)

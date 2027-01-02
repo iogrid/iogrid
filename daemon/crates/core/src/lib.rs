@@ -21,12 +21,15 @@
 #[cfg(any(target_os = "linux", windows))]
 pub mod answer;
 mod awake;
+mod bad_hosts;
 pub mod capability_report;
 pub mod connect;
 #[cfg(target_os = "linux")]
 pub mod container;
 #[cfg(unix)]
 pub mod control;
+#[cfg(unix)]
+mod does;
 pub mod host;
 pub mod ios_image;
 #[cfg(unix)]
@@ -149,7 +152,7 @@ pub struct DaemonConfig {
     pub idle_only: bool,
     /// Heartbeat cadence (seconds).
     pub heartbeat_secs: u64,
-    /// Anti-abuse filter refresh cadence (seconds).
+    /// How often the lists of bad hosts are asked for while the owner shares (seconds).
     pub filter_refresh_secs: u64,
     /// How this Mac builds iOS apps for others: `off`, `tart` or `native`.
     #[serde(default)]
@@ -917,6 +920,11 @@ impl Supervisor {
             let program = self.program.clone();
             self.bridge.free = Some(Arc::new(move || program.make_free()));
         }
+        // On a Mac the control socket says it.
+        #[cfg(target_os = "linux")]
+        {
+            self.bridge.does = Some(does::whenever_asked(&self.config.state_dir));
+        }
         #[cfg(any(target_os = "linux", windows))]
         match answer::Door::open(&self.config.state_dir) {
             Ok(door) => {
@@ -1052,20 +1060,6 @@ impl Supervisor {
             tracing::info!("heartbeat pump using MemSink (no paired identity yet)");
         }
 
-        // Anti-abuse refresher — coordinator-backed source. Without a paired
-        // identity it will simply re-emit empty bundles until pairing
-        // completes; that's the desired fail-closed default.
-        let ruleset_source = Arc::new(iogrid_transport::ruleset::CoordinatorRulesetSource::new());
-        let h_aa = iogrid_anti_abuse::spawn_refresher(
-            self.filter.as_ref().clone(),
-            ruleset_source,
-            Duration::from_secs(self.config.filter_refresh_secs),
-        );
-        tasks.spawn(async move {
-            h_aa.await.map_err(anyhow::Error::from)?;
-            Ok(())
-        });
-
         // Customers only come once this daemon is paired, so only then does it
         // have to know its outside address.
         let guard = self.guard.clone();
@@ -1081,6 +1075,7 @@ impl Supervisor {
             &self.config.state_dir,
             guard.clone(),
             Arc::new(sharing::System),
+            self.filter.clone(),
             move || why_paused(&pauses).is_some(),
         ));
         let shares = self.config.share_connection;
@@ -1250,6 +1245,11 @@ impl Supervisor {
                 let (keeps, view) = (sharing.clone(), self.bridge.view.clone());
                 tasks.spawn(async move {
                     keeps.keep(move |words| view.lock().sharing = words).await;
+                    Ok(())
+                });
+                let lists = bad_hosts::keep(self.config.clone(), self.filter.clone());
+                tasks.spawn(async move {
+                    lists.await;
                     Ok(())
                 });
                 let direct = the_line::direct_way(
@@ -1861,6 +1861,38 @@ mod tests {
             .contains("you have paused"));
         again.scheduler().set_manual_pause(false);
         assert_eq!(why_paused(start().scheduler()), None);
+    }
+
+    // The sign beside the clock runs in the account of the person, and the program often in one of its own.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn everybody_on_this_computer_may_read_what_it_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let bridge = BridgeState {
+            does: Some(does::whenever_asked(dir.path())),
+            ..BridgeState::default()
+        };
+        bridge.set_bearer_token(Some("only for the owner".into()));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/does", listener.local_addr().unwrap());
+        tokio::spawn(iogrid_ui_bridge::serve(listener, bridge));
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let ask = || async {
+            let answer = http.get(&url).send().await.unwrap();
+            answer.json::<serde_json::Value>().await.unwrap()
+        };
+        let nothing = ask().await;
+        assert!(nothing
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|it| *it == serde_json::json!(false)));
+        // It looks each time.
+        std::fs::write(dir.path().join("share-internet-yes"), "router").unwrap();
+        assert_eq!(ask().await["share_internet"], true);
+        // A page of the internet that has given its name this address reads nothing.
+        let other = http.get(&url).header("host", "example.com:7777");
+        assert_eq!(other.send().await.unwrap().status(), 404);
     }
 
     // The service of a Mac is asked through its socket, which knows who asks.

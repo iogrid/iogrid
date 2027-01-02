@@ -5,8 +5,9 @@
 //! network in which it was said, and it counts there alone. Our server can say no and never yes. The owner's limits are
 //! in another file, so that no change of them can bring a yes back that somebody has taken away at the same moment.
 //!
-//! [`Sharing`] looks at all of that, and at the charger, the network and the month, once a second. What it finds out it
-//! gives to the guard and to the direct way, which end everything of guests at once.
+//! [`Sharing`] looks at all of that, and at the charger, the network, the month and the lists of bad hosts
+//! (`bad_hosts.rs`), once a second. What it finds out it gives to the guard and to the direct way, which end everything
+//! of guests at once.
 
 mod at_home;
 mod counts;
@@ -17,6 +18,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::Utc;
+use iogrid_anti_abuse::InMemoryFilter;
 use iogrid_home_vpn::{Brings, Guests, Open, Status};
 use iogrid_routing::EgressGuard;
 use iogrid_transport::identity::write_private;
@@ -24,12 +26,19 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
+use crate::bad_hosts;
+
 pub use at_home::{Here, Network, Senses, System};
 pub(crate) use counts::Counts;
 
 /// The yes: the router of the network in which it was said.
-const YES: &str = "share-my-internet";
-const LIMITS: &str = "share-my-internet-limits.json";
+const YES: &str = "share-internet-yes";
+const LIMITS: &str = "share-internet-limits.json";
+/// The same two until 0.1.24. There a link could write them, with nobody reading what they mean or pressing anything, so
+/// they say nothing about what the owner wants.
+const BEFORE: [&str; 2] = ["share-my-internet", "share-my-internet-limits.json"];
+/// There was such a yes, and its owner has not chosen anew. He reads that until he does.
+const ASKS_AGAIN: &str = "share-internet-asks-again";
 const MONTH: &str = "share-my-internet-month.json";
 
 const EVERY: Duration = Duration::from_secs(1);
@@ -111,7 +120,8 @@ impl Limits {
     }
 }
 
-/// What the owner changes, in the page on this computer or in its command line.
+/// What the owner changes, in the page on this computer or in its command line. Whoever hands it in has shown them
+/// [`means`] before a [`Wish::is_a_yes`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Wish {
     /// Yes or no.
@@ -135,6 +145,13 @@ impl Wish {
         }
     }
 
+    /// Whether more happens than what the owner has read and said yes to.
+    pub fn is_a_yes(&self, state_dir: &Path) -> bool {
+        let (was, new) = (Limits::read(state_dir), self.limits(state_dir));
+        let more = new.mbits > was.mbits || new.month_gb > was.month_gb || new.guests > was.guests;
+        self.share.unwrap_or_else(|| more && chosen(state_dir))
+    }
+
     /// Does it: a no before all else, and the limits before a yes, because it is a yes to those. Can take a second.
     pub fn does(&self, state_dir: &Path, senses: &dyn Senses) -> Result<(), String> {
         if self.share == Some(false) {
@@ -147,6 +164,7 @@ impl Wish {
         if self.share == Some(true) {
             yes(state_dir, senses)?;
         }
+        answered(state_dir);
         Ok(())
     }
 }
@@ -192,6 +210,15 @@ pub fn chosen(state_dir: &Path) -> bool {
     home(state_dir).is_some()
 }
 
+/// Whether it was on until 0.1.24, and its owner has chosen nothing since then.
+pub(crate) fn asks_again(state_dir: &Path) -> bool {
+    !chosen(state_dir) && state_dir.join(ASKS_AGAIN).exists()
+}
+
+fn answered(state_dir: &Path) {
+    let _ = std::fs::remove_file(state_dir.join(ASKS_AGAIN));
+}
+
 /// The router of the network in which the owner has said yes. What cannot be read is no yes.
 fn home(state_dir: &Path) -> Option<String> {
     let said = std::fs::read_to_string(state_dir.join(YES)).ok()?;
@@ -212,6 +239,11 @@ pub(crate) fn yes(state_dir: &Path, senses: &dyn Senses) -> Result<(), String> {
              when it is there"
                 .into(),
         ),
+        Network::Unknown if at_home::in_a_container() => Err(
+            "In a container ioGrid cannot tell your home from another place, so it does not share your internet from \
+             there. For that, install it on the computer itself"
+                .into(),
+        ),
         Network::Unknown => Err(
             "ioGrid does not recognise the router of this network, so it could not tell your home from another place. If a \
              VPN of somebody else is on, switch it off and say yes again"
@@ -222,6 +254,7 @@ pub(crate) fn yes(state_dir: &Path, senses: &dyn Senses) -> Result<(), String> {
 
 /// The owner says no, here or anywhere, or this computer gets another owner.
 pub(crate) fn no(state_dir: &Path) -> std::io::Result<()> {
+    answered(state_dir);
     match std::fs::remove_file(state_dir.join(YES)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -236,6 +269,7 @@ enum Waits {
     Battery,
     Elsewhere,
     MonthIsUsed,
+    Lists,
 }
 
 impl Waits {
@@ -247,6 +281,7 @@ impl Waits {
             Self::Battery => "battery",
             Self::Elsewhere => "elsewhere",
             Self::MonthIsUsed => "month",
+            Self::Lists => "lists",
         }
     }
 
@@ -259,6 +294,9 @@ impl Waits {
                 "this computer is not in the network in which you have switched it on"
             }
             Self::MonthIsUsed => "what you allow for a month is used up",
+            // No more than that: a name on them is refused when the home is asked for it, and who asks encrypted, like
+            // our iPhone app, does not ask the home.
+            Self::Lists => "ioGrid's lists of dangerous sites are not there yet or too old",
         }
     }
 }
@@ -326,6 +364,7 @@ pub(crate) struct Sharing {
     state_dir: PathBuf,
     guard: Arc<EgressGuard>,
     senses: Arc<dyn Senses>,
+    lists: Arc<InMemoryFilter>,
     paused: Box<dyn Fn() -> bool + Send + Sync>,
     opens: watch::Sender<Open>,
     known: Mutex<Known>,
@@ -336,12 +375,25 @@ impl Sharing {
         state_dir: &Path,
         guard: Arc<EgressGuard>,
         senses: Arc<dyn Senses>,
+        lists: Arc<InMemoryFilter>,
         paused: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
+        if state_dir.join(BEFORE[0]).exists() {
+            // Before the old one goes, so that it is not lost when this program ends in between.
+            if let Err(error) = write_private(&state_dir.join(ASKS_AGAIN), b"") {
+                tracing::warn!(%error, "the owner does not read that sharing asks once more");
+            }
+        }
+        for file in BEFORE {
+            if std::fs::remove_file(state_dir.join(file)).is_ok() {
+                tracing::info!(file, "what was chosen here before 0.1.25 counts no more");
+            }
+        }
         Self {
             state_dir: state_dir.into(),
             guard,
             senses,
+            lists,
             paused: Box::new(paused),
             opens: watch::Sender::default(),
             known: Mutex::new(Known {
@@ -441,6 +493,7 @@ impl Sharing {
                 _ if known.month.bytes >= u64::from(limits.month_gb) * GB => {
                     State::Waits(Waits::MonthIsUsed)
                 }
+                _ if !bad_hosts::are_current(&self.lists) => State::Waits(Waits::Lists),
                 _ => State::On(Guests {
                     most: limits.guests as usize,
                     rate: u64::from(limits.mbits) * 1_000_000 / 8,
@@ -515,7 +568,7 @@ impl Sharing {
         self.look();
     }
 
-    /// What the owner reads. Empty without the yes.
+    /// What the owner reads. Empty without the yes, but for the one that counts no more.
     fn words(&self) -> String {
         let known = self.known.lock();
         let limits = Limits::read(&self.state_dir);
@@ -523,6 +576,11 @@ impl Sharing {
         let used = (known.month.bytes as f64 / GB as f64 * 10.0).ceil() / 10.0;
         let month = format!("{used} of {} GB used this month", limits.month_gb);
         match known.state {
+            State::Off if asks_again(&self.state_dir) => {
+                "off. It was on before the last update. Now you read first what it means, so it asks you once more: \
+                 iogridd configure --share-my-internet yes, or no"
+                    .into()
+            }
             State::Off => String::new(),
             State::Waits(why) => format!("waits, {} ({month})", why.words()),
             State::On(_) => match known.brings {
@@ -541,4 +599,4 @@ impl Sharing {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

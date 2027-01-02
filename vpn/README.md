@@ -198,7 +198,7 @@ The package brings `iogrid-vpn-app` ([`app/`](./app), [`cmd/iogrid-vpn-app`](./c
 
 | | |
 |---|---|
-| The sign beside the clock | over D-Bus (`org.kde.StatusNotifierItem`, and `com.canonical.dbusmenu` for its menu): KDE, Xfce, Cinnamon, MATE, LXQt, the bars of Sway, and GNOME with the extension AppIndicator, which Ubuntu has. Its menu switches the VPN on and off and has the last five places, so all of it goes without a window |
+| The sign beside the clock | over D-Bus (`org.kde.StatusNotifierItem`, and `com.canonical.dbusmenu` for its menu): KDE, Xfce, Cinnamon, MATE, LXQt, the bars of Sway, and GNOME with the extension AppIndicator, which Ubuntu has. Its menu switches the VPN on and off and has the last five places, so all of it goes without a window. Where ioGrid's own program runs too, the menu says what this computer does for others, and a note comes when that has changed ([`app/others_linux.go`](./app/others_linux.go)) |
 | Plain GNOME, as on Fedora and Debian | shows no such sign. There "ioGrid VPN" in the list of programs opens the panel, and everything is in it. When a bar comes later, the sign does too |
 | When it starts | at the sign-in, by `/etc/xdg/autostart/iogrid-vpn.desktop`, with the sign alone (`--sign`). The settings of the desktop can switch that off for one person. It runs once for each person: a second start opens the panel of the first |
 | The panel | a window of its own in Chrome, Chromium, Edge, Brave and Vivaldi, when one of them is the person's browser. In Firefox and others it is a tab |

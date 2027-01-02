@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use iogrid_anti_abuse::Filter;
-use iogrid_home_vpn::{ForGuests, Open, Status};
+use iogrid_home_vpn::{for_guests, Open, Status};
 use iogrid_line::{own_devices, Helps, Share};
 use iogrid_routing::peer_binder;
 use iogrid_routing::EgressGuard;
@@ -86,7 +86,7 @@ pub(crate) async fn direct_way(
             key,
             version: env!("CARGO_PKG_VERSION").into(),
             outside: guard.clone(),
-            outside_for_guests: Arc::new(ForGuests { guard, lists }),
+            outside_for_guests: for_guests(guard, lists),
             stop: Arc::new(move || stops.stop()),
             clock: iogrid_home_vpn::Clock::default(),
         },
@@ -169,7 +169,7 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
-    use crate::sharing::{self, Here, Network, Senses};
+    use crate::sharing::{self, tests::AtHome};
 
     /// A service that has neither way: it says so, and which address was asked for.
     async fn service() -> (String, mpsc::UnboundedReceiver<String>) {
@@ -196,20 +196,6 @@ mod tests {
         (url, asked)
     }
 
-    struct AtHome;
-
-    impl Senses for AtHome {
-        fn address(&self) -> Option<std::net::IpAddr> {
-            Some(std::net::Ipv4Addr::LOCALHOST.into())
-        }
-
-        fn look(&self) -> Here {
-            let network = Network::Router("a4:2b:b0:01:02:03".into());
-            let battery = false;
-            Here { network, battery }
-        }
-    }
-
     /// A paired computer with both ways, and what it is asked for.
     async fn computer(
         dir: &std::path::Path,
@@ -231,18 +217,14 @@ mod tests {
         let guard = Arc::new(EgressGuard::new(&config.coordinator_url, None));
         let scheduler = SchedulerHandle::new(config.scheduler());
         let (_share, keeps) = of_this_computer(&config, guard.clone(), scheduler, None);
-        let lists = iogrid_anti_abuse::InMemoryFilter::new();
-        let sharing = Sharing::new(dir, guard.clone(), Arc::new(AtHome), || false);
+        let lists = Arc::new(sharing::tests::lists(Duration::ZERO));
+        let senses = Arc::new(AtHome);
+        let sharing = Sharing::new(dir, guard.clone(), senses, lists.clone(), || false);
         let sharing = Arc::new(sharing);
         let mut all = JoinSet::new();
         all.spawn(keeps);
         all.spawn(sharing.clone().keep(|_| {}));
-        all.spawn(direct_way(
-            config,
-            guard.clone(),
-            Arc::new(lists),
-            sharing.clone(),
-        ));
+        all.spawn(direct_way(config, guard.clone(), lists, sharing.clone()));
         (guard, sharing, all, asked)
     }
 

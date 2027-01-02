@@ -118,7 +118,7 @@ Scraping or accessing banking, brokerage, or other financial-services domains (i
 
 ### 4.2 Phishing and fraud-list domains
 
-Destinations on PhishTank, OpenPhish, Google Safe Browsing, or other phishing-list services are blocked by default. A Customer with legitimate research purposes (e.g., a security-research firm, a phishing-defense vendor) may request the block be lifted for specific destinations, subject to manual review by *[COUNSEL: insert review contact, e.g., trust@iogrid.org]*.
+Destinations on PhishTank, Destroylist, Google Safe Browsing, or other phishing-list services are blocked by default. A Customer with legitimate research purposes (e.g., a security-research firm, a phishing-defense vendor) may request the block be lifted for specific destinations, subject to manual review by *[COUNSEL: insert review contact, e.g., trust@iogrid.org]*.
 
 ### 4.3 Adult content
 

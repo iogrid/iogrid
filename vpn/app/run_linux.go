@@ -63,6 +63,7 @@ func Run(onlySign bool) error {
 	}
 	go a.watchCards(ctx.Done())
 	go a.run(ctx)
+	go a.watchOthers(ctx)
 	minute := time.NewTicker(time.Minute)
 	defer minute.Stop()
 	for {
@@ -101,7 +102,7 @@ func (a *agent) begin(bus *dbus.Conn, onlySign bool) (isFirst bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	t.opened, t.looks, t.changed = func() { _ = a.open("") }, a.look, a.look
+	t.opened, t.looks, t.changed = func() { _ = a.open("") }, a.opens, a.look
 	a.tray = t
 	a.tell = func(title, words string) {
 		const notes = "org.freedesktop.Notifications"

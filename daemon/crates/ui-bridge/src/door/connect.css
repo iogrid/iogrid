@@ -23,13 +23,35 @@ h1 {
   font-size: 1.6rem;
 }
 
-a {
+li {
+  margin-bottom: 0.6rem;
+}
+
+a,
+button {
   display: inline-block;
   padding: 0.6rem 1.2rem;
+  border: 2px solid #0866ff;
   border-radius: 0.5rem;
   background: #0866ff;
   color: #fff;
+  font: inherit;
   text-decoration: none;
+}
+
+button {
+  margin: 0 0.4rem 0.6rem 0;
+  cursor: pointer;
+}
+
+#no {
+  background: transparent;
+  color: inherit;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 a[hidden] {

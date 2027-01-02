@@ -112,7 +112,7 @@ Key sub-processor categories:
 - **Payments:** Stripe (cash payouts and Customer billing); MoonPay (token off-ramp);
 - **KYC / AML:** Sumsub or Persona;
 - **Hosting:** Hetzner, AWS;
-- **Anti-abuse:** NCMEC, PhishTank, OpenPhish, Google Safe Browsing;
+- **Anti-abuse:** NCMEC, PhishTank, Google Safe Browsing;
 - **Token infrastructure:** Solana RPC providers, the Solana network itself (public blockchain);
 - **DDoS / CDN:** Cloudflare;
 - **Observability:** *[COUNSEL: confirm vendor — likely Datadog or Sentry]*.
