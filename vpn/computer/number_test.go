@@ -133,8 +133,8 @@ func TestNobodyKnowsYetWhatIsPaid(t *testing.T) {
 	w, _ := oldWorld(t, true)
 	w.ours.status, w.ours.says = 502, "<html>"
 	w.start(t)
-	s, _ := w.line(t, `{"do":"off"}`)
-	if s, _ = w.line(t, `{"do":"status"}`); s.State != Off || s.Reason != "" {
+	w.line(t, `{"do":"off"}`)
+	if s := w.until(t, Off, "de-frankfurt", 5*time.Second); s.Reason != "" {
 		t.Errorf("%+v", s)
 	}
 	w.on(t, "")

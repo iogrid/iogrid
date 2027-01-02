@@ -70,6 +70,17 @@ func accountWorld(t *testing.T) *world {
 	return w
 }
 
+// AccountWorld is for the test of the panel, which cannot be in this package: a computer with Windows or Linux on which
+// nobody has signed in yet. knows tells its server of a key.
+func AccountWorld(t *testing.T) (c Client, knows func(key, customer, left string)) {
+	w := accountWorld(t)
+	return w.client, func(key, customer, left string) {
+		w.ours.mu.Lock()
+		defer w.ours.mu.Unlock()
+		w.people[key] = &person{customer: customer, left: left}
+	}
+}
+
 // line says one line to the service, and reads the status.
 func (w *world) line(t *testing.T, line string) (s Status, answer string) {
 	t.Helper()

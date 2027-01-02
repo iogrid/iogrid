@@ -66,6 +66,7 @@ func newAgent(c Computer, memory string) *agent {
 		show: func(string) error { return nil }, tell: func(_, words string) { log.Print(words) }}
 	page := c
 	page.Ask = func(ctx context.Context, line []byte) ([]byte, error) {
+		a.settle(ctx, line)
 		n := a.number()
 		answer, err := c.Ask(ctx, line)
 		if s := statusIn(answer); err == nil && s != nil {
@@ -202,6 +203,7 @@ func (a *agent) take(n int, s *computer.Status, why computer.Problem) {
 	if s == nil && a.status != nil || a.heard == 0 {
 		a.silent = time.Now()
 	}
+	wasOn := a.status != nil && a.status.State == computer.On
 	a.heard, a.status, a.why = n, s, why
 	isGoing := s != nil && s.State == computer.Connecting
 	if s != nil || why == computer.NotAllowed { // whoever answers so has somebody else at the screen
@@ -217,10 +219,34 @@ func (a *agent) take(n int, s *computer.Status, why computer.Problem) {
 			said = words(s.Reason)
 		}
 	}
+	if wasOn && s != nil && s.State == computer.Failed && slices.Contains(ofAccount, s.Reason) {
+		said = words(s.Reason) // nobody has touched the switch, and perhaps no window is open
+	}
 	a.mu.Unlock()
+	if s != nil && a.c.Account != nil {
+		a.c.Account.Follow(*s)
+	}
 	a.draw()
 	if said != "" {
 		a.tell(title, said)
+	}
+}
+
+// ofAccount is why the VPN ends by itself when nothing is wrong with the computer.
+var ofAccount = []computer.Problem{computer.BalanceEmpty, computer.SignedOut, computer.AccountFrozen, computer.MonthEnded}
+
+// settle gets a key for whoever is signed in, before the VPN goes on and has none. Why it fails is in the state of the
+// account, and the service says that it has no key.
+func (a *agent) settle(ctx context.Context, line []byte) {
+	var o struct{ Do string }
+	if a.c.Account == nil || json.Unmarshal(line, &o) != nil || o.Do != "on" {
+		return
+	}
+	a.mu.Lock()
+	isMissing := a.status == nil || !a.status.SignedIn && a.status.PaidUntil == ""
+	a.mu.Unlock()
+	if isMissing {
+		_ = a.c.Account.Settle(ctx)
 	}
 }
 
@@ -230,6 +256,7 @@ func (a *agent) order(what, place string) {
 		Do    string `json:"do"`
 		Place string `json:"place,omitempty"`
 	}{what, place})
+	a.settle(context.Background(), line)
 	n := a.number()
 	a.mu.Lock()
 	a.waiting = n
@@ -285,7 +312,7 @@ func (a *agent) menu() []entry {
 	if why == Silent && time.Since(a.silent) < soon {
 		why = ""
 	}
-	isOn := a.isOn && s != nil
+	isOn, hasToSignIn := a.isOn && s != nil, a.c.hasToSignIn(s)
 	all := []entry{{id: "state", words: headline(s, why)}}
 	if why != "" && s != nil {
 		first, _, _ := strings.Cut(words(why), ". ")
@@ -297,6 +324,8 @@ func (a *agent) menu() []entry {
 	switch {
 	case isOn:
 		all = append(all, entry{id: "off", words: "Switch off", do: func() { a.order("off", "") }})
+	case hasToSignIn:
+		all = append(all, entry{id: "on", words: "Sign in", do: func() { _ = a.open("") }})
 	case s != nil:
 		all = append(all, entry{id: "on", words: "Switch on", do: func() { a.order("on", "") }})
 	default:
@@ -305,7 +334,9 @@ func (a *agent) menu() []entry {
 	all = append(all, entry{id: "line 1"})
 	for _, p := range a.last {
 		e := entry{id: "place " + p, words: computer.Name(p), isPlace: true, isMarked: isOn && s.Place == p}
-		if s != nil {
+		if hasToSignIn {
+			e.do = func() { _ = a.open("") }
+		} else if s != nil {
 			e.do = func() { a.order("on", p) }
 		}
 		all = append(all, e)

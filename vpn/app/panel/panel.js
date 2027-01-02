@@ -9,9 +9,7 @@ import { flag, placeOf, search, suggested } from './places.js'
 const troubles = {
   nobody_there: ['Nobody is there right now', 'The computer in this place is switched off. Pick another one.'],
   no_answer: ['This place does not answer', 'Pick another place, or try once more.'],
-  share_used: ['Your free 2 GB are used up', 'They begin anew on the first of the month.'],
   stopped: ['We have stopped your VPN', 'Questions? Write to support@iogrid.org.'],
-  network_stopped: ['No new free share is open from this network', 'A paid month works here. Or try from another network.'],
   many_new: ['Many are joining right now', 'Try again in a few minutes, or from another network.'],
   offline: ['You are offline', 'Look at your network, then try again.'],
   service_down: ['ioGrid does not answer', 'Try again in a minute.'],
@@ -20,16 +18,17 @@ const troubles = {
   other_person: ['Another person sat down at this computer', 'So the VPN has gone off. Switch it on if you want it.'],
   interrupted: ['The VPN has stopped by itself', 'You are on your own connection now. Switch it on again.'],
   not_allowed: ['Somebody else sits at this computer', 'Only the person at the screen can switch the VPN.'],
-  no_month: ['No paid month has this code', 'Please look at it again.'],
-  month_over: ['The paid month is over', 'The next one counts here too, once it is paid. If it has a new code, enter that one.'],
-  month_full: ['Five devices use this month', 'Take one of them off, then this computer can use it.'],
-  month_worn_out: ['This month takes no more devices', 'Ten different ones have used it. The next month takes new ones.'],
-  taken_off: ['This computer was taken off the month', 'To bring it back, enter the code again.'],
+  // About the account. The first one stands in large letters.
+  balance_empty: ['Your GRID is used up', ''],
+  account_frozen: ['We have stopped your account', 'Questions? Write to support@iogrid.org.'],
+  signed_out: ['This computer was signed out', ''],
+  month_ended: ['Your paid month is over', ''],
   // Two of ours: the service does not answer, and the program that has shown this page does not either.
   silent: ['The VPN does not run', 'It starts again by itself. If it stays so, restart the computer.'],
   gone: ['Open “ioGrid VPN” again', 'It is in the list of your programs. The VPN stays as it is.'],
 }
-const troubleOf = (code) => code ? troubles[code] ?? ['That did not work', 'Try once more. If it stays so, restart the computer.'] : null
+/** Our server says some things in a sentence of its own. */
+const troubleOf = (code) => !code ? null : code.includes(' ') ? [code, ''] : troubles[code] ?? ['That did not work', 'Try once more. If it stays so, restart the computer.']
 
 const vpn = {
   status: null, // the last answer. null: none yet, a refusal, or the service does not run
@@ -41,7 +40,10 @@ const vpn = {
   refused: '', // of the last order or the last look, besides what the status says itself
   placesRefused: '',
   isClosed: false, // the printers and disks here, while the VPN is on. undefined: here they never are
-  month: { isAsking: false, refused: '', full: [] },
+  account: null, // who is signed in, and how far somebody is who signs in (account.go). null: not known yet
+  isSigning: false, // an address or a code is under way
+  isOut: false, // the service has no key for anybody
+  wanted: null, // the place that somebody has picked before the sign-in
 }
 
 // MARK: asking
@@ -62,7 +64,7 @@ async function call(path, order) {
   let body = order && JSON.stringify(order)
   try {
     // A browser sends an order again by itself when the connection breaks, to whoever has the port by then.
-    if (order?.code && seal) {
+    if ((order?.code || order?.email) && seal) {
       const iv = crypto.getRandomValues(new Uint8Array(12))
       body = new Blob([iv, await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await seal, bytes(body))])
     }
@@ -86,11 +88,7 @@ async function call(path, order) {
 }
 
 /** One line to the service. "lost": our program has not answered. */
-async function ask(order) {
-  // The code is worth a month. It goes only where the right answer has come from this very moment.
-  if (order.code && !await call('ask', { do: 'status' })) return { error: 'lost' }
-  return await call('ask', order) ?? { error: 'lost' }
-}
+const ask = async (order) => await call('ask', order) ?? { error: 'lost' }
 
 /** For what may be said twice. When the network changes, as it does here, a browser breaks off what it has just begun. */
 async function askOn(order) {
@@ -110,7 +108,7 @@ function end() {
   clearTimeout(next)
   round++
   Object.assign(vpn, { hasEnded: true, status: null, refused: 'gone', isAsking: false })
-  $('code').value = ''
+  $('email').value = $('digits').value = ''
   if ($('home').hidden) open('home')
   show()
 }
@@ -125,10 +123,12 @@ async function look(order) {
   if (order) show()
   let answer = order && await ask(order)
   if (!answer || answer.error === 'lost') answer = await askOn({ do: 'status' })
+  await who()
   if (mine !== round) return // somebody has given an order since
   vpn.isAsking = false
   take(answer)
   show()
+  lookAtBalance()
   lookBeside()
   if (!document.hidden) next = setTimeout(look, 1000 * (vpn.status?.state === 'connecting' ? 0.5 : vpn.status ? 1.5 : 2))
 }
@@ -139,6 +139,7 @@ function take(answer) {
     vpn.status = answer.state ? answer : null
     vpn.heard = Date.now()
     vpn.refused = answer.state ? '' : 'broken'
+    vpn.isOut = answer.signed_in === false && !answer.paid_until
     return
   }
   // What was true before may be over, and nobody reads "on" who is not told so.
@@ -163,7 +164,83 @@ async function lookBeside() {
   show()
 }
 
-const go = (place = now()) => look(place ? { do: 'on', place: place.id } : { do: 'on' })
+// MARK: signing in
+
+/** Nobody is signed in here. It stays so while the service starts again, and nobody loses what he has typed. */
+const hasToSignIn = () => vpn.isOut && !vpn.refused && !vpn.hasEnded && !!vpn.account?.step && vpn.account.step !== 'in'
+
+let turn = 0
+
+/** How it is with the account, also after an order. An answer that an order has overtaken is an old one. */
+async function who(order) {
+  const mine = order ? ++turn : turn
+  const at = await call('account', order)
+  if (!at || mine !== turn) return at
+  if (order) turn++
+  vpn.account = at
+  return at
+}
+
+async function sign(order) {
+  if (vpn.isSigning) return
+  vpn.isSigning = true
+  show()
+  // The address and the code go only where the right answer has come from this very moment.
+  const at = await call('account') && await who(order)
+  vpn.isSigning = false
+  if (!at && vpn.account) vpn.account = { ...vpn.account, wrong: 'That did not work. Try again in a minute.' }
+  show()
+  look()
+  return vpn.account
+}
+
+async function sendCode(email) {
+  if (!email.trim() || vpn.isSigning) return
+  const at = await sign({ do: 'code', email: email.trim() })
+  return !at?.wrong
+}
+
+async function useCode() {
+  const code = digits()
+  if (code.length < 6 || vpn.isSigning) return
+  await sign({ do: 'use', code })
+  $('digits').value = ''
+  show()
+}
+
+async function sendAgain() {
+  if ($('again').getAttribute('aria-disabled') === 'true' || !await sendCode(vpn.account.email)) return
+  isSent = true
+  show()
+  setTimeout(() => { isSent = false; show() }, 20000)
+}
+let isSent = false
+
+const digits = () => $('digits').value.replace(/[^0-9]/g, '').slice(0, 6)
+
+/** The service says it while the VPN is on. At other times our server is asked, and often only until the first GRID is there. */
+let balanceAt = 0
+async function lookAtBalance() {
+  const a = vpn.account
+  if (a?.step !== 'in' || vpn.isSigning || Date.now() - balanceAt < (a.gift_waiting || !a.available ? 30e3 : 600e3)) return
+  balanceAt = Date.now()
+  if (await who({ do: 'look' })) show()
+}
+
+/** "1600000000" is "1.6": thousand-millionths of a GRID. Rounded down, so that nobody reads more than there is. */
+const gridText = (amount) => amount ? String(Math.floor(Math.max(0, +amount) / 1e7) / 100) : ''
+
+function go(place = now()) {
+  vpn.wanted = null
+  return look(place ? { do: 'on', place: place.id } : { do: 'on' })
+}
+
+/** A click on a light of the globe, or on a place in the list. */
+function goOrKeep(place) {
+  if (!hasToSignIn()) return go(place)
+  vpn.wanted = place
+  show()
+}
 
 async function findPlaces() {
   const answer = await askOn({ do: 'places' })
@@ -176,45 +253,21 @@ async function findPlaces() {
   list()
 }
 
-/** Not in the line of the switch: our server may take long, and the person may want the VPN off. */
-async function askMonth(...orders) {
-  if (vpn.month.isAsking) return
-  vpn.month.isAsking = true
-  show()
-  let answer = {}
-  for (const order of orders) {
-    answer = await askOn(order)
-    if (answer.error) break
-  }
-  vpn.month = { isAsking: false, refused: answer.error ?? '', full: answer.devices?.length ? answer.devices : [] }
-  if (!answer.error) take(answer)
-  show()
-  look()
-}
-
-/** Use the month that has the code in the field. With a device that one goes off it first. */
-function enter(device) {
-  // The service takes a line of 256 bytes, and no code is longer than this.
-  const code = $('code').value.replace(/[^\x20-\x7e]|["\\]/g, '').trim().slice(0, 48)
-  if (!code && !device) return
-  const orders = [code ? { do: 'month', code } : { do: 'month' }]
-  if (device) orders.unshift({ do: 'month-off', device })
-  askMonth(...orders)
-}
-
 // MARK: showing
 
 /** The last answer, while it is one of now. Whoever reads "Protected" relies on it. */
 const fresh = () => Math.abs(Date.now() - vpn.heard) < 5000 ? vpn.status : null
 
 /** The place of the service, or for somebody who has not chosen yet the one that it would take. */
-const now = () => vpn.status?.place ? placeOf(vpn.status.place) : suggested(vpn.places, vpn.here)
+const now = () => vpn.wanted ?? (vpn.status?.place ? placeOf(vpn.status.place) : suggested(vpn.places, vpn.here))
 
 /** Connecting, and until then this computer is on its own connection for longer than a moment. */
 const isBare = (s) => s.state === 'connecting' && !s.since && !!s.reason
 
 function words(s, place) {
   const own = 'This computer is on its own connection'
+  if (hasToSignIn()) return vpn.account.step === 'code' ? ['Enter the code', vpn.account.email] : ['Sign in', '']
+  if (s?.reason === 'balance_empty') return [troubles.balance_empty[0], own]
   switch (s?.state) {
     case undefined: return [vpn.hasEnded ? 'This page has ended' : vpn.refused ? 'The VPN is off' : 'One moment', '\u00a0']
     case 'on': return [`You are in ${place.name}`, '']
@@ -224,34 +277,6 @@ function words(s, place) {
       return [place ? `Going to ${place.name}` : 'One moment', s.since ? 'Until then nothing leaves your computer' : 'One moment']
   }
   return ['Where to?', 'Click a light and browse from there']
-}
-
-/** Everything is counted by 1024, as the free 2 GB are. */
-function size(bytes) {
-  if (!bytes) return '0 GB'
-  const names = ['bytes', 'kB', 'MB', 'GB', 'TB']
-  let i = 0
-  while (bytes >= 1024 && i < 4) { bytes /= 1024; i++ }
-  return `${+bytes.toFixed(bytes < 10 ? 2 : bytes < 100 ? 1 : 0)} ${names[i]}`
-}
-
-/** The last day that is paid, for the whole world the same. */
-function lastDay(s) {
-  const until = Date.parse(s?.paid_until ?? '')
-  return until > Date.now() ? new Date(until - 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' }) : ''
-}
-
-function showAmounts(s) {
-  const day = lastDay(s), free = s?.free_bytes ?? 0, left = Math.max(0, free - (s?.used_bytes ?? 0))
-  const [what, much] = day ? ['No limit', `Paid until ${day}`]
-    : free ? ['Free this month', `${size(left)} of ${size(free)} left`] : ['2 GB free every month', '']
-  for (const amount of document.querySelectorAll('.amount')) {
-    text(amount.querySelector('[data-amount=what]'), what)
-    text(amount.querySelector('[data-amount=much]'), much)
-    const bar = amount.querySelector('.bar')
-    bar.hidden = !!day || !free
-    bar.firstElementChild.style.width = left ? `max(5px, ${100 * left / free}%)` : '0'
-  }
 }
 
 function showTimer() {
@@ -264,69 +289,91 @@ function showTimer() {
 
 function show() {
   const s = fresh(), place = now(), isOn = s?.state === 'on', isGoing = s?.state === 'connecting' || vpn.isAsking
-  const [title, under] = words(s, place), code = vpn.refused || s?.reason || '', isClosed = isOn && !code && !!vpn.isClosed
+  const [title, under] = words(s, place), isOut = hasToSignIn(), code = isOut ? '' : why(s), isClosed = isOn && !code && !!vpn.isClosed
   text($('title'), title)
   text($('under'), under)
-  $('under').hidden = isOn
+  $('under').hidden = isOn || !under
   $('safe').hidden = !isOn
   showTimer()
   const button = $('switch')
   button.setAttribute('aria-checked', isOn || s?.state === 'connecting')
   button.setAttribute('aria-disabled', !s || vpn.isAsking)
   button.classList.toggle('none', !s)
-  button.hidden = $('choice').hidden = vpn.hasEnded
+  $('choice').hidden = vpn.hasEnded
+  button.hidden = vpn.hasEnded || isOut
   button.classList.toggle('going', isGoing)
   showTrouble($('trouble'), troubleOf(code))
   $('sign-in').hidden = code !== 'sign_in'
   $('closed').hidden = !isClosed
-  text($('said'), [title, isOn ? 'Protected' : under.trim(), ...troubleOf(code) ?? [], isClosed && 'Printers and disks here are closed'].filter(Boolean).join('. '))
+  text($('said'), [title, isOn ? 'Protected' : under.trim(), ...troubleOf(code) ?? [], isOut && vpn.isSigning && 'One moment', isClosed && 'Printers and disks here are closed'].filter(Boolean).join('. '))
 
   text($('choice-name'), place?.name ?? 'Choose a place')
-  text($('choice-note'), !place ? '' : vpn.status?.place ? place.country : 'Suggested')
+  text($('choice-note'), !place ? '' : vpn.wanted || vpn.status?.place ? place.country : 'Suggested')
   $('choice-world').toggleAttribute('hidden', !!place)
   $('choice-flag').hidden = !place
   if (place) flag($('choice-flag'), place)
-  showAmounts(vpn.status)
-  showMonth(vpn.status)
+  showSignIn(isOut)
+  showAccount()
   globe.aim({ places: vpn.places, chosen: place, here: vpn.here, isOn, isGoing })
 }
 
-function showMonth(s) {
-  // An older service does not know of it.
-  const isKnown = s?.devices !== undefined, count = s?.devices ?? 0, trouble = troubleOf(s?.month_reason), m = vpn.month
-  const row = $('to-month')
-  row.hidden = !isKnown
-  row.className = 'line' + (count ? '' : trouble ? ' bad' : ' new')
-  text($('month-what'), count ? 'Your month' : trouble ? trouble[0] : 'I have a month on another device')
-  text($('month-much'), count ? `${count} of 5 devices` : '')
-
-  showTrouble($('month-trouble'), m.full.length ? null : troubleOf(m.refused || (isKnown ? s.month_reason : vpn.refused)))
-  $('mine').hidden = !count
-  $('entry').hidden = !isKnown || !!count
-  $('month-full').hidden = !!count || !m.full.length
-  $('forget').hidden = !!count || s?.month_reason !== 'month_over'
-  $('month').classList.toggle('asking', m.isAsking)
-  $('use').setAttribute('aria-disabled', m.isAsking || !$('code').value.trim())
-  text($('used-on'), `${count} of 5 devices`)
-  $('unpaid').hidden = !!lastDay(s)
-  if (count) $('code').value = '' // it counts here now, and nobody needs to read the code in this window
-  const shown = JSON.stringify(m.full)
-  if ($('devices').dataset.shown !== shown) {
-    $('devices').dataset.shown = shown
-    $('devices').replaceChildren(...m.full.map(device))
-  }
+/** Why the VPN is off, or what is with the account. What already stands in large letters is not said twice. */
+function why(s) {
+  const a = vpn.account?.step === 'in' ? vpn.account : null, code = vpn.refused || s?.reason || ''
+  if (code === 'balance_empty') return ''
+  // Who is signed in gets a new key, and hears only why there is none.
+  return a && (!code || code === 'signed_out' || code === 'month_ended') ? a.problem : code
 }
 
-const kinds = { iphone: 'iPhone', ipad: 'iPad', mac: 'Mac', windows: 'Windows', android: 'Android', linux: 'Linux' }
+let shownStep = ''
 
-function device({ device: id, kind }) {
-  // The first letters tell two iPhones apart: the iPhone app shows the same.
-  const name = kinds[kind] ?? 'ioGrid', mark = String(id).slice(0, 4).toUpperCase(), line = document.createElement('li')
-  const off = make('button', 'plain red small', 'Take off')
-  off.setAttribute('aria-label', `Take off ${name} ${mark}`)
-  off.addEventListener('click', () => enter(id))
-  line.append(icon(['iphone', 'ipad', 'android'].includes(kind) ? 'phone' : 'computer'), make('span', '', name), make('span', 'mark', mark), off)
-  return line
+function showSignIn(isOut) {
+  const a = vpn.account, step = isOut ? a.step : '', isBusy = vpn.isSigning
+  // This computer was signed out meanwhile, or its month is over. Who has begun already needs no reason.
+  const reason = ['signed_out', 'month_ended'].find((code) => code === vpn.status?.reason)
+  const wrong = !isOut || isBusy ? '' : a.wrong || (step === 'email' && reason ? troubles[reason][0] + '.' : '')
+  $('home').classList.toggle('signing', isOut)
+  $('enter-email').hidden = step !== 'email'
+  $('enter-code').hidden = step !== 'code'
+  text($('wrong'), isBusy ? '' : wrong)
+  $('wrong').hidden = !isOut
+  for (const field of [$('email'), $('digits')]) field.setAttribute('aria-invalid', !!wrong && !!a.wrong)
+  $('send').setAttribute('aria-disabled', isBusy || !$('email').value.trim())
+  text($('send'), isBusy ? 'One moment' : 'Continue')
+  const typed = digits(), boxes = document.querySelectorAll('.six i')
+  if ($('digits').value !== typed) $('digits').value = typed
+  boxes.forEach((box, i) => {
+    text(box, typed[i] ?? '')
+    box.classList.toggle('next', i === Math.min(typed.length, 5))
+  })
+  text($('again'), isSent ? 'Sent' : 'Send again')
+  $('again').setAttribute('aria-disabled', isSent || isBusy)
+  $('change').setAttribute('aria-disabled', isBusy)
+  if (step === shownStep) return
+  // Who signs in types at once, and then has the switch under the same key.
+  const before = shownStep
+  shownStep = step
+  if ($('home').hidden) return
+  if (step) $(step === 'email' ? 'email' : 'digits').focus({ preventScroll: true })
+  else if (before) $('switch').focus({ preventScroll: true })
+}
+
+function showAccount() {
+  const s = vpn.status, a = vpn.account?.step === 'in' ? vpn.account : null, isIn = !!a || !!s?.signed_in
+  const amount = gridText(a ? a.available : s?.available), note = a?.gift_waiting ? 'More is on the way' : ''
+  // While a month from before the accounts goes on there is nothing to say about one.
+  const row = $('to-account')
+  row.hidden = vpn.hasEnded || !isIn || !amount
+  text(row.querySelector('b'), `${amount} GRID`)
+  text(row.querySelector('.more'), note)
+  text($('grid'), amount ? `${amount} GRID` : 'GRID')
+  text($('grid-note'), note || (amount ? 'left' : '\u00a0'))
+  $('whom').hidden = !a
+  text($('whom').lastElementChild, a?.email ?? '')
+  $('account').classList.toggle('asking', vpn.isSigning)
+  text($('stays'), a && !vpn.isSigning ? a.wrong : '')
+  $('stays').hidden = !$('stays').textContent
+  if (hasToSignIn() && !$('account').hidden) open('home')
 }
 
 function make(kind, name, words) {
@@ -377,19 +424,20 @@ function row(place, note) {
 
 function pick(place) {
   open('home')
-  go(place)
+  goOrKeep(place)
 }
 
 // MARK: the pages, each with what opens it
 
-const pages = { home: '', where: 'choice', month: 'to-month', earning: 'to-earning' }
+const pages = { home: '', where: 'choice', account: 'to-account', earning: 'to-earning' }
 
 function open(page) {
   const from = Object.keys(pages).find((id) => !$(id).hidden)
   for (const id in pages) $(id).hidden = id !== page
   globe.show(page === 'home' && !document.hidden)
   if (page === 'home') {
-    $(pages[from]).focus({ preventScroll: true })
+    const way = hasToSignIn() && from === 'account' ? $('email') : $(pages[from])
+    way.focus({ preventScroll: true })
     return
   }
   if (page === 'earning') {
@@ -404,17 +452,15 @@ function open(page) {
     $('search').focus()
     return
   }
-  // Whoever opens this page hears nothing old, and who uses a month that is full.
-  vpn.month = { isAsking: vpn.month.isAsking, refused: '', full: [] }
-  $('leaving').hidden = true
-  $('leave').hidden = false
+  leaving(false)
+  balanceAt = 0
   show()
-  if (vpn.status?.month_reason === 'month_full') askMonth({ do: 'month' })
-  ;($('entry').hidden ? $('month').querySelector('.back') : $('code')).focus()
+  lookAtBalance()
+  $('account').querySelector('.back').focus()
 }
 
 const earning = new Earning(call)
-const globe = new Globe($('globe'), (place) => { if (fresh() && !vpn.isAsking) go(place) })
+const globe = new Globe($('globe'), (place) => { if (fresh() && !vpn.isAsking) goOrKeep(place) })
 
 $('switch').addEventListener('click', () => {
   if (!fresh() || vpn.isAsking) return
@@ -422,7 +468,7 @@ $('switch').addEventListener('click', () => {
   else go()
 })
 $('choice').addEventListener('click', () => open('where'))
-$('to-month').addEventListener('click', () => open('month'))
+$('to-account').addEventListener('click', () => open('account'))
 $('to-earning').addEventListener('click', (e) => {
   if (!earning.isKnown) return // the website says how
   e.preventDefault()
@@ -431,17 +477,19 @@ $('to-earning').addEventListener('click', (e) => {
 $('settings').addEventListener('click', () => call('settings', {}))
 for (const back of document.querySelectorAll('.back')) back.addEventListener('click', () => open('home'))
 $('search').addEventListener('input', () => { list(); $('list').scrollTop = 0 })
-$('code').addEventListener('input', show)
-$('entry').addEventListener('submit', (e) => { e.preventDefault(); enter() })
-$('forget').addEventListener('click', () => askMonth({ do: 'month-off' }))
-$('leave').addEventListener('click', () => leaving(true))
-$('leave-no').addEventListener('click', () => leaving(false))
-$('leave-yes').addEventListener('click', () => { leaving(false); askMonth({ do: 'month-off' }) })
+$('email').addEventListener('input', show)
+$('enter-email').addEventListener('submit', (e) => { e.preventDefault(); sendCode($('email').value) })
+$('digits').addEventListener('input', () => { show(); useCode() })
+$('enter-code').addEventListener('submit', (e) => { e.preventDefault(); useCode() })
+$('again').addEventListener('click', sendAgain)
+$('change').addEventListener('click', () => { if (!vpn.isSigning) sign({ do: 'change' }) })
+$('leave').addEventListener('click', () => { leaving(true); $('leave-no').focus() })
+$('leave-no').addEventListener('click', () => { leaving(false); $('leave').focus() })
+$('leave-yes').addEventListener('click', () => { leaving(false); $('leave').focus(); sign({ do: 'sign-out' }) })
 
 function leaving(isSure) {
   $('leaving').hidden = !isSure
   $('leave').hidden = isSure
-  $(isSure ? 'leave-no' : 'leave').focus()
 }
 
 // A window of its own has nothing to go back to, to save or to print. In a field one can paste.
@@ -451,7 +499,10 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('home').hidden) return open('home')
   if ($('where').hidden) return
   const rows = [...$('list').querySelectorAll('button')], at = rows.indexOf(document.activeElement)
-  if (e.key === 'Enter' && document.activeElement === $('search') && $('search').value.trim()) rows[0]?.click()
+  if (e.key === 'Enter' && document.activeElement === $('search') && $('search').value.trim()) {
+    e.preventDefault() // else the same stroke presses the button that has the keys now, and the list is open again
+    rows[0]?.click()
+  }
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
   e.preventDefault()
   const to = at + (e.key === 'ArrowDown' ? 1 : -1)
@@ -467,6 +518,7 @@ document.addEventListener('visibilitychange', () => {
   hiddenSince = Date.now()
   if (document.hidden) return clearTimeout(next)
   show() // without what has become old meanwhile
+  balanceAt = 0
   look()
   if (!$('earning').hidden) earning.look()
 })

@@ -3,69 +3,72 @@ package computer_test
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/iogrid/iogrid/vpn/account"
+	"github.com/iogrid/iogrid/vpn/account/standin"
 	"github.com/iogrid/iogrid/vpn/app"
 	"github.com/iogrid/iogrid/vpn/computer"
 )
 
-// The page of the panel uses a paid month of other devices. Only our server is played. What the page reads is checked in
-// any case, and the page itself where there is a browser (vpn/app/walk_linux_test.go says how).
-func TestTheMonthInThePanel(t *testing.T) {
-	service, code := computer.MonthWorld(t)
-	panel := httptest.NewServer(app.Panel(app.Computer{Ask: service.Say, Here: computer.Here}))
+// Somebody signs in with the panel, and the service behind it is the real one. Only our server is played. The page itself
+// is walked through in vpn/app/walk_linux_test.go.
+func TestTheSignInInThePanel(t *testing.T) {
+	service, knows := computer.AccountWorld(t)
+	ours := standin.New()
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ours.ServeHTTP(w, r)
+		ours.Set(func(o *standin.Server) { // the server of the service knows each key at once
+			for key := range maps.Values(o.Devices) {
+				knows(key, standin.Customer, o.Available)
+			}
+		})
+	}))
+	t.Cleanup(web.Close)
+	mine := &account.Account{Server: web.URL, File: filepath.Join(t.TempDir(), "session"), Name: "desk", Service: service}
+	panel := httptest.NewServer(app.Panel(app.Computer{Ask: service.Say, Here: computer.Here, Account: mine}))
 	t.Cleanup(panel.Close)
 
-	type device struct {
-		ID   string `json:"device"`
-		Kind string
-		This *bool
-	}
-	ask := func(order, wants string, into any) {
+	ask := func(path, order string) (s struct {
+		Step, Email, Wrong, Problem, State, Available string
+		SignedIn                                      bool `json:"signed_in"`
+	}) {
 		t.Helper()
-		r, err := http.Post(panel.URL+"/ask", "application/json", strings.NewReader(order))
+		r, err := http.Post(panel.URL+path, "application/json", strings.NewReader(order))
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = r.Body.Close() }()
 		answer, err := io.ReadAll(r.Body)
-		if err != nil || json.Unmarshal(answer, into) != nil || !strings.Contains(string(answer), wants) || strings.Contains(string(answer), code) {
-			t.Fatalf("%s: %s %v", strings.ReplaceAll(order, code, "<code>"), answer, err)
+		if err != nil || json.Unmarshal(answer, &s) != nil || strings.Contains(string(answer), "iog_") {
+			t.Fatalf("%s: %s %v", order, answer, err)
 		}
+		return s
 	}
-	var s struct {
-		Devices int
-		Paid    string `json:"paid_until"`
-	}
-	var full struct{ Devices []device }
-	enter := `{"do":"month","code":"` + code + `"}`
-	ask(enter, `"error":"month_full"`, &full)
-	if len(full.Devices) != 5 || full.Devices[0].Kind == "" || full.Devices[0].This == nil {
-		t.Fatalf("%+v", full)
-	}
-	ask(`{"do":"month-off","device":"`+full.Devices[0].ID+`"}`, `"state":"off"`, &s)
-	if ask(enter, `"state":"off"`, &s); s.Devices != 5 || s.Paid == "" {
+	if s := ask("/ask", `{"do":"status"}`); s.State != "off" || s.SignedIn {
 		t.Errorf("%+v", s)
 	}
-	if ask(`{"do":"month-off"}`, `"paid_until":""`, &s); s.Devices != 0 {
+	if s := ask("/account", `{"do":"code","email":"somebody@example.org"}`); s.Step != "code" {
+		t.Fatalf("%+v", s)
+	}
+	if s := ask("/account", `{"do":"use","code":"`+standin.Digits+`"}`); s.Step != "in" || s.Available != "2000000000" || s.Problem != "" {
+		t.Fatalf("%+v", s)
+	}
+	if s := ask("/ask", `{"do":"status"}`); !s.SignedIn {
 		t.Errorf("%+v", s)
 	}
-
-	folder := os.Getenv("PANEL_WALK")
-	if folder == "" {
-		t.Skip("the page itself: PANEL_WALK is not set")
+	if s := ask("/account", `{"do":"sign-out"}`); s.Step != "email" || s.Wrong != "" {
+		t.Errorf("%+v", s)
 	}
-	service, code = computer.MonthWorld(t)
-	page := httptest.NewServer(app.Panel(app.Computer{Ask: service.Say, Here: computer.Here}))
-	t.Cleanup(page.Close)
-	c := exec.Command("node", "month.mjs", page.URL, code)
-	c.Dir, c.Stdout, c.Stderr = folder, os.Stdout, os.Stderr
-	if err := c.Run(); err != nil {
-		t.Error(err)
+	if s := ask("/ask", `{"do":"status"}`); s.SignedIn {
+		t.Errorf("%+v", s)
+	}
+	if n := ours.Asked("DELETE /api/v1/vpn/devices/"); n != 1 || len(ours.Devices) != 0 {
+		t.Errorf("%d: %v", n, ours.Devices)
 	}
 }

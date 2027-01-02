@@ -36,7 +36,7 @@ const (
 //   - the host must be ours, against a name of somebody else that points here; and who asks must be our own page;
 //   - and the other way round: once this has ended, any account can have its port, and the page that is still open would
 //     believe it. So the page gets a secret when it opens, and each answer proves for its own question that it knows it.
-//     An order with the code of a month comes sealed with it.
+//     The address and the code of a sign-in come sealed with it.
 type door struct {
 	panel  http.Handler
 	isMine func(net.Conn) bool // this account has the other end
@@ -166,7 +166,7 @@ func unseal(secret string, body io.Reader) []byte {
 	key := sha256.Sum256([]byte(secret))
 	b, _ := aes.NewCipher(key[:])
 	box, _ := cipher.NewGCM(b)
-	all, _ := io.ReadAll(io.LimitReader(body, 1024))
+	all, _ := io.ReadAll(io.LimitReader(body, 2*mostSignIn))
 	if len(all) < box.NonceSize() {
 		return nil
 	}

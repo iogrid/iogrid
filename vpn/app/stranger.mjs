@@ -1,8 +1,9 @@
 // For TestSomebodyElseHasThePort (walk_linux_test.go): node stranger.mjs <case> <address that opens once> <address of the test>
-// The page shows "Protected". Then its program ends, and somebody else answers at its port that the VPN is on.
+// The page shows "Protected", or somebody signs in. Then its program ends, and somebody else answers at its port that the
+// VPN is on.
 import { chromium } from 'playwright'
 
-const [, , what, address, test] = process.argv, code = 'WALK-MONTH-CODE'
+const [, , what, address, test] = process.argv, code = '123456', email = 'somebody@example.org'
 let wrong = 0
 const check = (name, is, ...more) => {
   if (!is) wrong++
@@ -26,22 +27,25 @@ const hide = (isHidden) => page.evaluate((isHidden) => {
 }, isHidden)
 
 await page.goto(address)
-await page.waitForFunction(() => document.getElementById('title').textContent === 'You are in London')
-check('first it is protected', (await says()).isProtected)
-if (what === 'month') {
-  await page.click('#to-month')
-  await page.fill('#code', code)
+const reads = (title) => page.waitForFunction((title) => document.getElementById('title').textContent === title, title)
+if (what === 'digits' || what === 'under-way') {
+  await reads('Sign in')
+  await page.fill('#email', email)
+  await page.click('#send')
+  await reads('Enter the code')
+  await page.fill('#digits', code.slice(0, 5))
+} else {
+  await reads('You are in London')
+  check('first it is protected', (await says()).isProtected)
 }
 if (what === 'earning') await page.click('#to-earning')
 if (what === 'under-way') { // the program ends by itself, with the order in its hands
-  await page.click('#to-month')
-  await page.fill('#code', code)
-  await page.click('#use')
+  await page.fill('#digits', code)
 } else {
   if (what === 'hidden') await hide(true)
   await fetch(test + '/end')
 }
-if (what === 'month') await page.click('#use')
+if (what === 'digits') await page.fill('#digits', code)
 if (what === 'hidden') {
   await pause(6)
   check('who comes back to it reads nothing old', !await hide(false))
@@ -61,8 +65,8 @@ check('it says that it has ended', last.title === 'This page has ended', last)
 
 const then = await heard()
 check('the stranger was there', then.length > 0 || what === 'late')
-check('no code goes to them', !then.some((line) => line.includes(code)), then)
-if (what === 'under-way') check('the browser has sent them the order', then.some((line) => line.startsWith('POST /ask ') && !line.includes('"do"')), then)
+check('no code and no address goes to them', !then.some((line) => line.includes(code) || line.includes(email)), then)
+if (what === 'under-way') check('the browser has sent them the order', then.some((line) => line.startsWith('POST /account ') && !line.includes('"do"')), then)
 await hide(true)
 await pause(27) // it says a word each 25 seconds while nobody looks
 const back = await hide(false)

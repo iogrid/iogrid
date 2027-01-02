@@ -34,7 +34,7 @@ func TestPanelHandsOn(t *testing.T) {
 	h := Panel(pretend())
 	for _, c := range []struct{ method, path, body, answer string }{
 		{"POST", "/ask", `{"do":"on","place":"gb-london"}`, `{"do":"on","place":"gb-london"}`},
-		{"POST", "/ask", `{"do":"month","code":"` + strings.Repeat("A", 300) + `"}`, `{"error":"not_understood"}`},
+		{"POST", "/ask", `{"do":"on","place":"` + strings.Repeat("a", 300) + `"}`, `{"error":"not_understood"}`},
 		{"POST", "/ask", "{\"do\":\"off\"}\n{\"do\":\"on\"}", `{"error":"not_understood"}`},
 		{"POST", "/ask", ``, `{"error":"not_understood"}`},
 		{"GET", "/here", ``, `{"east":8.5,"north":47.4}`},

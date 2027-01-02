@@ -205,12 +205,12 @@ func TestDoorProvesItself(t *testing.T) {
 	}
 }
 
-// The code of a month comes sealed. Why is in stranger.mjs.
+// The address and the code of a sign-in come sealed. Why is in stranger.mjs.
 func TestDoorOpensWhatIsSealed(t *testing.T) {
 	d, address := openDoor(t)
 	mine := browser()
 	get(t, mine, address)
-	const order, no = `{"do":"month","code":"AB12"}`, `{"error":"not_understood"}`
+	const order, no = `{"do":"use","code":"123456"}`, `{"error":"not_understood"}`
 	sealed := func(secret string) []byte {
 		key := sha256.Sum256([]byte(secret))
 		b, err := aes.NewCipher(key[:])

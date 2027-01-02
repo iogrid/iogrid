@@ -323,7 +323,7 @@ func requestOf(what *com) (*http.Request, error) {
 	}
 	if content != nil {
 		defer content.release()
-		if body, err = content.read(mostLine + 1); err != nil {
+		if body, err = content.read(mostSignIn + 1); err != nil {
 			return nil, err
 		}
 	}

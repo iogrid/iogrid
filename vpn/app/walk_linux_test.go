@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/iogrid/iogrid/vpn/account/standin"
 	"github.com/iogrid/iogrid/vpn/computer"
 	"github.com/iogrid/iogrid/vpn/earn"
 )
@@ -30,13 +32,28 @@ func TestInABrowser(t *testing.T) {
 		t.Skip("PANEL_WALK is not set")
 	}
 	s := &service{status: computer.Status{State: computer.Off}}
-	d := newDoor(Panel(s.computer()))
+	on, ours := withAccount(t, s)
+	d := newAgent(on, filepath.Join(t.TempDir(), "places")).door // as the program does it: what the service says reaches the account
 	address, err := d.address()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.server.Close() })
-	c := exec.Command("node", "walk.mjs", address)
+	// What happens while nobody touches the page.
+	happens := http.NewServeMux()
+	happens.HandleFunc("/used-up", func(http.ResponseWriter, *http.Request) {
+		s.set(func(s *service) {
+			s.status.State, s.status.Reason, s.status.Since, s.status.Available = computer.Failed, computer.BalanceEmpty, "", "0"
+		})
+		ours.Set(func(o *standin.Server) { o.Available = "0" })
+	})
+	happens.HandleFunc("/signed-out", func(http.ResponseWriter, *http.Request) { // on another device
+		ours.Set(func(o *standin.Server) { clear(o.Devices) })
+		s.set(func(s *service) { s.status = computer.Status{State: computer.Off, Reason: computer.SignedOut} })
+	})
+	test := httptest.NewServer(happens)
+	defer test.Close()
+	c := exec.Command("node", "walk.mjs", address, test.URL)
 	c.Dir, c.Stdout, c.Stderr = folder, os.Stdout, os.Stderr
 	if err := c.Run(); err != nil {
 		t.Error(err)
@@ -51,8 +68,10 @@ func TestInABrowser(t *testing.T) {
 	}
 }
 
-// What a service says that knows of the months too.
-const isOn = `{"state":"on","place":"gb-london","since":"2027-01-01T12:00:00Z","devices":0}`
+const (
+	isOn  = `{"state":"on","place":"gb-london","since":"2027-01-01T12:00:00Z","signed_in":true}`
+	isOut = `{"state":"off","signed_in":false}`
+)
 
 const isEarning = `{"can":true,"there":true,"offers":["programs"],"ready":["programs"],"modules":{"mine":true,"connected":true,"parts":[{"id":"programs","state":"on"}]}}`
 
@@ -88,7 +107,7 @@ func TestSomebodyElseHasThePort(t *testing.T) {
 	if folder == "" {
 		t.Skip("PANEL_WALK is not set")
 	}
-	for name, wait := range map[string]time.Duration{"at-once": 0, "late": 8 * time.Second, "month": 0, "under-way": 0, "earning": 0, "hidden": 0, "mute": 0} {
+	for name, wait := range map[string]time.Duration{"at-once": 0, "late": 8 * time.Second, "digits": 0, "under-way": 0, "earning": 0, "hidden": 0, "mute": 0} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			other := &stranger{isMute: name == "mute"}
@@ -96,13 +115,24 @@ func TestSomebodyElseHasThePort(t *testing.T) {
 			var isTaken atomic.Bool
 			no := func() bool { return false }
 			nothing := &Earning{Daemon: earn.Daemon{Socket: "/nobody"}, Here: func() earn.Problem { return "" }, Open: func(context.Context) []string { return nil }, Parts: earn.Parts, IsReady: func(string) bool { return false }, IsAwaited: no, IsRemovable: no}
-			panel := Panel(Computer{Here: pretend().Here, Earn: nothing, Ask: func(ctx context.Context, line []byte) ([]byte, error) {
-				if strings.Contains(string(line), `"code":"WALK-MONTH-CODE"`) {
+			says := isOn
+			if name == "digits" || name == "under-way" {
+				says = isOut
+			}
+			us, standIn := withAccount(t, &service{status: computer.Status{State: computer.Off}})
+			ended := make(chan struct{})
+			web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/auth/code/use" {
 					isTaken.Store(true)
 					end()
-					<-ctx.Done()
+					<-ended
 				}
-				return []byte(isOn), nil
+				standIn.ServeHTTP(w, r)
+			}))
+			t.Cleanup(func() { close(ended); web.Close() })
+			us.Account.Server = web.URL
+			panel := Panel(Computer{Here: pretend().Here, Earn: nothing, Account: us.Account, Ask: func(context.Context, []byte) ([]byte, error) {
+				return []byte(says), nil
 			}})
 			d := newDoor(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if proof := w.Header().Get("Iogrid-Proof"); proof != "" {

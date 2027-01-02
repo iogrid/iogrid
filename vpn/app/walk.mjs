@@ -1,10 +1,10 @@
-// The walk of TestInABrowser (walk_linux_test.go): node walk.mjs <address that opens once>
+// The walk of TestInABrowser (walk_linux_test.go): node walk.mjs <address that opens once> <address of the test>
 import { createServer } from 'node:http'
 import { mkdirSync } from 'node:fs'
 import AxeBuilder from '@axe-core/playwright'
 import { chromium } from 'playwright'
 
-const address = process.argv[2], own = new URL(address).origin
+const [, , address, test] = process.argv, own = new URL(address).origin
 let wrong = 0
 const check = (name, is, ...more) => {
   if (!is) wrong++
@@ -15,10 +15,16 @@ const browser = await chromium.launch()
 const size = { width: 320, height: 620 }
 mkdirSync('pictures', { recursive: true })
 
-const off = { state: 'off', place: '', since: '', reason: '', used_bytes: 0, free_bytes: 0, paid_until: '', version: '1', devices: 0, month_reason: '' }
-const at = { ...off, place: 'ch-zurich', used_bytes: 1.31e9, free_bytes: 2 * 2 ** 30 }
+const off = { state: 'off', place: '', since: '', reason: '', paid_until: '', version: '1', signed_in: false, device: '', available: '', price_per_gb: '' }
+const at = { ...off, place: 'ch-zurich', signed_in: true, device: '1', available: '1600000000' }
+const out = (reason = '') => ({ ...at, signed_in: false, device: '', available: '', reason })
+/** What our program says of the account. */
+const email = 'somebody@example.org'
+const signed = { step: 'in', email, wrong: '', problem: '', available: '1600000000', gift_waiting: false }
+const asks = { ...signed, step: 'email', email: '', available: '' }
+const sent = { ...asks, step: 'code', email }
+const more = { ...signed, available: '0', gift_waiting: true }
 const ago = (seconds) => new Date(Date.now() - seconds * 1000).toISOString()
-const five = ['iphone', 'mac', 'windows', 'android', 'linux'].map((kind, i) => ({ device: `${i}a${i}f00000000`, kind }))
 const places = ['de-frankfurt', 'gb-london', 'us-virginia', 'ch-zurich', 'jp-tokyo', 'au-sydney', 'br-sao-paulo', 'fr-paris', 'it-milan', 'ca-montreal', 'mx-queretaro', 'xx-new-town']
 const open = (button) => (page) => page.click(button)
 const nothing = { can: true, why: '', there: false, awaited: false, offers: ['programs'], ready: [], open: ['programs'], trouble: '', removable: false }
@@ -34,22 +40,42 @@ const ofOthers = { mine: false, account: '' }
 
 // Each state: what the service says, and what is done before the picture.
 const states = {
-  'first-start': { status: off },
+  'first-start': { status: off, account: asks },
+  'email-typed': { status: out(), account: asks, act: (p) => p.keyboard.type(email) },
+  'email-wrong': { status: out(), account: { ...asks, wrong: 'That is not an email address.' }, act: (p) => p.keyboard.type('somebody') },
+  'email-asking': { status: out(), account: asks, act: async (p) => { await p.keyboard.type(email); await p.click('#send') } },
+  'email-later': { status: out(), account: { ...asks, wrong: 'Too many tries. Wait an hour.' } },
+  'code': { status: out(), account: sent },
+  'code-typed': { status: out(), account: sent, act: (p) => p.keyboard.type('123') },
+  'code-asking': { status: out(), account: sent, act: (p) => p.keyboard.type('123456') },
+  'code-wrong': { status: out(), account: { ...sent, wrong: 'That is not the code. Look at the newest mail.' } },
+  'code-old': { status: out(), account: { ...sent, wrong: 'This code is too old. Send a new one.' } },
+  'code-long-address': { status: out(), account: { ...sent, email: 'somebody.with.a.very.long.name@mail.department.example.org' } },
+  'signed-out': { status: out('signed_out'), account: asks },
+  'month-over': { status: out('month_ended'), account: asks },
+  'month-runs': { status: { ...out(), state: 'on', since: ago(5), paid_until: '2027-02-01T00:00:00Z' }, account: asks },
+  'gift-waiting': { status: { ...at, available: '0' }, account: more },
+  'used-up': { status: { ...at, available: '0', state: 'failed', reason: 'balance_empty' }, account: { ...signed, available: '0' } },
+  'stopped-account': { status: { ...at, state: 'failed', reason: 'account_frozen' }, account: { ...signed, problem: 'account_frozen' } },
+  'no-key-offline': { status: out(), account: { ...signed, available: '', problem: 'offline' } },
+  'no-key-later': { status: out('signed_out'), account: { ...signed, problem: 'Too many tries. Wait an hour.' } },
+  'account': { status: at, act: open('#to-account') },
+  'account-gift': { status: { ...at, available: '0' }, account: more, act: open('#to-account') },
+  'account-leave': { status: at, act: async (p) => { await p.click('#to-account'); await p.click('#leave') } },
+  'account-stays': { status: at, account: { ...signed, wrong: 'You are offline.' }, act: open('#to-account') },
+  'account-of-service': { status: at, account: asks, act: open('#to-account') },
   'off': { status: at },
   'going': { status: { ...at, state: 'connecting' } },
   'on': { status: { ...at, state: 'on', since: ago(3725) } },
   'on-closed': { status: { ...at, state: 'on', since: ago(61) }, beside: { closed: true } },
   'on-far': { status: { ...at, place: 'jp-tokyo', state: 'on', since: ago(61) } },
-  'on-month': { status: { ...at, state: 'on', since: ago(5), paid_until: '2027-02-01T00:00:00Z', devices: 3 } },
   'again': { status: { ...at, state: 'connecting', since: ago(100) } },
   'not-protected': { status: { ...at, state: 'connecting', reason: 'offline' } },
-  'sign-in': { status: { ...at, state: 'connecting', reason: 'sign_in' } },
+  'hotel': { status: { ...at, state: 'connecting', reason: 'sign_in' } },
   'nobody-there': { status: { ...at, state: 'failed', reason: 'nobody_there' } },
-  'used-up': { status: { ...at, used_bytes: at.free_bytes, state: 'failed', reason: 'share_used' } },
   'in-the-way': { status: { ...at, state: 'failed', reason: 'no_way_beside' } },
   'stayed': { status: { ...at, state: 'on', since: ago(1000), reason: 'no_answer' } },
   'unknown-code': { status: { ...at, state: 'failed', reason: 'something_new' } },
-  'older-service': { status: { ...at, devices: undefined, month_reason: undefined } },
   'not-allowed': { status: { error: 'not_allowed' } },
   'starting': { status: { error: 'silent' } },
   'silent': { status: { error: 'silent' }, wait: 17000 },
@@ -58,14 +84,7 @@ const states = {
   'places-search': { status: at, act: async (p) => { await p.click('#choice'); await p.keyboard.type('sao') } },
   'places-none': { status: at, act: async (p) => { await p.click('#choice'); await p.keyboard.type('atlantis') } },
   'places-offline': { status: at, places: { error: 'offline' }, act: open('#choice') },
-  'month-enter': { status: at, act: async (p) => { await p.click('#to-month'); await p.fill('#code', 'AB12-CD34-EF56') } },
-  'month-wrong': { status: at, month: { error: 'no_month' }, act: async (p) => { await p.click('#to-month'); await p.fill('#code', 'AB12'); await p.click('#use') } },
-  'month-full': { status: at, month: { devices: five, error: 'month_full' }, act: async (p) => { await p.click('#to-month'); await p.fill('#code', 'AB12'); await p.click('#use') } },
-  'month-over': { status: { ...at, month_reason: 'month_over' }, act: open('#to-month') },
-  'month-mine': { status: { ...at, paid_until: '2027-02-01T00:00:00Z', devices: 3 }, act: open('#to-month') },
-  'month-leave': { status: { ...at, devices: 1 }, act: async (p) => { await p.click('#to-month'); await p.click('#leave') } },
   'in-a-tab': { status: { ...at, place: 'us-virginia', state: 'on', since: ago(61) }, size: { width: 1000, height: 800 } },
-  'taken-off': { status: { ...at, month_reason: 'taken_off' } },
   'earn': { earn: nothing },
   'earn-coming': { earn: closed(nothing) },
   'earn-asks-service': { earn: { ...nothing, open: null } },
@@ -105,13 +124,17 @@ async function say(route, json, more) {
 /** A page whose service is played here; the files, the headers and the proof of each answer are the real ones. */
 async function play(page, state) {
   await page.route('**/ask', (route) => {
-    const order = route.request().headers()['iogrid-sealed'] ? { do: 'month' } : route.request().postDataJSON() // only the code is sealed
+    const order = route.request().postDataJSON()
     if (state.status === 'abort') return route.abort()
     const answer = order.do === 'places' ? state.places ?? { places: places.map((id) => ({ id, computers: 1 })) }
-      : order.do === 'month' ? state.month : state.status ?? at
+      : state.status ?? at
     return say(route, answer, { postData: { do: 'status' } })
   })
-  const isOff = ['first-start', 'older-service'].includes(state.name)
+  await page.route('**/account', (route) => {
+    if (route.request().method() === 'POST' && state.name?.endsWith('-asking')) return // it is under way
+    return say(route, state.account ?? signed, { method: 'GET' })
+  })
+  const isOff = state.name === 'first-start'
   await page.route('**/beside', (route) => say(route, state.beside ?? {}))
   await page.route('**/here', (route) => say(route, isOff ? {} : { north: 48.1, east: 11.6 }))
   if (state.earn) await page.route('**/earn', (route) => say(route, state.earn))
@@ -127,17 +150,52 @@ const listen = (p) => {
 }
 listen(page)
 await page.goto(address)
-await page.waitForFunction(() => document.getElementById('title').textContent === 'Where to?')
+const titled = (title, on = page) => on.waitForFunction((title) => document.getElementById('title').textContent === title, title, { timeout: 8000 }).then(() => true, () => false)
+await titled('Sign in')
 check('the key does not stay in the address', page.url() === own + '/', page.url())
 check('no script can read the cookie', await page.evaluate(() => document.cookie) === '')
 const cookies = await first.cookies()
 
-// MARK: a walk with the real service, with the keys alone
+// MARK: a walk with the real program, with the keys alone
+const has = (id, on = page) => on.evaluate((id) => document.activeElement.id === id, id)
+const wrong_ = (words) => page.waitForFunction((words) => document.getElementById('wrong').textContent === words, words, { timeout: 8000 }).then(() => true, () => false)
+const signIn = async () => {
+  await page.keyboard.press('Control+A')
+  await page.keyboard.type(email)
+  await page.keyboard.press('Enter')
+  return titled('Enter the code')
+}
+check('nobody is signed in: one types at once', await has('email') && await page.locator('#switch').isHidden())
+await page.keyboard.type('somebody')
+await page.keyboard.press('Enter')
+check('a wrong address has its sentence', await wrong_('That is not an email address.') && await has('email'))
 await page.keyboard.press('Tab')
+await page.keyboard.press('Tab')
+await page.keyboard.press('Enter')
+await page.keyboard.type('tokyo')
+await page.locator('#list .row').waitFor()
+await page.keyboard.press('Enter')
+check('a place can be picked before', await page.textContent('#choice-name') === 'Tokyo' && await titled('Sign in') && await page.inputValue('#email') === 'somebody')
+await page.focus('#email')
+check('then the code is asked', await signIn() && await has('digits') && await page.textContent('#under') === email)
+await page.keyboard.type('12 34-5')
+await page.keyboard.press('Enter')
+check('five digits are none yet', await page.inputValue('#digits') === '12345' && await page.textContent('#wrong') === '')
+await page.keyboard.type('0')
+check('a wrong code has its sentence', await wrong_('That is not the code. Look at the newest mail.') && await has('digits') && await page.inputValue('#digits') === '')
+await page.reload()
+check('a window that was closed meanwhile goes on there', await titled('Enter the code') && await has('digits'))
+await page.keyboard.type('123456')
+check('and somebody is signed in', await titled('Where to?') && await has('switch') && (await page.textContent('#to-account')).startsWith('2 GRID'), await page.textContent('#to-account'))
+await page.click('#choice')
+await page.locator('#list .row', { hasText: 'Tokyo' }).last().click()
+await titled('You are in Tokyo')
+await page.focus('#switch')
 await page.keyboard.press('Space')
-await page.waitForFunction(() => document.getElementById('title').textContent === 'You are in London')
-check('the switch goes on with the space bar', await page.getByRole('switch', { name: 'VPN' }).getAttribute('aria-checked') === 'true')
-check('somebody who listens hears it', await page.getByRole('status').textContent() === 'You are in London. Protected', await page.getByRole('status').textContent())
+await page.waitForFunction(() => document.getElementById('switch').getAttribute('aria-checked') === 'false')
+await page.keyboard.press('Space')
+check('the switch goes on with the space bar', await titled('You are in Tokyo') && await page.getByRole('switch', { name: 'VPN' }).getAttribute('aria-checked') === 'true')
+check('somebody who listens hears it', await page.getByRole('status').textContent() === 'You are in Tokyo. Protected', await page.getByRole('status').textContent())
 await page.keyboard.press('Enter')
 await page.waitForFunction(() => document.getElementById('switch').getAttribute('aria-checked') === 'false')
 await page.keyboard.press('Tab')
@@ -157,6 +215,23 @@ check('without parts for this system the website says how to earn', await page.e
   link.dispatchEvent(click)
   return !click.isOurs && link.href.startsWith('https://iogrid.org/') && document.getElementById('earning').hidden
 }))
+await fetch(test + '/used-up')
+check('no GRID is left: one plain sentence, and nothing else is wrong', await titled('Your GRID is used up') && await page.locator('#trouble').isHidden() && (await page.textContent('#to-account')).startsWith('0 GRID'))
+await fetch(test + '/signed-out')
+check('signed out on another device', await titled('Sign in') && await wrong_('This computer was signed out.') && await has('email'), await page.textContent('#wrong'))
+await signIn()
+await page.keyboard.type('123456')
+await titled('Where to?')
+await page.keyboard.press('Tab')
+await page.keyboard.press('Tab')
+await page.keyboard.press('Enter')
+check('the account says who it is', await page.textContent('#whom') === 'Email' + email && await page.evaluate(() => document.activeElement.matches('#account .back')))
+await page.keyboard.press('Tab')
+await page.keyboard.press('Enter')
+check('signing out is asked first', await has('leave-no'))
+await page.keyboard.press('Shift+Tab')
+await page.keyboard.press('Enter')
+check('and then it asks for the email again', await titled('Sign in') && await has('email') && await page.locator('#account').isHidden() && await wrong_(''))
 check('the page has nothing to complain about', complaints.length === 0, complaints)
 
 // MARK: how a computer begins to earn and ends it, with the keys alone. What iogridd says is played here.
@@ -295,7 +370,7 @@ for (const host of ['127.0.0.1', 'localhost']) {
   const [popup] = await Promise.all([first.waitForEvent('page'), hostile.evaluate((own) => { window.other = window.open(own + '/') }, own)])
   await popup.waitForLoadState()
   const seen = await hostile.evaluate(() => { try { return window.other.document.body.textContent } catch (e) { return '' } })
-  check('  nor by a window that it opens', seen === '' && !(await popup.textContent('body')).includes('Where to'), seen)
+  check('  nor by a window that it opens', seen === '' && !(await popup.textContent('body')).includes('Continue'), seen)
   await popup.close()
   await hostile.close()
 }

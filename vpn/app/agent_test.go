@@ -26,6 +26,7 @@ type service struct {
 	refuses computer.Problem
 	soon    computer.Problem // it refuses from the next order on
 	fails   computer.Problem // the next "on"
+	asks    bool             // for an account (account_test.go)
 	lines   []string
 }
 
@@ -45,9 +46,19 @@ func (s *service) computer() Computer {
 		}
 		var o struct{ Do, Place string }
 		_ = json.Unmarshal(line, &o)
+		was := s.status
+		now := func(state computer.State, place string) computer.Status {
+			return computer.Status{State: state, Place: place, SignedIn: was.SignedIn, Device: was.Device, Available: was.Available}
+		}
 		switch o.Do {
+		case "places":
+			return []byte(`{"places":[{"id":"gb-london","computers":1},{"id":"jp-tokyo","computers":1}]}`), nil
 		case "on":
-			s.status = computer.Status{State: computer.On, Place: o.Place, Since: "2027-01-01T12:00:00Z"}
+			if s.asks && !was.SignedIn {
+				return json.Marshal(trouble{computer.SignedOut})
+			}
+			s.status = now(computer.On, o.Place)
+			s.status.Since = "2027-01-01T12:00:00Z"
 			if o.Place == "" {
 				s.status.Place = "gb-london"
 			}
@@ -55,7 +66,7 @@ func (s *service) computer() Computer {
 				s.status.State, s.status.Since, s.status.Reason, s.fails = computer.Failed, "", s.fails, ""
 			}
 		case "off":
-			s.status = computer.Status{State: computer.Off, Place: s.status.Place}
+			s.status = now(computer.Off, was.Place)
 		}
 		return json.Marshal(s.status)
 	}}

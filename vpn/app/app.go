@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/iogrid/iogrid/vpn/account"
 	"github.com/iogrid/iogrid/vpn/computer"
 )
 
@@ -46,6 +47,8 @@ type Computer struct {
 	Ask func(ctx context.Context, line []byte) ([]byte, error)
 	// Here is roughly where it is, in degrees.
 	Here func() (north, east float64, isKnown bool)
+	// Account is the sign-in of the person. nil: nobody can sign in with this program.
+	Account *account.Account
 	// Earn is nil where no part can be added. Then the page leads to the website.
 	Earn *Earning
 	// IsClosed: while the VPN is on, the printers and disks beside it are closed, because of what the system calls this
@@ -56,7 +59,12 @@ type Computer struct {
 
 // This is the computer that we are on.
 func This() Computer {
-	return Computer{Ask: computer.Client{Socket: computer.Socket}.Say, Here: computer.Here}
+	service := computer.Client{Socket: computer.Socket}
+	mine, err := account.Mine(service)
+	if err != nil {
+		log.Print("the sign-in: ", err)
+	}
+	return Computer{Ask: service.Say, Here: computer.Here, Account: mine}
 }
 
 // Panel answers what the page asks:
@@ -64,6 +72,8 @@ func This() Computer {
 //	GET  /        the page, and its files beside it
 //	POST /ask     one line of the contract; the answer is that of the service, or {"error":"silent"} where there is none
 //	GET  /here    {"north":47.4,"east":8.5}, or {} when it is not known
+//	GET, POST /account  who is signed in, account.State; {} where nobody can. POST does one thing first:
+//	              {"do":"code","email":..}, {"do":"use","code":..}, {"do":"change"}, {"do":"look"} or {"do":"sign-out"}
 //	GET, POST /earn  the parts with which a computer earns, docs/contracts/earn-computer-v1.md; {} without them
 //	GET  /beside  {"closed":true} while the printers and disks beside this computer are; {} where they never are
 //	POST /settings opens the page of the system where the person can change that
@@ -93,6 +103,8 @@ func Panel(c Computer) http.Handler {
 		}
 		say(w, at)
 	})
+	all.HandleFunc("GET /account", c.signIn)
+	all.HandleFunc("POST /account", c.signIn)
 	all.HandleFunc("GET /earn", c.Earn.serve)
 	all.HandleFunc("POST /earn", c.Earn.serve)
 	all.HandleFunc("GET /beside", func(w http.ResponseWriter, _ *http.Request) {
