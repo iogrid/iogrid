@@ -56,6 +56,7 @@ env:
   VERSION: ${{ inputs.version || github.event.client_payload.version }}
   PACKAGE: ${{ inputs.package || github.event.client_payload.package || 'iogrid' }}
   TEAM: ${{ vars.APPLE_TEAM_ID }}
+  UPDATE_KEY: ${{ vars.UPDATE_KEY }} # its public half: the small package is made only of a program that knows it
 
 jobs:
   # It needs no version that is there, and changes nothing.

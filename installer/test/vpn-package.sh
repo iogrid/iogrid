@@ -144,6 +144,7 @@ says on
 
 part "take it away"
 was=$(its_number)
+sudo mkdir -p "$folder/update/new" # as when it stops in the middle of an update
 sudo "$folder/uninstall"
 check "this Mac goes out as before" goes_out_at_home
 sleep 2
