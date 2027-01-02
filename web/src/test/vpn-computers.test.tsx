@@ -22,8 +22,16 @@ const TRIED = repo("installer/test/linux-repo.sh");
 const VPN = repo("vpn/README.md");
 const blocks = (page: Element) => [...page.querySelectorAll("pre")].map((pre) => pre.textContent!);
 
+/** How wide and high a webp of public/ is. */
+const sizeOf = (src: string) => {
+  const file = readFileSync(path.join(process.cwd(), "public", src));
+  expect(file.toString("latin1", 8, 16)).toBe("WEBPVP8X");
+  return [24, 27].map((at) => file.readUIntLE(at, 3) + 1);
+};
+
 afterEach(() => {
   cleanup();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -71,6 +79,40 @@ describe("the command for Linux", () => {
     expect(page).toHaveTextContent("It is a command today. The switch on the desktop comes next.");
   });
 
+  it("steps back behind the panel once the package brings it, and stays for a terminal", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("offline")));
+    const linux = async () => {
+      cleanup();
+      return render(await VpnPage({ searchParams: Promise.resolve({ on: "linux" }) })).container.querySelector<HTMLElement>("#linux")!;
+    };
+    const soon = async () => {
+      cleanup();
+      return render(await SoonPage({ params: Promise.resolve({ what: "vpn" }) })).container;
+    };
+    for (const value of ["", "false", "yes"]) {
+      vi.stubEnv("IOGRID_LINUX_VPN_HAS_SIGN", value);
+      const page = await linux();
+      expect(page).toHaveTextContent("It is a command today.");
+      expect(page).not.toHaveTextContent("Open “ioGrid VPN”");
+      expect(page, "the command of today does not ask").not.toHaveTextContent("It asks first");
+      expect(page.querySelector("img")).toBeNull();
+      expect(await soon()).toHaveTextContent("A command today, from our signed repository.");
+    }
+    vi.stubEnv("IOGRID_LINUX_VPN_HAS_SIGN", "true");
+    const page = await linux();
+    // The two blocks of the repositories stay, and the third is no block any more.
+    expect(blocks(page)).toHaveLength(2);
+    expect(page).toHaveTextContent("Open “ioGrid VPN” from your programs, and press the switch.");
+    expect(page).not.toHaveTextContent("It is a command today");
+    expect(page).toHaveTextContent("It asks first, because the connection ends when the VPN goes on.");
+    const words = [...page.textContent!.matchAll(/iogrid-vpn (on|off|places|month|status)\b/g)].map(([, word]) => word);
+    expect(new Set(words)).toEqual(new Set(["on", "off", "places", "month"]));
+    // The picture is there, in the size that the page keeps free for it.
+    const img = page.querySelector("img")!;
+    expect(sizeOf(img.getAttribute("src")!)).toEqual([img.width, img.height]);
+    expect(await soon()).toHaveTextContent("With a switch on the desktop, from our signed repository.");
+  });
+
   it("is copied with one click, and says so", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { ...window.navigator, clipboard: { writeText } });
@@ -106,9 +148,10 @@ describe("who sees it", () => {
     ["Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 Chrome/141.0 Safari/537.36", "Linux"],
     ["Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/141.0 Mobile Safari/537.36", null],
     ["Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 Chrome/141.0 Safari/537.36", null],
-    ["Mozilla/5.0 (Windows NT 10.0; Win64; x64)", null],
+    ["Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Windows"],
+    ["Mozilla/5.0 (Windows Phone 10.0; Android 6.0.1) Mobile Safari/537.36", null],
     ["", null],
-  ])("knows a computer with Linux by its request: %j", (agent, device) => expect(deviceOf(agent)).toBe(device));
+  ])("knows a computer by its request: %j", (agent, device) => expect(deviceOf(agent)).toBe(device));
 
   it("takes a laptop with Linux and a touch screen for what it is", () => {
     expect(whatIsHere({ userAgent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0", platform: "Linux x86_64", maxTouchPoints: 10 })).toBe("Linux");
@@ -122,6 +165,7 @@ it("names the buttons of the Mac as its menu does", () => {
   expect(panel).toContain("The code of your month");
   expect(render(<MacSteps />).container).toHaveTextContent(`choose “${button}”, and paste the code of your month.`);
   cleanup();
-  render(<UseIt works={[{ name: "Mac", here: true }]} />);
+  render(<UseIt works={[{ name: "Mac", here: true }, { name: "Linux", here: false, sign: true }]} />);
+  expect(screen.getByText("Linux").closest("li")).toHaveTextContent(`choose “${button}”. Paste the code.`);
   expect(screen.getByText("This Mac").closest("li")).toHaveTextContent(`choose “${button}”. Paste the code.`);
 });
