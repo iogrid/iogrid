@@ -125,6 +125,19 @@ spec:
                 configMapKeyRef: {name: build-gateway-config, key: PROGRAM_GATEWAY_AI_ONLY_ON, optional: true}
             - name: BILLING_SVC_URL
               value: http://billing-svc.iogrid.svc.cluster.local:8080
+            # Passes with which a customer's program goes straight to a computer (docs/contracts/direct-v1.md). It needs
+            # the answers above, and the key below. Off, the receipts of the passes from before are still taken.
+            - name: PROGRAM_GATEWAY_DIRECT
+              value: "off"
+            - name: PROGRAM_GATEWAY_DIRECT_KEYS
+              value: /etc/iogrid/direct-keys
+            - name: PROGRAM_GATEWAY_DIRECT_WAY
+              value: wss://api.iogrid.org/v1/vpn/way
+            # Whoever has no direct way may still go over this server.
+            - name: PROGRAM_GATEWAY_DIRECT_THROUGH
+              value: "on"
+            - name: VPN_SVC_URL
+              value: http://vpn-svc.iogrid.svc.cluster.local:8080
             # The VPN through a person's own computer (docs/contracts/vpn-v1.md, section 7).
             # It needs the line.
             - name: PROGRAM_GATEWAY_VPN
@@ -191,10 +204,16 @@ spec:
             - name: home-tls
               mountPath: /etc/iogrid/home-tls
               readOnly: true
+            - name: direct-keys
+              mountPath: /etc/iogrid/direct-keys
+              readOnly: true
       volumes:
         # The certificate of home.iogrid.org. Not there while the VPN is off.
         - name: home-tls
           secret: {secretName: iogrid-home-tls, optional: true}
+        # The key that signs passes straight to a computer, current.pem. Not there while they are off.
+        - name: direct-keys
+          secret: {secretName: iogrid-direct-keys, optional: true}
         # Signed by the cluster: shows billing-svc who calls (docs/adr/0004-paying-for-builds.md, section 8).
         - name: workload
           projected:

@@ -526,6 +526,16 @@ spec:
     services:
     - name: program-gateway
       port: 8080
+  # The passes straight to a computer (docs/contracts/direct-v1.md). No path says anything of a customer. The pass is in
+  # the answer, and the receipts are in the body.
+  - kind: Rule
+    match: Host(`build.iogrid.org`) && PathRegexp(`^/v1/direct/(start|keys|passes|receipts)$`)
+    middlewares:
+    - name: from-outside
+    priority: 100
+    services:
+    - name: program-gateway
+      port: 8080
   # The door for AI: its paths say nothing of a customer.
   - kind: Rule
     match: Host(`build.iogrid.org`) && PathRegexp(`^/v1/ai/(models|chat/completions|audio/(transcriptions|speech))$`)

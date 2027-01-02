@@ -151,7 +151,9 @@ PUBLISHED = {
         "/v1/sign-in-help/find", # of one that has none: for a Mac it needs a ticket
         # with a customer's key (ADR 0014)
         "/v1/programs/{id}/http", "/v1/programs/{id}/http/{...}",
-        "/v1/ai/models", "/v1/ai/chat/completions", "/v1/ai/audio/transcriptions", "/v1/ai/audio/speech"],
+        "/v1/ai/models", "/v1/ai/chat/completions", "/v1/ai/audio/transcriptions", "/v1/ai/audio/speech",
+        # a pass straight to a computer for a customer's key, and its receipts from the computer (ADR 0038)
+        "/v1/direct/start", "/v1/direct/keys", "/v1/direct/passes", "/v1/direct/receipts"],
 }
 
 # Only HTTPRoutes have this host. Its paths are those that the service sees.
