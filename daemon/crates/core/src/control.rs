@@ -649,7 +649,7 @@ pub(crate) mod tests {
         let machine = r#""code":3,"machine":{"account":"al…@example.com","iphone":false,"android":true,"connection":false,"programs":false,"programs_of_others":false,"help":false,"help_others":false,"share_internet":false,"own_devices":false,"#;
         assert!(answer.contains(machine), "{answer}");
         // Its warning is silent about a service that it does not hear of here.
-        std::fs::write(service.dir.path().join("share-my-internet"), "router").unwrap();
+        std::fs::write(service.dir.path().join("share-internet-yes"), "router").unwrap();
         iogrid_line::own_devices::choose(service.dir.path(), true).unwrap();
         let shares = service.raw("{\"cmd\":\"status\"}\n").await;
         assert!(

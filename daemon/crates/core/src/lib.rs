@@ -1844,7 +1844,7 @@ mod tests {
             .values()
             .all(|it| *it == serde_json::json!(false)));
         // It looks each time.
-        std::fs::write(dir.path().join("share-my-internet"), "router").unwrap();
+        std::fs::write(dir.path().join("share-internet-yes"), "router").unwrap();
         assert_eq!(ask().await["share_internet"], true);
         // A page of the internet that has given its name this address reads nothing.
         let other = http.get(&url).header("host", "example.com:7777");

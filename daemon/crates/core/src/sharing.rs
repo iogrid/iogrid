@@ -32,8 +32,11 @@ pub use at_home::{Here, Network, Senses, System};
 pub(crate) use counts::Counts;
 
 /// The yes: the router of the network in which it was said.
-const YES: &str = "share-my-internet";
-const LIMITS: &str = "share-my-internet-limits.json";
+const YES: &str = "share-internet-yes";
+const LIMITS: &str = "share-internet-limits.json";
+/// The same two until 0.1.24. There a link could write them, with nobody reading what they mean or pressing anything, so
+/// they say nothing about what the owner wants.
+const BEFORE: [&str; 2] = ["share-my-internet", "share-my-internet-limits.json"];
 const MONTH: &str = "share-my-internet-month.json";
 
 const EVERY: Duration = Duration::from_secs(1);
@@ -362,6 +365,11 @@ impl Sharing {
         lists: Arc<InMemoryFilter>,
         paused: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
+        for file in BEFORE {
+            if std::fs::remove_file(state_dir.join(file)).is_ok() {
+                tracing::info!(file, "what was chosen here before 0.1.25 counts no more");
+            }
+        }
         Self {
             state_dir: state_dir.into(),
             guard,

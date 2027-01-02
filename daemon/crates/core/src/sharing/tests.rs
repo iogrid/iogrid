@@ -202,6 +202,33 @@ fn whatever_else_stands_in_the_file_is_no_yes() {
     }
 }
 
+/// A link could write it there, with the limits that it liked.
+#[test]
+fn what_0_1_24_has_written_is_no_yes() {
+    let mut w = world();
+    std::fs::write(w.dir.path().join("share-my-internet"), format!("{HOME}\n")).unwrap();
+    std::fs::write(
+        w.dir.path().join("share-my-internet-limits.json"),
+        r#"{"mbits":1000,"month_gb":100000,"guests":50}"#,
+    )
+    .unwrap();
+    assert!(!chosen(w.dir.path()) && !w.lets());
+    w.sharing = starts(w.dir.path(), &w.place, &w.paused);
+    assert!(!w.lets());
+    let left: Vec<_> = std::fs::read_dir(w.dir.path()).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    let some = Limits {
+        guests: 2,
+        ..Limits::default()
+    };
+    some.write(w.dir.path()).unwrap();
+    w.says_yes();
+    w.sharing = starts(w.dir.path(), &w.place, &w.paused);
+    assert!(w.lets(), "a yes of today stays");
+    assert_eq!(Limits::read(w.dir.path()), some);
+}
+
 /// A no that comes while this program looks is not undone by what it has just seen.
 #[test]
 fn a_no_counts_when_it_is_said() {
