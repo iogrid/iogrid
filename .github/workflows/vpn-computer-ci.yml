@@ -116,7 +116,18 @@ jobs:
         with:
           go-version-file: vpn/go.mod
           cache-dependency-path: vpn/go.sum
-      - run: installer/test/mac-parts.sh
+      # By hand, before a release: with a test account of ours, the VPN is on while the whole ioGrid comes, and this Mac joins
+      # an account. Without them the trial says what it has not tried.
+      - name: The trial
+        env:
+          MAC_TRIAL_SIGN_IN: ${{ github.event_name == 'workflow_dispatch' && secrets.MAC_TRIAL_SIGN_IN || '' }}
+          MAC_TRIAL_TOKEN: ${{ github.event_name == 'workflow_dispatch' && secrets.MAC_TRIAL_TOKEN || '' }}
+        run: |
+          umask 077
+          if [ -n "$MAC_TRIAL_SIGN_IN" ]; then printf '%s\n' "$MAC_TRIAL_SIGN_IN" >"$RUNNER_TEMP/sign-in"; export SIGN_IN="$RUNNER_TEMP/sign-in"; fi
+          if [ -n "$MAC_TRIAL_TOKEN" ]; then printf '%s\n' "$MAC_TRIAL_TOKEN" >"$RUNNER_TEMP/token"; export TOKEN="$RUNNER_TEMP/token"; fi
+          unset MAC_TRIAL_SIGN_IN MAC_TRIAL_TOKEN
+          installer/test/mac-parts.sh
 
   mac-wrong-packages:
     name: wrong packages on a Mac
