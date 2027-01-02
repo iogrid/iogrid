@@ -224,15 +224,46 @@ func (m *Mac) Switch(ctx context.Context, id string, on, agreed bool) (Answer, e
 	case on && is.State == earn.StateOff && !slices.Contains(m.Open(ctx), id):
 		return Answer{}, earn.Coming
 	}
-	if on {
-		_, err = m.Daemon.Agree(ctx, id)
-	} else {
-		_, err = m.Daemon.Switch(ctx, id, false)
+	return m.ask(ctx, id, func() error {
+		if on {
+			_, err = m.Daemon.Agree(ctx, id)
+		} else {
+			_, err = m.Daemon.Switch(ctx, id, false)
+		}
+		return err
+	})
+}
+
+// Join puts this Mac into the account of which token is a pairing token. In another account than before it is a new Mac, and
+// nothing of what the person before has chosen about people at the VPN counts. In the same one it stays what it is.
+func (m *Mac) Join(ctx context.Context, token string) (Answer, error) {
+	now, err := m.settled(ctx)
+	if err != nil {
+		return Answer{}, noAnswer(err)
+	}
+	if !now.Mine {
+		return Answer{}, earn.NotAllowed
+	}
+	return m.ask(ctx, "", func() error {
+		_, err := m.Daemon.Join(ctx, token)
+		return err
+	})
+}
+
+// ask has one thing done, and waits until iogridd is back from that. It starts again some seconds after each change, so it can
+// go in the middle of the next question; whatever is asked for here may be asked for twice.
+func (m *Mac) ask(ctx context.Context, part string, what func() error) (Answer, error) {
+	err := what()
+	if errors.Is(err, earn.ErrNotThere) {
+		if _, err = m.settled(ctx); err == nil {
+			err = what()
+		}
 	}
 	if err != nil {
 		return Answer{}, noAnswer(err)
 	}
-	if now, err = m.settled(ctx, id); err != nil {
+	now, err := m.settled(ctx, part)
+	if err != nil {
 		return Answer{}, noAnswer(err)
 	}
 	return m.answer(now, nil, m.Open(ctx)), nil

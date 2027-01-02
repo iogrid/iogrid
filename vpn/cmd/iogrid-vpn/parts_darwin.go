@@ -19,7 +19,7 @@ func init() {
 	orders["parts"] = func(args []string) error {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return parts(ctx, thisMac(), os.Geteuid() == 0, args, os.Stdout, os.Stderr)
+		return parts(ctx, thisMac(), os.Geteuid() == 0, args, os.Stdin, os.Stdout, os.Stderr)
 	}
 }
 

@@ -31,14 +31,16 @@ type made struct {
 	is    earn.Modules
 	heard []string
 	// say stands in the place of its answer.
-	say    string
-	runs   []string // the commands of macOS
-	steps  []Work
-	open   []string
-	fetch  error
-	fails  string // what postinstall says when the installer fails
-	forgot int
-	socket net.Listener
+	say     string
+	answer2 map[string]string // the same for one question
+	goes    int               // so often it starts again instead of an answer to a change
+	runs    []string          // the commands of macOS
+	steps   []Work
+	open    []string
+	fetch   error
+	fails   string // what postinstall says when the installer fails
+	forgot  int
+	socket  net.Listener
 }
 
 func aMac(t *testing.T) *made {
@@ -109,6 +111,17 @@ func (m *made) answers1(line string) string {
 	_ = json.Unmarshal([]byte(line), &q)
 	if m.say != "" {
 		return m.say
+	}
+	if its := m.answer2[q.Cmd]; its != "" {
+		return its
+	}
+	if q.Cmd != "modules" && m.goes > 0 {
+		m.goes--
+		return ""
+	}
+	if q.Cmd == "join" {
+		m.heard = append(m.heard, strings.TrimSpace(line))
+		m.is.Connected, m.is.Account = true, "new@example.org"
 	}
 	if q.Cmd == "switch" {
 		m.heard = append(m.heard, strings.TrimSpace(line))
@@ -330,6 +343,53 @@ func TestSwitching(t *testing.T) {
 		if got := strings.Join(m.heard, "\n"); got != one.whatItHeard {
 			t.Errorf("%s: it heard %q", name, got)
 		}
+	}
+}
+
+func TestJoining(t *testing.T) {
+	t.Parallel()
+	m := aMac(t)
+	if _, err := m.Join(t.Context(), "a.b"); Refusal(err).Code != earn.Broken {
+		t.Error("nothing is there, and", err)
+	}
+	m.is.Connected, m.is.Account = false, ""
+	m.installs(t)
+	a, err := m.Join(t.Context(), "a.b")
+	if err != nil || !a.Whole.Connected || a.Account != "new@example.org" || strings.Join(m.heard, "\n") != `{"cmd":"join","token":"a.b"}` {
+		t.Error(err, a.Whole, m.heard)
+	}
+	for say, want := range map[string]No{
+		`{"ok":false,"error":"ioGrid did not answer.","why":"offline"}`: {Code: earn.Offline},
+		`{"ok":false,"error":"ioGrid refused: it is used."}`:            {Code: earn.Broken, Words: "ioGrid refused: it is used."},
+	} {
+		now, _ := json.Marshal(map[string]any{"ok": true, "modules": m.is})
+		m.answer2 = map[string]string{"modules": string(now) + "\n", "join": say + "\n"}
+		if _, err := m.Join(t.Context(), "a.b"); err == nil || Refusal(err) != want {
+			t.Errorf("%+v", Refusal(err))
+		}
+	}
+	m.answer2, m.is.Mine = nil, false
+	if _, err := m.Join(t.Context(), "a.b"); Refusal(err).Code != earn.NotAllowed {
+		t.Error(err)
+	}
+}
+
+// Some seconds after each change it starts again, and the next change can meet just that.
+func TestAChangeWhileItStartsAgain(t *testing.T) {
+	t.Parallel()
+	m := aMac(t)
+	m.installs(t)
+	m.goes = 1
+	if a, err := m.Switch(t.Context(), "iphone", true, true); err != nil || !a.part("iphone").On {
+		t.Error(err)
+	}
+	m.goes = 1
+	if _, err := m.Join(t.Context(), "a.b"); err != nil {
+		t.Error(err)
+	}
+	m.goes = 9
+	if _, err := m.Switch(t.Context(), "iphone", false, false); Refusal(err).Code != earn.Broken {
+		t.Error("it never answers, and", err)
 	}
 }
 

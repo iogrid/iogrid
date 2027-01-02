@@ -11,6 +11,8 @@
 //! The same way changes what a connected Mac does for others. Only what comes through here
 //! can switch something on: no server of ours can. "Share my internet" needs one click more, on the page that
 //! this program shows itself: the website has no say in what stands there.
+//!
+//! The application on a Mac has the sign-in of the person itself and needs no browser, see [`Connector::join`].
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
@@ -221,6 +223,23 @@ impl Connector {
                 .map_err(|e| format!("{THIS} could not store what you have chosen: {e}"))?;
         }
         self.share(wish_of(order)).await
+    }
+
+    /// Into the account of which this is a pairing token, for the application on this Mac (docs/adr/0036). The kernel
+    /// has said who asks there, and no link of somebody else gets this far: so a Mac of another account moves too. The
+    /// error is for the person, and its word for the application if there is one.
+    #[cfg(unix)]
+    pub(crate) async fn join(&self, token: &str) -> Result<(), (String, Option<&'static str>)> {
+        use iogrid_transport::identity::IdentityError::NoAnswer;
+        let _one = self.one.lock().await;
+        run_pair(&self.state_dir, token, None, true, false)
+            .await
+            .map_err(|e| {
+                let silent = matches!(e.downcast_ref(), Some(NoAnswer(_)));
+                (refusal(&e), silent.then_some(crate::control::OFFLINE))
+            })?;
+        self.start_again();
+        Ok(())
     }
 
     /// ioGrid's AI models on this Mac, for the page on it ([`crate::services`]), and customers' programs on
@@ -655,6 +674,7 @@ fn of_a_mac(config: &DaemonConfig, looks: &Looks) -> Vec<(&'static str, String)>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
     use iogrid_transport::identity::{IdentityBundle, IdentityError};
 
     impl Connector {
@@ -1170,6 +1190,35 @@ mod tests {
         });
         connector.give_space_back().await;
         assert!(!DaemonConfig::read(dir.path()).unwrap().give_space_back);
+    }
+
+    #[tokio::test]
+    async fn the_application_moves_a_mac_of_another_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let (connector, renewal) = connector(&DaemonConfig {
+            coordinator_url: crate::pair::tests::service().await,
+            provider_id: "of-before".into(),
+            account: "be…@example.com".into(),
+            ..config(&dir)
+        });
+        own_devices::choose(dir.path(), true).unwrap();
+        // What is refused changes nothing.
+        let (words, why) = connector.join("bad").await.unwrap_err();
+        assert!(words.contains("not valid") && why.is_none(), "{words}");
+        let read = || DaemonConfig::read(dir.path()).unwrap();
+        assert_eq!(read().provider_id, "of-before");
+        assert!(own_devices::chosen(dir.path()));
+        let token = format!("good.{}", URL_SAFE_NO_PAD.encode("ne…@example.com"));
+        connector.join(&token).await.unwrap();
+        assert_eq!(read().account, "ne…@example.com");
+        // The one before has said yes to that, for devices of his own.
+        assert!(!own_devices::chosen(dir.path()));
+        // A yes of the new one stays when he signs in once more.
+        own_devices::choose(dir.path(), true).unwrap();
+        connector.join(&token).await.unwrap();
+        assert!(own_devices::chosen(dir.path()));
+        tokio::time::sleep(LAST_WORDS * 2).await;
+        assert!(renewal.is_due(), "it starts again as this machine");
     }
 
     #[test]

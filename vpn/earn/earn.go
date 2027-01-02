@@ -146,22 +146,27 @@ type Daemon struct{ Socket string }
 
 // Modules is how it is now.
 func (d Daemon) Modules(ctx context.Context) (Modules, error) {
-	return d.modules(ctx, map[string]any{"cmd": "modules"})
+	return d.modules(ctx, usual, map[string]any{"cmd": "modules"})
 }
 
 // Switch answers with how it is afterwards.
 func (d Daemon) Switch(ctx context.Context, part string, on bool) (Modules, error) {
-	return d.modules(ctx, map[string]any{"cmd": "switch", "module": part, "on": on})
+	return d.modules(ctx, usual, map[string]any{"cmd": "switch", "module": part, "on": on})
 }
 
 // Agree switches a part on for a person who has read what it means.
 func (d Daemon) Agree(ctx context.Context, part string) (Modules, error) {
-	return d.modules(ctx, map[string]any{"cmd": "switch", "module": part, "on": true, "agreed": true})
+	return d.modules(ctx, usual, map[string]any{"cmd": "switch", "module": part, "on": true, "agreed": true})
+}
+
+// Join puts this computer into the account of which token is a pairing token.
+func (d Daemon) Join(ctx context.Context, token string) (Modules, error) {
+	return d.modules(ctx, joins, map[string]any{"cmd": "join", "token": token})
 }
 
 // Connect is the address with which a browser of this computer connects it to an account. It counts once.
 func (d Daemon) Connect(ctx context.Context) (string, error) {
-	said, _, err := d.ask(ctx, map[string]any{"cmd": "connect"})
+	said, _, err := d.ask(ctx, usual, map[string]any{"cmd": "connect"})
 	if err != nil {
 		return "", err
 	}
@@ -173,8 +178,8 @@ func (d Daemon) Connect(ctx context.Context) (string, error) {
 	return "", Broken
 }
 
-func (d Daemon) modules(ctx context.Context, question any) (Modules, error) {
-	_, m, err := d.ask(ctx, question)
+func (d Daemon) modules(ctx context.Context, patience time.Duration, question any) (Modules, error) {
+	_, m, err := d.ask(ctx, patience, question)
 	if err == nil && m == nil {
 		err = ErrTooOld
 	}
@@ -184,10 +189,15 @@ func (d Daemon) modules(ctx context.Context, question any) (Modules, error) {
 	return *m, nil
 }
 
-const mostAnswer = 64 << 10
+const (
+	mostAnswer = 64 << 10
+	// How long an answer may take. For joining iogridd asks our service, up to three times.
+	usual = 20 * time.Second
+	joins = 4 * time.Minute
+)
 
-func (d Daemon) ask(ctx context.Context, question any) (said []string, m *Modules, err error) {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+func (d Daemon) ask(ctx context.Context, patience time.Duration, question any) (said []string, m *Modules, err error) {
+	ctx, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
 	c, err := new(net.Dialer).DialContext(ctx, "unix", d.Socket)
 	if err != nil {

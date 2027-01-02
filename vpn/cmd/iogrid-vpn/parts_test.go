@@ -21,7 +21,8 @@ func TestThePartsForTheApp(t *testing.T) {
 	m := &grow.Mac{Root: dir, Daemon: earn.Daemon{Socket: filepath.Join(dir, "s")}, Looks: func() grow.Looks { return grow.Looks{} },
 		Open: func(context.Context) []string { return nil }, Pause: time.Millisecond, Starts: time.Millisecond}
 	var out, no bytes.Buffer
-	if err := parts(t.Context(), m, false, nil, &out, &no); err != nil || no.Len() > 0 || strings.Count(out.String(), "\n") != 1 {
+	nothing := strings.NewReader("")
+	if err := parts(t.Context(), m, false, nil, nothing, &out, &no); err != nil || no.Len() > 0 || strings.Count(out.String(), "\n") != 1 {
 		t.Fatalf("%v %q %q", err, out.String(), no.String())
 	}
 	var a grow.Answer
@@ -33,18 +34,24 @@ func TestThePartsForTheApp(t *testing.T) {
 		"on iphone":          `{"error":"broken"}`,
 		"on iphone --agreed": `{"error":"broken"}`,
 		"add":                `{"error":"not_allowed"}`,
+		"join":               `{"error":"broken","words":"This command reads one line from its input: {\"token\":\"...\"}"}`,
 	} {
 		out.Reset()
 		no.Reset()
-		if err := parts(t.Context(), m, false, strings.Fields(args), &out, &no); !errors.Is(err, errSaid) || out.Len() > 0 || no.String() != want+"\n" {
+		if err := parts(t.Context(), m, false, strings.Fields(args), nothing, &out, &no); !errors.Is(err, errSaid) || out.Len() > 0 || no.String() != want+"\n" {
 			t.Errorf("%q: %v %q %q", args, err, out.String(), no.String())
 		}
 	}
+	for line, want := range map[string]string{"{\"token\":\"a.b\"}\n": "a.b", `{"token":"a.b"}`: "a.b", `{"token":""}`: "", "a.b\n": "", `{"token":7}`: ""} {
+		if got, err := tokenFrom(strings.NewReader(line)); got != want || (err == nil) != (want != "") {
+			t.Errorf("%q: %q %v", line, got, err)
+		}
+	}
 	// It runs as root, so nothing but these words means anything.
-	for _, args := range []string{"on", "on iphone --agreed --yes", "on --agreed iphone", "off iphone --agreed", "on /etc", "add /tmp/iogrid.pkg", "add --from http://x", "iphone on", "-"} {
+	for _, args := range []string{"on", "on iphone --agreed --yes", "on --agreed iphone", "off iphone --agreed", "on /etc", "add /tmp/iogrid.pkg", "add --from http://x", "join a-token", "iphone on", "-"} {
 		out.Reset()
 		no.Reset()
-		if err := parts(t.Context(), m, true, strings.Fields(args), &out, &no); !errors.Is(err, errUsage) || out.Len()+no.Len() > 0 {
+		if err := parts(t.Context(), m, true, strings.Fields(args), nothing, &out, &no); !errors.Is(err, errUsage) || out.Len()+no.Len() > 0 {
 			t.Errorf("%q: %v %q %q", args, err, out.String(), no.String())
 		}
 	}

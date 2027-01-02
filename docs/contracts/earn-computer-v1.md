@@ -49,10 +49,11 @@ The socket is the one of [`control.rs`](../../daemon/crates/core/src/control.rs)
 | `{"cmd":"switch","module":"programs","on":false}` | root, and who set it up | as `modules`, after the change |
 | `{"cmd":"switch","module":"iphone","on":true,"agreed":true}` | the same | the same. `agreed`: the person has read every sentence of `means`, and has said yes to that |
 | `{"cmd":"connect"}` | the same | before it one line `say` with the address for the browser. It counts once, for 30 minutes, in a browser of this computer and of the account that has asked. One that root has asked for counts from each account |
+| `{"cmd":"join","token":"…"}` | the same, and only on a Mac | as `modules`, once this Mac is in the account of which that is a pairing token (`POST /api/v1/provide/pairing-tokens`, good once, for half an hour). A Mac of another account moves, and is a new one there |
 
 The address is `https://iogrid.org/connect#v=1&s=…&system=linux&name=…&memory=…&cpus=…&programs=on|off`, and `&machine=…` when the computer has been in an account before. The page there brings the permission of the account back to `POST http://127.0.0.1:7777/connect`, as on a Mac ([ADR 0011](../adr/0011-a-mac-joins-without-the-terminal.md)). **The address has a secret in it and never stands on a command line:** every account of the computer can read those.
 
-Who may not hears `{"ok":false,"error":"…","why":"not_allowed"}`. A yes to a part that has `means`, without `agreed`, hears `"why":"read_first"`, and nothing changes: so a program that does not know of those sentences cannot say yes for a person who has not seen them. An `iogridd` from before answers `this iogridd does not know that`: then it is too old, and the panel offers the newer one.
+Who may not hears `{"ok":false,"error":"…","why":"not_allowed"}`. A yes to a part that has `means`, without `agreed`, hears `"why":"read_first"`, and nothing changes: so a program that does not know of those sentences cannot say yes for a person who has not seen them. When our service did not answer a `join`, `why` is `offline`, and nothing has changed. An `iogridd` from before answers `this iogridd does not know that`: then it is too old, and the panel offers the newer one.
 
 ```json
 {"ok":true,"modules":{
@@ -157,9 +158,10 @@ On a Mac there is one app, in Swift, and no panel. It runs the program of the VP
 | `parts` | everybody | how everything is |
 | `parts on <part> --agreed` | who set ioGrid up here | switches it on. Without `--agreed`, which says that the person has read every sentence of `means`: `read_first` |
 | `parts off <part>` | the same | switches it off. A part that is off already is no error |
+| `parts join` | the same | puts this Mac into the account of the person, without a browser. It reads one line from its standard input, `{"token":"…"}`, a pairing token that the app has got with the sign-in of the person. It ends when the Mac is in the account. The same account again changes nothing; out of another account the Mac moves to this one, and is a new one there |
 | `sudo … parts add` | root | brings the whole ioGrid to a Mac that has the VPN alone. It switches nothing on. Where it is there and answers, nothing happens |
 
-Each answer is one line of JSON. The first three commands and `add` answer with how everything is then, on standard output, and end with 0. A no is `{"error":"<code>"}` with a code of section 2, on standard error, and the
+Each answer is one line of JSON. They all answer with how everything is then, on standard output, and end with 0. A no is `{"error":"<code>"}` with a code of section 2, on standard error, and the
 command ends with 1. With `"words"` it says more than its code, in a sentence for people.
 
 ```json
