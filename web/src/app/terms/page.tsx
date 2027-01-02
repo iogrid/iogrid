@@ -15,7 +15,7 @@ export const metadata: Metadata = {
 // /terms (Closes #463): the one page with the terms. /legal/tos and /legal/aup lead here.
 
 /** The texts below; the one for owners has its own date. */
-const LAST_UPDATED = "2027-01-01";
+const LAST_UPDATED = "2027-01-02";
 
 /** What the signs of others ask for (design/os.tsx, web/THIRD_PARTY.md). The sentence about the robot is Google's own. */
 const SIGNS = [
@@ -52,8 +52,8 @@ const CUSTOMER_TOS = [
     body: (
       <>
         The VPN leads what your device sends and receives through a computer of ioGrid, so that websites meet you at the place that you
-        choose. A device that is signed in pays from your balance: {VPN_PRICE}. Who signs in gets {VPN.start} GRID once. When your balance is
-        empty the VPN ends, and you owe nothing. A device without a sign-in has {VPN.freeGB} GB a month. A month that you paid before
+        choose. You pay from your balance: {VPN_PRICE}. Who signs in gets {VPN.start} GRID once. When your balance is empty the VPN
+        ends, and you owe nothing. Where the VPN asks for no account, as in its older versions, it has {VPN.freeGB} GB a month. A month that you paid before
         runs to its end. We do not have its code and cannot give it to you again: keep it. The computer that you go out through sees which servers you reach and from which address you come:{" "}
         <a href={`${VPN.page}#${WHO_SEES_WHAT}`}>who sees what</a>. The Acceptable Use Policy below holds for the VPN too.
       </>

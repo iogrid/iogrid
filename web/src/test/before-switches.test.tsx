@@ -44,7 +44,7 @@ it.each([
   vi.stubEnv(SETTING, value);
   vi.stubEnv("VPN_HOMES", homes);
   const { container } = render(<TermsPage />);
-  expect(container).toHaveTextContent("Last updated 2027-01-01.");
+  expect(container).toHaveTextContent("Last updated 2027-01-02.");
   expect(container).toHaveTextContent(`Version of ${date}`);
   // Nobody reads of guests in his home before they can come.
   expect(/Share my internet|people at our VPN/i.test(container.textContent!)).toBe(homes === "on");

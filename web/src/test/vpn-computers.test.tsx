@@ -1,4 +1,4 @@
-/** The VPN on a computer, as /vpn and /balance/vpn say it: word for word what our repositories and programs have. */
+/** The VPN on a computer, as /vpn says it: word for word what our repositories and programs have. */
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
@@ -8,10 +8,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import InstallPage from "@/app/install/page";
 import SoonPage from "@/app/soon/[what]/page";
 import VpnPage from "@/app/vpn/page";
-import { UseIt } from "@/components/balance/works";
 import { deviceOf, whatIsHere } from "@/lib/vpn";
 import { LinuxSteps } from "@/outside/linux-steps";
 import { MacSteps } from "@/outside/mac-steps";
+import { WindowsSteps } from "@/outside/windows-steps";
 
 vi.mock("next/headers", () => ({ headers: async () => new Headers(), cookies: async () => ({ getAll: () => [] }) }));
 vi.mock("@/lib/auth", () => ({ auth: async () => null }));
@@ -20,6 +20,8 @@ const repo = (file: string) => readFileSync(path.join(process.cwd(), "..", file)
 const README = repo("installer/README.md");
 const TRIED = repo("installer/test/linux-repo.sh");
 const VPN = repo("vpn/README.md");
+/** What somebody is told to type after the name of the program. */
+const wordsOf = (page: Element) => new Set([...page.querySelectorAll("code, pre")].flatMap((one) => /^iogrid-vpn ([a-z-]+)/.exec(one.textContent!)?.[1] ?? []));
 const blocks = (page: Element) => [...page.querySelectorAll("pre")].map((pre) => pre.textContent!);
 
 /** How wide and high a webp of public/ is. */
@@ -37,7 +39,7 @@ afterEach(() => {
 
 describe("the command for Linux", () => {
   it("takes our signed repository as the installer's README has it, and as its test tries it", () => {
-    const [debian, fedora, on, ...more] = blocks(render(<LinuxSteps />).container);
+    const [debian, fedora, signIn, on, ...more] = blocks(render(<LinuxSteps />).container);
     expect(more).toEqual([]);
     for (const [block, file, name] of [
       [debian!, "/etc/apt/sources.list.d/iogrid.sources", "iogrid.sources"],
@@ -55,7 +57,7 @@ describe("the command for Linux", () => {
     }
     // The lists are read after the file with our address is there.
     expect(debian!.lastIndexOf("sudo apt update")).toBeGreaterThan(debian!.indexOf("curl -fsSLo"));
-    expect(on).toBe("iogrid-vpn on");
+    expect([signIn, on]).toEqual(["iogrid-vpn sign-in", "iogrid-vpn on"]);
   });
 
   // A line that is copied alone would take the next one for the answer to a question for a password.
@@ -73,9 +75,9 @@ describe("the command for Linux", () => {
 
   it("uses only words that the program knows, and says what it is today", () => {
     const page = render(<LinuxSteps />).container;
-    const words = [...page.textContent!.matchAll(/iogrid-vpn (on|off|places|month|status)\b/g)].map(([, word]) => word);
-    expect(new Set(words)).toEqual(new Set(["on", "off", "places", "month"]));
-    for (const word of words) expect(VPN).toMatch(new RegExp(`\`${word}\``));
+    const words = wordsOf(page);
+    expect(words).toEqual(new Set(["sign-in", "on", "off", "places", "sign-out"]));
+    for (const word of words) expect(VPN).toMatch(new RegExp(`^iogrid-vpn ${word}\\b`, "m"));
     expect(page).toHaveTextContent("It is a command today. The switch on the desktop comes next.");
   });
 
@@ -102,11 +104,10 @@ describe("the command for Linux", () => {
     const page = await linux();
     // The two blocks of the repositories stay, and the third is no block any more.
     expect(blocks(page)).toHaveLength(2);
-    expect(page).toHaveTextContent("Open “ioGrid VPN” from your programs, and press the switch.");
+    expect(page).toHaveTextContent("Open “ioGrid VPN” from your programs. Your email, then the six digits from the mail. Then press the switch");
     expect(page).not.toHaveTextContent("It is a command today");
     expect(page).toHaveTextContent("It asks first, because the connection ends when the VPN goes on.");
-    const words = [...page.textContent!.matchAll(/iogrid-vpn (on|off|places|month|status)\b/g)].map(([, word]) => word);
-    expect(new Set(words)).toEqual(new Set(["on", "off", "places", "month"]));
+    expect(wordsOf(page)).toEqual(new Set(["sign-in", "on", "off", "places", "sign-out"]));
     // The picture is there, in the size that the page keeps free for it.
     const img = page.querySelector("img")!;
     expect(sizeOf(img.getAttribute("src")!)).toEqual([img.width, img.height]);
@@ -158,14 +159,20 @@ describe("who sees it", () => {
   });
 });
 
-it("names the buttons of the Mac as its menu does, and the one for a month as the other systems do", () => {
+it("names the button of the Mac as its menu does", () => {
   const menu = repo("installer/macos/statusbar/Sources/IogriddStatusbar/Window.swift");
   expect(menu).toContain("\"Uninstall ioGrid…\"");
   expect(render(<MacSteps />).container).toHaveTextContent("Choose “Uninstall ioGrid…” in its menu.");
-  expect(render(<MacSteps />).container).not.toHaveTextContent(/month/i);
-  const button = "I have a month on another device";
-  cleanup();
-  render(<UseIt works={[{ name: "Mac", here: true }, { name: "Linux", here: false, sign: true }]} />);
-  expect(screen.getByText("Linux").closest("li")).toHaveTextContent(`choose “${button}”. Paste the code.`);
-  expect(screen.getByText("This Mac").closest("li")).toHaveTextContent(`choose “${button}”. Paste the code.`);
+});
+
+// A computer signs in: it takes no month, and nothing there is free.
+it.each([
+  ["the Mac", <MacSteps key="mac" />],
+  ["Windows", <WindowsSteps key="windows" />],
+  ["the command of Linux", <LinuxSteps key="command" />],
+  ["the desktop of Linux", <LinuxSteps key="desktop" sign />],
+])("signs somebody in on %s, and says no more of it", (_, steps) => {
+  const page = render(steps).container;
+  expect(page).toHaveTextContent("Your email, then the six digits from the mail.");
+  expect(page).not.toHaveTextContent(/month|free|your number|account/i);
 });

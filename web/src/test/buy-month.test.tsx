@@ -116,10 +116,10 @@ afterEach(() => {
   for (const f of [sent, copied, signedOut]) f.mockReset();
 });
 
-const open = (mac = false, person = PERSON, device: Here | null = null, windows = false, sign = false, android = false) =>
+const open = (person = PERSON, device: Here | null = null, android = false) =>
   render(
     <WalletProvider>
-      <BuyMonth person={person} open={{ mac, windows, android, sign }} device={device} />
+      <BuyMonth person={person} android={android} device={device} />
     </WalletProvider>,
   );
 const press = async (name: string | RegExp) => fireEvent.click(await screen.findByRole("button", { name }));
@@ -135,7 +135,7 @@ const keep = (month: object) => window.localStorage.setItem(PLACE, JSON.stringif
 
 describe("a month of the VPN on the website", () => {
   it("shows the code, pays only when it is kept, and says what to do with it", async () => {
-    open(true);
+    open();
     await heading("A month of the VPN");
     await reads("Five devices at the same time");
     await reads("It does not renew itself");
@@ -161,14 +161,12 @@ describe("a month of the VPN on the website", () => {
     expect(screen.getByTestId("month-code")).toHaveTextContent(grouped(code));
     expect(screen.getByRole("img", { name: /QR code/ })).toBeInTheDocument();
     for (const [title, way, href] of [
-      ["Mac", "Get the app for the Mac", "/vpn#mac"],
-      ["Linux", "Get the command for Linux", "/vpn?on=linux#linux"],
       ["iPhone", "Ask for the app for the iPhone", "/ask?for=vpn"],
     ]) {
       expect(screen.getByText(title!)).toBeInTheDocument();
       expect(screen.getByRole("link", { name: way })).toHaveAttribute("href", href);
     }
-    for (const name of [/Windows/, /Android/]) expect(document.body).not.toHaveTextContent(name);
+    for (const name of [/\bMac\b/, /Windows/, /Linux/, /Android/]) expect(document.body).not.toHaveTextContent(name);
   });
 
   it("gives a month for nothing to whoever shares their internet, also with an empty balance", async () => {
@@ -195,14 +193,6 @@ describe("a month of the VPN on the website", () => {
     expect(said).not.toContain(grouped(code));
     for (const [, body] of sent.mock.calls) expect(Object.keys(body).filter((k) => !["workspace_id", "paid", "most"].includes(k))).toEqual([]);
     expect(window.location.href).not.toContain(code);
-  });
-
-  it("names no Mac while nobody can get the VPN for it", async () => {
-    keep({ code: CODE, kept: true, paid: 1 });
-    open();
-    await heading("Your month is paid.");
-    expect(await screen.findByText("Linux")).toBeInTheDocument();
-    expect(screen.queryByText("Mac")).toBeNull();
   });
 
   it("takes a second press of the button that showed the code for nothing", async () => {
@@ -443,7 +433,7 @@ describe("a month of the VPN on the website", () => {
     price = undefined;
     const first = open();
     expect(await screen.findByText(/No month is sold right now/)).toBeInTheDocument();
-    expect(document.body, "what is there without one").toHaveTextContent("2 GB a month are free on each of your devices.");
+    expect(document.body, "what is there without one").toHaveTextContent("1 GB costs 1 GRID.");
     expect(screen.getByRole("link", { name: "See the VPN" })).toHaveAttribute("href", "/vpn");
     first.unmount();
 
@@ -573,24 +563,13 @@ describe("a month of the VPN, when something goes wrong or somebody else is ther
       expect(screen.getByTestId("today").compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     let one = open();
     before(await screen.findByRole("button", { name: "Get my code" }));
-    expect(places()).toEqual(["Linux", "iPhone"]);
-    expect(screen.getByTestId("today")).toHaveTextContent("Not on the Mac, Windows and Android yet.");
-    one.unmount();
-    one = open(true);
-    before(await screen.findByRole("button", { name: "Get my code" }));
-    expect(places()).toEqual(["Mac", "Linux", "iPhone"]);
-    expect(screen.getByTestId("today")).toHaveTextContent("Not on Windows and Android yet.");
+    expect(places()).toEqual(["iPhone"]);
+    expect(screen.getByTestId("today")).toHaveTextContent("Not on Android yet.");
     expect(screen.getByTestId("today")).toHaveTextContent("With the ioGrid app, which is by invitation.");
     one.unmount();
-    one = open(true, PERSON, null, true);
+    one = open(PERSON, null, true);
     before(await screen.findByRole("button", { name: "Get my code" }));
-    expect(places()).toEqual(["Mac", "Windows", "Linux", "iPhone"]);
-    expect(screen.getByTestId("today")).toHaveTextContent("Not on Android yet.");
-    expect(screen.getByRole("link", { name: "Get the app for Windows" })).toHaveAttribute("href", "/vpn?on=windows#windows");
-    one.unmount();
-    one = open(true, PERSON, null, true, false, true);
-    before(await screen.findByRole("button", { name: "Get my code" }));
-    expect(places()).toEqual(["Mac", "Windows", "Android", "Linux", "iPhone"]);
+    expect(places()).toEqual(["Android", "iPhone"]);
     expect(screen.getByTestId("today")).not.toHaveTextContent("Not on");
     one.unmount();
     has = 12n * GRID;
@@ -599,14 +578,12 @@ describe("a month of the VPN, when something goes wrong or somebody else is ther
   });
 
   it.each([
-    ["Mac", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", "MacIntel", 0, ["This Mac", "Linux", "iPhone"], false],
-    ["Linux", "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0", "Linux x86_64", 0, ["This computer with Linux", "Mac", "iPhone"], false],
-    ["iPhone", "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X)", "iPhone", 5, ["This iPhone", "Mac", "Linux"], false],
-    ["Windows", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Win32", 0, ["Mac", "Linux", "iPhone"], false],
-    ["Windows", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Win32", 0, ["This Windows PC", "Mac", "Linux", "iPhone"], true],
-  ] as const)("has the way for the device in front first: %s", async (device, userAgent, platform, maxTouchPoints, order, windows) => {
+    ["iPhone", "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X)", "iPhone", 5, ["This iPhone", "Android"]],
+    ["Android", "Mozilla/5.0 (Linux; Android 16; Pixel 9)", "Linux armv81", 5, ["This Android phone", "iPhone"]],
+    ["Linux", "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0", "Linux x86_64", 0, ["Android", "iPhone"]],
+  ] as const)("has the way for the device in front first: %s", async (device, userAgent, platform, maxTouchPoints, order) => {
     for (const [name, value] of Object.entries({ userAgent, platform, maxTouchPoints })) Object.defineProperty(window.navigator, name, { value, configurable: true });
-    open(true, PERSON, device, windows);
+    open(PERSON, device, true);
     await screen.findByRole("button", { name: "Get my code" });
     expect(places()).toEqual(order);
     for (const name of ["userAgent", "platform", "maxTouchPoints"]) Reflect.deleteProperty(window.navigator, name);
@@ -615,37 +592,21 @@ describe("a month of the VPN, when something goes wrong or somebody else is ther
   it("says what an Android phone does with the code, once its app is there", async () => {
     keep({ code: CODE, kept: true, paid: 1 });
     paid.add(await paidWith(CODE, 1));
-    open(true, PERSON, "Android", false, false, true);
+    open(PERSON, "Android", true);
     expect(await screen.findByText(/^Open ioGrid, tap what is left of your free 2 GB/)).toHaveTextContent("“I have a month on another device”. Type or paste the code.");
     expect(screen.getByRole("link", { name: "Get the app for Android" })).toHaveAttribute("href", "/vpn#android");
   });
 
-  it("sends whoever has the panel on Linux to it, and the others to the command", async () => {
-    const line = () => screen.getByText("Linux").closest("li")!;
-    const offer = open(true, PERSON, "Linux", true, true);
-    await screen.findByRole("button", { name: "Get my code" });
-    expect(line()).not.toHaveTextContent("command");
-    expect(within(line()).getByRole("link", { name: /^Get the app/ })).toHaveAttribute("href", "/vpn?on=linux#linux");
-    offer.unmount();
-    keep({ code: CODE, kept: true, paid: 1 });
-    const has = open(true, PERSON, "Linux", true, true);
-    expect(await screen.findByText(/Open “ioGrid VPN” from your programs, and choose “I have a month on another device”\. Paste the code\./)).toBeInTheDocument();
-    expect(screen.queryByText(/iogrid-vpn month/)).toBeNull();
-    has.unmount();
-    open(true, PERSON, "Linux", true);
-    expect(await screen.findByText(/Type “iogrid-vpn month” in a terminal/)).toBeInTheDocument();
-  });
-
   it("says it once more beside the button that pays", async () => {
     keep({ code: CODE, kept: true, paid: 0 });
-    const one = open(true, PERSON, null, true);
+    const one = open(PERSON, null, true);
     await settled();
-    expect(screen.getByTestId("works")).toHaveTextContent("It works today on the Mac, on Windows and on Linux, and on the iPhone with the ioGrid app, which is by invitation.");
+    expect(screen.getByTestId("works")).toHaveTextContent("It works today on Android, and on the iPhone with the ioGrid app, which is by invitation.");
     one.unmount();
-    open(true);
+    open();
     await settled();
     const works = screen.getByTestId("works");
-    expect(works).toHaveTextContent("It works today on the Mac and on Linux, and on the iPhone with the ioGrid app, which is by invitation.");
+    expect(works).toHaveTextContent("It works today on the iPhone with the ioGrid app, which is by invitation.");
     expect(works.compareDocumentPosition(screen.getByRole("button", { name: /^Pay/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -747,7 +708,7 @@ describe("a month of the VPN, when something goes wrong or somebody else is ther
     await press("Get my code");
     const code = (await screen.findByTestId("month-code")).textContent!;
     anna.unmount();
-    const ben = open(false, "44444444-4444-4444-8444-444444444444");
+    const ben = open("44444444-4444-4444-8444-444444444444");
     await screen.findByRole("button", { name: "Get my code" });
     expect(document.body).not.toHaveTextContent(code);
     ben.unmount();

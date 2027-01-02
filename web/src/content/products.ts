@@ -109,18 +109,13 @@ export const VPN = {
   androidNeeds: "Android 10 or later.",
   /** As installer/windows/vpn asks for it. */
   windowsNeeds: "Windows 10 or 11, with a processor of Intel or AMD.",
-  /** What a device that is not signed in has in a month (vpn-svc has it). */
+  /** What an older version without an account, and the VPN in a container, has in a month (vpn-svc has it). */
   freeGB: 2,
   /** What a GB costs somebody who has signed in, in GRID (billing-svc has it, item vpn_gb). */
   gbPrice: 1,
   /** What they get once, in GRID (billing-svc has it, vpnStart). */
   start: 2,
 } as const;
-/**
- * Whether the program for the Mac that people get today takes the code of a paid month: 0.1.23 and 0.1.24 did. From 0.1.25
- * on a person signs in there and pays by the gigabyte.
- */
-export const MAC_USES_MONTH: boolean = false;
 export const VPN_PRICE = `1 GB costs ${VPN.gbPrice} GRID`;
 
 /**

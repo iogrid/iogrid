@@ -46,7 +46,7 @@ export default function PricesPage() {
           <div>
             <p className="lead">{VPN_PRICE}.</p>
             <p style={{ marginTop: 14 }}>
-              You sign in on your Mac, and get {VPN.start} GRID once. Every other device has {VPN.freeGB} GB a month without a sign-in, until it has one too. <Link href={VPN.page as Route}>See the VPN</Link>
+              You get {VPN.start} GRID once. <Link href={VPN.page as Route}>See the VPN</Link>
             </p>
           </div>
         </div>

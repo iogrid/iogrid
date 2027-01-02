@@ -56,7 +56,7 @@ export function ForgetNumber({ api }: { api: string }) {
       </h1>
       <p className="lead" style={{ marginTop: 14 }}>
         {!done
-          ? "The app has made up 16 digits for you, and without a sign-in they are all we know you by. You find them in the app under “Protection”, at the very end. You need no account."
+          ? "An older version of the app has made up 16 digits for its device. You find them there under “Protection”, at the very end."
           : done.found
             ? "Our books no longer say which connections were yours. What stays for a while stands below."
             : "If you expected something else, look at the 16 digits again."}

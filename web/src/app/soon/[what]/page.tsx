@@ -52,7 +52,7 @@ export default async function SoonPage(props: Props) {
       <section className="sec">
         <Rows>
           {key === "vpn" ? haveIt().map(([name, href, it]) => (
-            <Row key={name} title={`${name} has it`} more="Download it, and switch it on.">
+            <Row key={name} title={`${name} has it`} more="Download it, sign in, and switch it on.">
               <ButtonLink look="line" small href={href} about={`the VPN comes onto ${it}`}>
                 See how
               </ButtonLink>

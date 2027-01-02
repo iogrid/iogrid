@@ -7,7 +7,7 @@ import { Outside } from "@/outside/frame";
 
 export const metadata: Metadata = {
   title: "Have your VPN number deleted",
-  description: "Without a sign-in the VPN of ioGrid knows you by a number and no name. Here you have it deleted, without an account.",
+  description: "An older version of the VPN of ioGrid has a number for its device. Here you have it deleted.",
 };
 
 /** /vpn/delete: the stores ask for it. The apps name it, and it has to work for whoever has taken the app off already. */
@@ -24,7 +24,7 @@ export default function DeleteNumberPage() {
         <div className="two">
           <h2 className="h1">What goes at once.</h2>
           <Rows>
-            <Row title="Your number" more="And with it how much of your free share you have used." />
+            <Row title="Your number" more="And with it how much you have used in this month." />
             <Row title="Whose the connections were" more="Your number, your keys, your address in the tunnel and why it ended come out of every one of them." />
           </Rows>
         </div>
@@ -61,7 +61,7 @@ export default function DeleteNumberPage() {
         <div className="two">
           <h2 className="h1">If you go on with the VPN.</h2>
           <Rows>
-            <Row title="The number in your app stays the same" more="With the next connection it is at our server again, with nothing from before. So switch the VPN off first, or take the app off." />
+            <Row title="An older version goes on with the same number" more="With the next connection it is at our server again, with nothing from before. So switch the VPN off first, or take the app off." />
             <Row title="Your ioGrid account is something else" more="A device that is signed in belongs to it. You delete the account on its own page: iogrid.org/you/leave." />
           </Rows>
         </div>

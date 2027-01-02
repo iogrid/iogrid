@@ -6,7 +6,7 @@ import {
   PRODUCTS,
   SOON,
   TEST_NETWORK,
-  VPN,
+  VPN_PRICE,
 } from "@/content/products";
 import { notOpenYet, whatComes } from "@/lib/soon";
 
@@ -32,7 +32,7 @@ const text = () => `# ioGrid
 
 - [Start](https://iogrid.org/): the five services, for both sides.
 - [A phone in your browser](https://iogrid.org/phone), by invitation: what it is good for, what it costs, and what is asked often.
-- [The VPN](https://iogrid.org/vpn): which devices have it, how it comes onto them, what it costs, and who sees what. It is free up to ${VPN.freeGB} GB a month on each device.
+- [The VPN](https://iogrid.org/vpn): which devices have it, how it comes onto them, what it costs, and who sees what. ${VPN_PRICE}.
 - [Prices](https://iogrid.org/prices)
 - [What works today](https://iogrid.org/today), and what is not open yet
 - [Ask for an invitation](https://iogrid.org/ask)

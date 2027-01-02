@@ -5,7 +5,7 @@ import Link from "next/link";
 import type { Route } from "next";
 
 import { WorkspaceNotice } from "@/components/dashboard/workspace-notice";
-import { VPN } from "@/content/products";
+import { VPN, VPN_PRICE } from "@/content/products";
 import { atMost, Button, ButtonLink, CodeLine, Decide, Foot, Input, Row, Rows, Sheet, Still } from "@/design";
 import { ApiError, browserApi } from "@/lib/api";
 import { inTime } from "@/lib/in-time";
@@ -20,7 +20,7 @@ import { isStopped, useWallet } from "@/lib/wallet";
 import { give } from "./file";
 import { useShop } from "./shop";
 import { Title } from "./title";
-import { UseIt, useWorks, worksOn, WorksToday, type Open, type Works } from "./works";
+import { UseIt, useWorks, worksOn, WorksToday, type Works } from "./works";
 
 const MONTHS = "/api/v1/customer/billing/vpn-months";
 const GRID = 1_000_000_000n;
@@ -56,11 +56,11 @@ async function count(workspace: string, { code, paid }: Month): Promise<number> 
  * Buys a month of the VPN from the balance, in steps: what one gets, the code, and only when somebody has it safe the
  * button that pays. The code is in this browser before it is paid, and the same month always has the same fingerprint: so
  * a second press, a closed window or a lost answer stays one month, and its code is there. `person`: who is signed in.
- * `open`: where a month can be used. `device`: what the request said is in front of him.
+ * `android`: whether its app is there. `device`: what the request said is in front of him.
  */
-export function BuyMonth({ person, open, device }: { person: string; open: Open; device: Here | null }) {
+export function BuyMonth({ person, android, device }: { person: string; android: boolean; device: Here | null }) {
   const { id, all, error } = useWorkspace();
-  const works = useWorks(open, device);
+  const works = useWorks(android, device);
   // This page has a policy of its own (src/middleware.ts), and a browser takes one only with a page that it loads. So a link
   // away from here loads the next page too, instead of changing what is in this one.
   React.useEffect(() => {
@@ -427,7 +427,7 @@ function Mine({ place, workspace, team, works }: { place: string; workspace: str
           {price === null && !stopped ? (
             <>
               <p className="soft" style={{ margin: "10px 0 20px" }}>
-                {VPN.freeGB} GB a month are free on each of your devices.
+                {VPN_PRICE}.
               </p>
               <ButtonLink href={VPN.page}>See the VPN</ButtonLink>
             </>
@@ -532,7 +532,7 @@ const Offer = ({ works }: { works: Works[] }) => (
     <h2 className="h3 mt-6">What you get</h2>
     <Rows label="What you get">
       <Row title="Five devices at the same time" more="All with one code." />
-      <Row title="No limit" more={`Without a month each device has ${VPN.freeGB} GB for free.`} />
+      <Row title="No limit" more={`Without a month ${VPN_PRICE}.`} />
       <Row title="30 days" more="They begin when the first device uses the code, and not when you pay." />
       <Row title="It does not renew itself" more="When it is over, nothing more is taken. One month more is up to you." />
     </Rows>

@@ -26,13 +26,6 @@ vi.mock("next/headers", () => ({
   cookies: async () => ({ getAll: () => (asked.signedIn ? [{ name: "authjs.session-token" }] : []) }),
 }));
 vi.mock("@/lib/auth", () => ({ auth: async () => (asked.signedIn ? { user: { email: "ann@example.org" } } : null) }));
-const macUses = vi.hoisted(() => ({ month: true }));
-vi.mock("@/content/products", async (original) => ({
-  ...(await original<object>()),
-  get MAC_USES_MONTH() {
-    return macUses.month;
-  },
-}));
 
 const PKG = "https://releases.example.org/latest/iogrid-vpn.pkg";
 const APK = "https://releases.example.org/latest/iogrid-vpn.apk";
@@ -70,7 +63,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
-  macUses.month = true;
   asked.signedIn = false;
 });
 
@@ -286,7 +278,7 @@ describe("the package for Windows", () => {
       expect(within(steps).getByRole("heading", { level: 2 })).toHaveFocus();
     }
     expect(steps.scrollIntoView).toHaveBeenCalledTimes(2);
-    expect([...steps.querySelectorAll("li b")].slice(0, 3).map((b) => b.textContent)).toEqual(["Open the file", "Press “Agree and install”", "Switch it on"]);
+    expect([...steps.querySelectorAll("li b")].slice(0, 3).map((b) => b.textContent)).toEqual(["Open the file", "Press “Agree and install”", "Sign in"]);
     expect(steps).toHaveTextContent(MSI.split("/").pop()!);
     // What only a package without a signature needs. They go when it has one.
     for (const words of ["choose “Keep”", "“Run anyway”", "“Unknown publisher”", "“Smart App Control”"]) expect(steps).toHaveTextContent(words);
@@ -419,21 +411,20 @@ describe("the page", () => {
       "What you read and write on websites with a lock stays closed to it.",
       "Today they are ioGrid’s own, in data centers.",
       "each only after a yes of its owner",
-      "It knows a number and no name, or your account if the device is signed in. It counts how much goes through, not what.",
+      "It knows your account and how much goes through, not what.",
     ]) expect(place).toHaveTextContent(fact);
   });
 
-  it("says what holds: the price, what is free, a second stop, a hotel, and what the places are", async () => {
+  it("says what holds: the price, a second stop, a hotel, and what the places are", async () => {
     const page = await open();
     for (const fact of [
       "1 GB costs 1 GRID",
-      "You sign in on your Mac, and get 2 GRID once. They are yours for everything in ioGrid, and you may have as many devices as you like.",
-      "Without a sign-in: 2 GB a month",
+      "You get 2 GRID once. They are yours for everything in ioGrid, and you may have as many devices as you like.",
       "Your VPN is already encrypted. This adds a second stop.",
       "Off by default.",
       "Sign in there first, then switch the VPN on.",
     ]) expect(page).toHaveTextContent(fact);
-    expect(page).not.toHaveTextContent(/paid month|five devices|Buy a month/);
+    expect(page).not.toHaveTextContent(/paid month|five devices|Buy a month|GB a month/);
     expect(part(page, "places")).toHaveTextContent("Each of these places is a data center today, and the computers in it are ioGrid’s own.");
   });
 });
@@ -441,11 +432,11 @@ describe("the page", () => {
 it("the terms know the VPN, and lead to who sees what", () => {
   const { container } = render(<TermsPage />);
   const vpn = screen.getByText("C6. The VPN").parentElement!;
-  expect(vpn).toHaveTextContent("A device that is signed in pays from your balance: 1 GB costs 1 GRID. Who signs in gets 2 GRID once.");
-  expect(vpn).toHaveTextContent("When your balance is empty the VPN ends, and you owe nothing. A device without a sign-in has 2 GB a month.");
+  expect(vpn).toHaveTextContent("You pay from your balance: 1 GB costs 1 GRID. Who signs in gets 2 GRID once.");
+  expect(vpn).toHaveTextContent("When your balance is empty the VPN ends, and you owe nothing. Where the VPN asks for no account, as in its older versions, it has 2 GB a month.");
   expect(vpn).toHaveTextContent("The Acceptable Use Policy below holds for the VPN too.");
   expect(within(vpn).getByRole("link", { name: "who sees what" })).toHaveAttribute("href", "/vpn#who-sees-what");
-  expect(container).toHaveTextContent("Last updated 2027-01-01.");
+  expect(container).toHaveTextContent("Last updated 2027-01-02.");
 });
 
 // The same switch as in vpn-svc (docs/adr/0033): none of them promises a home, and none forgets it once there are some.
@@ -469,7 +460,7 @@ it.each([
 it("the privacy notice has the same facts, and says who looks up the names", () => {
   const { container } = render(<PrivacyPage />);
   for (const fact of [
-    "For the VPN you are a number and no name to us. Of a device that is signed in we know the account. We count how much goes through, not what.",
+    "For the VPN we know your account. Where the VPN asks for no account, as in its older versions, it is a number and no name to us. We count how much goes through, not what.",
     "How much of your balance a signed-in device has used on a day is kept like every payment.",
     "If you got GRID to try the VPN, such a fingerprint stays with the payments, because each mailbox gets them once.",
     "one of our own in a data center today",

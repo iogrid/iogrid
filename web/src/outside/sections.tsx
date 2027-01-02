@@ -3,7 +3,7 @@ import type { Route } from "next";
 import * as React from "react";
 
 import { ButtonLink, Out, Row, Rows } from "@/design";
-import { MAX_DAY, SOON, TEST_MONEY, VPN } from "@/content/products";
+import { MAX_DAY, SOON, TEST_MONEY, VPN, VPN_PRICE } from "@/content/products";
 import { androidVpnDownloadUrl, macVpnDownloadUrl, windowsVpnDownloadUrl } from "@/lib/hosts";
 import { notOpenYet, whatComes } from "@/lib/soon";
 import { all } from "@/lib/vpn";
@@ -68,7 +68,7 @@ export const WhatWorksToday = ({ page }: { page?: boolean }) => (
       <div>
         <Title page={page}>What works today</Title>
         <Rows>
-          <Row mark="in" title={`The VPN on your ${all(["iPhone", macVpnDownloadUrl() && "Mac", windowsVpnDownloadUrl() && "Windows PC", androidVpnDownloadUrl() && "Android phone", "Linux"])}`} more={`Online from another country. Your first ${VPN.freeGB} GB are free.`}>
+          <Row mark="in" title={`The VPN on your ${all(["iPhone", macVpnDownloadUrl() && "Mac", windowsVpnDownloadUrl() && "Windows PC", androidVpnDownloadUrl() && "Android phone", "Linux"])}`} more={`Online from another country. ${VPN_PRICE}.`}>
             {page ? (
               <Link className="txt" href={VPN.page as Route}>
                 See it

@@ -159,7 +159,7 @@ export default async function VpnPage({ searchParams }: { searchParams: Promise<
               }
             />
             <Row title="Your internet provider, or the WLAN of a hotel" more="They see that you use a VPN, and not what you open." />
-            <Row title="ioGrid" more="It knows a number and no name, or your account if the device is signed in. It counts how much goes through, not what.">
+            <Row title="ioGrid" more="It knows your account and how much goes through, not what.">
               <ButtonLink look="word" href="/privacy">
                 What we keep
               </ButtonLink>
@@ -174,11 +174,7 @@ export default async function VpnPage({ searchParams }: { searchParams: Promise<
           <Rows>
             <Row
               title={VPN_PRICE}
-              more={`You sign in on your Mac, and get ${VPN.start} GRID once. They are yours for everything in ioGrid, and you may have as many devices as you like. ${NO_VALUE_TODAY}`}
-            />
-            <Row
-              title={`Without a sign-in: ${VPN.freeGB} GB a month`}
-              more="On every other device, until it has the sign-in too. When far too many new ones come from one network, we can hold these back there for a time. Your device goes on if it had them before."
+              more={`You get ${VPN.start} GRID once. They are yours for everything in ioGrid, and you may have as many devices as you like. ${NO_VALUE_TODAY}`}
             />
             <Row title="In a hotel with a login page" more="Sign in there first, then switch the VPN on." />
           </Rows>
