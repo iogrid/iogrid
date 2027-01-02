@@ -213,6 +213,9 @@ func (s *server) ask(ctx context.Context, method, path string, body []byte, numb
 // inTheTunnel are the addresses that our server gives (vpn-svc). Any other could be one of the network that this computer is in.
 var inTheTunnel = netip.MustParsePrefix("10.66.0.0/16")
 
+// tooManyNew is the code of our server for ManyNew.
+const tooManyNew = "too_many_new"
+
 func readSession(status int, body []byte, place string) (session, error) {
 	var no struct{ Code, Error string }
 	switch {
@@ -231,6 +234,9 @@ func readSession(status int, body []byte, place string) (session, error) {
 		// Any other 503 is about our server, or comes from what stands before it.
 		if _ = json.Unmarshal(body, &no); no.Code == "no_provider" || no.Error == "no_peer_available" {
 			return session{}, NobodyThere
+		}
+		if no.Code == tooManyNew {
+			return session{}, ManyNew
 		}
 		return session{}, ServiceDown
 	default:

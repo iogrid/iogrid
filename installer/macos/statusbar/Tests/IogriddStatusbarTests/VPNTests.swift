@@ -22,7 +22,7 @@ final class VPNTests: XCTestCase {
     func testEveryCodeOfTheServiceHasWords() {
         let plain = VPNTrouble("no such code")!
         for code in ["nobody_there", "no_answer", "share_used", "stopped", "network_stopped", "offline", "service_down", "no_way_beside", "interrupted", "not_allowed", "silent",
-                     "no_month", "month_full", "month_worn_out", "month_over", "taken_off", "sign_in", "other_person"] {
+                     "no_month", "month_full", "month_worn_out", "month_over", "taken_off", "sign_in", "other_person", "many_new"] {
             XCTAssertNotEqual(VPNTrouble(code), plain, code)
         }
         XCTAssertEqual(VPNTrouble("broken"), plain)

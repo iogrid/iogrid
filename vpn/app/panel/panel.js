@@ -12,6 +12,7 @@ const troubles = {
   share_used: ['Your free 2 GB are used up', 'They begin anew on the first of the month.'],
   stopped: ['We have stopped your VPN', 'Questions? Write to support@iogrid.org.'],
   network_stopped: ['No new free share is open from this network', 'A paid month works here. Or try from another network.'],
+  many_new: ['Many are joining right now', 'Try again in a few minutes, or from another network.'],
   offline: ['You are offline', 'Look at your network, then try again.'],
   service_down: ['ioGrid does not answer', 'Try again in a minute.'],
   no_way_beside: ['The VPN cannot protect this computer', 'Another VPN or a firewall is in the way. Switch it off, then try again.'],
