@@ -65,6 +65,8 @@ struct Helper {
     var program = "/Library/PrivilegedHelperTools/io.iogrid.vpn"
     /// The command for what only root may do. macOS shows the prompt and asks for the password.
     var asRoot: (_ program: String, _ words: [String], _ prompt: String) -> [String] = { ["/usr/bin/osascript", "-e", Helper.script($0, $1, $2)] }
+    /// All that the program gets of the surroundings. A variable of this app could change what the shell of root does.
+    var surroundings = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
 
     private static let looking = DispatchQueue(label: "org.iogrid.statusbar.parts", qos: .userInitiated)
     private static let working = DispatchQueue(label: "org.iogrid.statusbar.parts.orders", qos: .userInitiated)
@@ -82,13 +84,14 @@ struct Helper {
         let command = prompt.map { asRoot(program, words, $0) } ?? [program] + words
         // The answers to one question come in order, also while something else takes its time.
         let queue = prompt == nil && words.count == 1 ? Self.looking : Self.working
-        return await withCheckedContinuation { go in queue.async { go.resume(returning: Self.run(command, input)) } }
+        return await withCheckedContinuation { go in queue.async { go.resume(returning: Self.run(command, input, surroundings)) } }
     }
 
-    private static func run(_ command: [String], _ input: String) -> Answer {
+    private static func run(_ command: [String], _ input: String, _ surroundings: [String: String]) -> Answer {
         let it = Process(), said = Pipe(), given = Pipe()
         it.executableURL = URL(fileURLWithPath: command[0])
         it.arguments = Array(command.dropFirst())
+        it.environment = surroundings
         (it.standardOutput, it.standardError, it.standardInput) = (said, said, given)
         let end = given.fileHandleForWriting
         // A program that does not read must not end this app.
@@ -173,12 +176,23 @@ final class Parts: ObservableObject {
         return busy == part.id ? Work(part: part.id) : nil
     }
 
+    static let noValue = "GRID is on a test network and has no value today."
+
+    /// What the person reads before the yes: first what comes to this Mac at all, and then what the part means.
+    func reads(_ part: Part) -> [String] {
+        guard hasWhole else {
+            return ["ioGrid adds its programs to this Mac and keeps them up to date.", "Our server hears this Mac’s name, network address, processor, memory, free space and load."]
+        }
+        return part.means + (part.isPaid && !part.means.isEmpty && !part.means.contains(Self.noValue) ? [Self.noValue] : [])
+    }
+
     /// What is fetched for it, with everything that it needs.
     func download(for part: Part) -> Int64 { (part.isThere ? 0 : part.download) + (hasWhole ? 0 : wholeBytes) }
 
-    func look() async {
-        // Without an answer everything stays as it was the last time.
-        guard case .said(let fields) = await helper.run(["parts"]), let list = fields["parts"] as? [[String: Any]] else { return }
+    /// False: no answer, and everything stays as it was the last time.
+    @discardableResult
+    func look() async -> Bool {
+        guard case .said(let fields) = await helper.run(["parts"]), let list = fields["parts"] as? [[String: Any]] else { return false }
         let whole = fields["whole"] as? [String: Any] ?? [:]
         hasWhole = whole["there"] as? Bool ?? true
         isAwaited = whole["awaited"] as? Bool ?? false
@@ -197,6 +211,7 @@ final class Parts: ObservableObject {
             let why = Self.words(error, doing["words"] as? String ?? "")
             if refused[part] != why { refused[part] = why }
         }
+        return true
     }
 
     func ask(_ part: Part) {
@@ -249,10 +264,12 @@ final class Parts: ObservableObject {
         if !why.isEmpty { refused[part.id] = why }
     }
 
-    /// Whoever signs out leaves nothing behind that works for him. False: something is still on.
+    /// Whoever signs out leaves nothing behind that works for him. False: something is still on, or nobody can say so. While
+    /// ioGrid starts again, every part reads as off.
     func switchAllOff() async -> Bool {
+        let isSure = await look()
         for part in all where part.isOn { await switchOff(part) }
-        return !isSharing
+        return !isSharing && (isSure ? !isAwaited : all.isEmpty)
     }
 
     /// Empty: it is done. Else `cancelled`, or why it is not, in a sentence.

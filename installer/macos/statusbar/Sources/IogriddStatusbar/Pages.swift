@@ -152,7 +152,8 @@ struct AccountPage: View {
     let parts: Parts
     let look: Look
     @State private var leaving: Account.Device?
-    @State private var stays = false
+    /// Why this Mac is still signed in.
+    @State private var stays = ""
 
     /// This Mac stands first, also when nobody can read the list.
     private var mine: Account.Device { account.devices.first { $0.id == account.own } ?? Account.Device(id: account.own, name: account.name) }
@@ -173,7 +174,7 @@ struct AccountPage: View {
             } header: {
                 Text("Devices")
             } footer: {
-                let wrong = stays ? "This Mac still shares. Try again." : account.wrong
+                let wrong = stays.isEmpty ? account.wrong : stays
                 if !wrong.isEmpty { Text(wrong).foregroundStyle(look.trouble).frame(maxWidth: .infinity, alignment: .leading) }
             }
         }
@@ -185,8 +186,9 @@ struct AccountPage: View {
             Button("Sign out") {
                 Task {
                     guard device.id == account.own else { return await account.signOut(device) }
-                    stays = await !parts.switchAllOff()
-                    if !stays { await account.signOut() }
+                    let isOff = await parts.switchAllOff()
+                    stays = isOff ? "" : parts.isSharing ? "This Mac still shares. Try again." : "ioGrid does not answer. Try again in a minute."
+                    if isOff { await account.signOut() }
                 }
             }
         } message: { device in

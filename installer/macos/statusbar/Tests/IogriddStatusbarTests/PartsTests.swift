@@ -10,7 +10,6 @@ final class PartsTests: Trial {
     private var file = URL(fileURLWithPath: "/")
 
     override func tearDown() {
-        unsetenv("STAND_IN_PARTS")
         try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
         super.tearDown()
     }
@@ -21,9 +20,8 @@ final class PartsTests: Trial {
         let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("parts-\(UUID().uuidString.prefix(8))")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         file = folder.appendingPathComponent("parts.json")
-        setenv("STAND_IN_PARTS", folder.path, 1)
         try write(state)
-        return Helper(program: program, asRoot: { program, words, _ in [program] + words })
+        return Helper(program: program, asRoot: { program, words, _ in [program] + words }, surroundings: ["STAND_IN_PARTS": folder.path])
     }
 
     private func write(_ more: [String: Any]) throws {
@@ -56,6 +54,11 @@ final class PartsTests: Trial {
         XCTAssertEqual(parts.shown.map(\.id), ["internet", "models", "iphone"], "what is on can be switched off, and nobody knows a part of tomorrow")
         XCTAssertEqual(try part("iphone", in: parts).means, ["iphone means this.", "And that."])
         XCTAssertFalse(parts.isWorking)
+        XCTAssertEqual(parts.reads(try part("internet", in: parts)), ["internet means this.", "And that."], "it earns nothing")
+        var models = try part("models", in: parts)
+        XCTAssertEqual(parts.reads(models), ["models means this.", "And that.", "GRID is on a test network and has no value today."])
+        models.means = parts.reads(models)
+        XCTAssertEqual(parts.reads(models), models.means, "once is enough")
     }
 
     @MainActor
@@ -64,6 +67,9 @@ final class PartsTests: Trial {
             let parts = Parts(helper: Helper(program: program))
             done { await parts.look() }
             XCTAssertEqual(parts.shown, [], program)
+            var isOff = false
+            done { isOff = await parts.switchAllOff() }
+            XCTAssertTrue(isOff, "\(program): there is nothing that could be on")
         }
     }
 
@@ -87,6 +93,7 @@ final class PartsTests: Trial {
         // As the page does it while it is open.
         let looks = Task { while !Task.isCancelled { await parts.look(); try? await Task.sleep(nanoseconds: 200_000_000) } }
         defer { looks.cancel() }
+        XCTAssertEqual(parts.reads(iphone), ["ioGrid adds its programs to this Mac and keeps them up to date.", "Our server hears this Mac’s name, network address, processor, memory, free space and load."])
         done { await parts.switchOn(iphone, for: account) }
         XCTAssertEqual(iphone.means, [])
         XCTAssertNil(kept()["on"], "nobody agrees to what he has not read")
@@ -179,6 +186,22 @@ final class PartsTests: Trial {
         XCTAssertEqual(parts.refused, [:])
     }
 
+    /// It starts again just now, and the last look has found every part off.
+    @MainActor
+    func testNobodySignsOutWhileNobodyCanSayWhatIsOn() throws {
+        let parts = Parts(helper: try begin(["open": ["internet"], "on": ["internet"], "whole": true, "starts": true]))
+        done { await parts.look() }
+        XCTAssertFalse(parts.isSharing)
+        var isOff = true
+        done { isOff = await parts.switchAllOff() }
+        XCTAssertFalse(isOff)
+        XCTAssertEqual(kept()["on"] as? [String], ["internet"])
+        try write(["starts": false])
+        done { isOff = await parts.switchAllOff() }
+        XCTAssertTrue(isOff)
+        XCTAssertEqual(kept()["on"] as? [String], [], "it looks first")
+    }
+
     // MARK: the password question
 
     @MainActor
@@ -206,6 +229,18 @@ final class PartsTests: Trial {
         XCTAssertEqual(say("do shell script \"echo '{\\\"step\\\":\\\"fetch\\\"}'; echo '{}'\""), "done")
     }
 
+    /// What somebody has set for this app, as with launchctl, does not reach the shell of root.
+    @MainActor
+    func testNothingOfTheSurroundingsGoesAlong() throws {
+        setenv("IOGRID_TRIAL", "here", 1)
+        defer { unsetenv("IOGRID_TRIAL") }
+        let say = #"printf '{"trial":"%s","path":"%s"}' "$IOGRID_TRIAL" "$PATH""#
+        var heard: [String: Any] = [:]
+        done { if case .said(let fields) = await Helper(program: "", asRoot: { _, _, _ in ["/bin/sh", "-c", say] }).run(["parts", "add"], prompt: "") { heard = fields } }
+        XCTAssertEqual(heard["trial"] as? String, "")
+        XCTAssertEqual(heard["path"] as? String, "/usr/bin:/bin:/usr/sbin:/sbin")
+    }
+
     // MARK: the uninstall
 
     private func removed() -> String? { kept()["removed"] as? String }
@@ -217,6 +252,7 @@ final class PartsTests: Trial {
         XCTAssertNil(removal.items)
         done { await removal.look() }
         XCTAssertEqual(removal.items?.map(\.id), ["iphone", "models", "settings"])
+        XCTAssertEqual(removal.items?.last?.name, "This Mac’s place in your account")
         XCTAssertEqual(removal.stays.count, 3, "until the person says otherwise")
         XCTAssertEqual(removal.goes.count, 0)
         removal.kept.remove("models")
@@ -274,7 +310,7 @@ final class PartsTests: Trial {
         XCTAssertTrue(account.isSignedIn)
 
         // The person has closed the password question.
-        let second = Removal(helper: Helper(program: helper.program, asRoot: { _, _, _ in ["/usr/bin/osascript", "-e", "error number -128"] }), account: account)
+        let second = Removal(helper: Helper(program: helper.program, asRoot: { _, _, _ in ["/usr/bin/osascript", "-e", "error number -128"] }, surroundings: helper.surroundings), account: account)
         done { await second.look() }
         second.goOn()
         done { await second.remove() }
@@ -359,7 +395,7 @@ final class PartsTests: Trial {
             ("mac-refused", Parts(helper: nobody, all: [internet, models, programs, iphone], refused: ["iphone": Parts.words("no_room")])),
         ]
         let items = [Removal.Item(id: "iphone", name: "Downloads for iPhone apps", bytes: 91_000_000_000), Removal.Item(id: "models", name: "AI models", bytes: 5_200_000_000),
-                     Removal.Item(id: "settings", name: "Settings", bytes: 4096)]
+                     Removal.Item(id: "settings", name: "This Mac’s place in your account", bytes: 4096)]
         func removal(_ step: Removal.Step, isKeeping: Bool, isWorking: Bool = false) -> Removal {
             Removal(helper: nobody, account: account, step: step, items: items, always: 48_000_000, isKeeping: isKeeping, kept: ["iphone", "settings"], isWorking: isWorking)
         }
@@ -371,6 +407,8 @@ final class PartsTests: Trial {
             window.close()
             RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         }
+        let fresh = Parts(helper: try begin([:]))
+        done { await fresh.look() }
         try bothSchemes { scheme in
             for (name, parts) in scenes {
                 let window = MainWindow(vpn: vpn, account: account, parts: parts, ways: PanelWays(), stands: true)
@@ -394,10 +432,14 @@ final class PartsTests: Trial {
             first.open(.vpn)
             try take(XCTUnwrap(first.window), "\(folder)/window-vpn-get-more-\(scheme).png")
             let look = scheme == "dark" ? Look.dark : Look.light
-            let sheet = NSWindow(contentViewController: NSHostingController(rootView: Agreement(part: iphone, size: "91 GB to download, 120 GB on this Mac", look: look, no: {}, yes: {})))
-            (sheet.isReleasedWhenClosed, sheet.titlebarAppearsTransparent) = (false, true)
-            sheet.makeKeyAndOrderFront(nil)
-            try take(sheet, "\(folder)/window-mac-agree-\(scheme).png")
+            let sheets = [("agree", Agreement(part: iphone, reads: iphone.means, size: "91 GB to download, 120 GB on this Mac", look: look, no: {}, yes: {})),
+                          ("first", Agreement(part: models, reads: fresh.reads(models), isFirst: true, size: "20 MB to download", look: look, no: {}, yes: {}))]
+            for (name, agreement) in sheets {
+                let sheet = NSWindow(contentViewController: NSHostingController(rootView: agreement))
+                (sheet.isReleasedWhenClosed, sheet.titlebarAppearsTransparent) = (false, true)
+                sheet.makeKeyAndOrderFront(nil)
+                try take(sheet, "\(folder)/window-mac-\(name)-\(scheme).png")
+            }
         }
         // A sheet belongs to its window, so it is looked at there once.
         iphone.means = ["One sentence."]

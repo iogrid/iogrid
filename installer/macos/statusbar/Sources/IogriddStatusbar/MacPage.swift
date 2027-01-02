@@ -16,7 +16,8 @@ struct MacPage: View {
         .scrollContentBackground(.hidden)
         .modifier(UnderTitle())
         .sheet(item: $parts.asked) { part in
-            Agreement(part: part, size: size(part), look: look, no: { parts.asked = nil }, yes: { Task { await parts.switchOn(part, for: account) } })
+            Agreement(part: part, reads: parts.reads(part), isFirst: !parts.hasWhole, size: size(part), look: look, no: { parts.asked = nil },
+                      yes: { Task { await parts.switchOn(part, for: account) } })
         }
         .task {
             while !Task.isCancelled {
@@ -90,13 +91,16 @@ private struct PartRow: View {
 /// What it means, before it goes on.
 struct Agreement: View {
     let part: Part
+    let reads: [String]
+    /// ioGrid comes to this Mac with it.
+    var isFirst = false
     let size: String
     let look: Look
     let no: () -> Void
     let yes: () -> Void
 
     /// More than fits in without scrolling.
-    private var isLong: Bool { part.means.reduce(0) { $0 + 60 + $1.count } > 900 }
+    private var isLong: Bool { reads.reduce(0) { $0 + 60 + $1.count } > 900 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -107,8 +111,9 @@ struct Agreement: View {
                     if !size.isEmpty { Text(size).foregroundStyle(look.soft) }
                 }
             }
-            if isLong { ScrollView { sentences.padding(.trailing, 12) }.frame(height: 290) } else if !part.means.isEmpty { sentences }
+            if isLong { ScrollView { sentences.padding(.trailing, 12) }.frame(height: 290) } else if !reads.isEmpty { sentences }
             HStack {
+                if isFirst { Link("Terms", destination: URL(string: "https://iogrid.org/terms#owners")!) }
                 Spacer()
                 Button("Cancel", action: no).keyboardShortcut(.cancelAction)
                 Button(part.means.isEmpty ? "Continue" : "Agree and switch on", action: yes).keyboardShortcut(.defaultAction)
@@ -123,7 +128,7 @@ struct Agreement: View {
 
     private var sentences: some View {
         VStack(alignment: .leading, spacing: 9) {
-            ForEach(part.means, id: \.self) { sentence in
+            ForEach(reads, id: \.self) { sentence in
                 HStack(alignment: .firstTextBaseline, spacing: 9) {
                     Circle().fill(look.lamp).frame(width: 5, height: 5).offset(y: -2)
                     Text(sentence).fixedSize(horizontal: false, vertical: true)

@@ -228,8 +228,8 @@ func server() -> Never {
 // MARK: what else this Mac can do
 
 /// As docs/contracts/earn-computer-v1.md says, with a file in the folder STAND_IN_PARTS instead of a real ioGrid. What a
-/// test writes there counts: "whole", "account", "there", "on", "open", "nothing" (could stay), and "refuse": {"add": "no_room"} for an order that
-/// fails. Whatever comes over the network takes a second and a half.
+/// test writes there counts: "whole", "account", "there", "on", "open", "nothing" (could stay), "starts" (it does not answer), and
+/// "refuse": {"add": "no_room"} for an order that fails. Whatever comes over the network takes a second and a half.
 func parts(_ words: [String]) -> Never {
     guard let folder = ProcessInfo.processInfo.environment["STAND_IN_PARTS"] else { fail("usage: STAND_IN_PARTS=<folder> iogrid-vpn parts") }
     let file = URL(fileURLWithPath: "\(folder)/parts.json"), takes = 1.5
@@ -256,8 +256,9 @@ func parts(_ words: [String]) -> Never {
             }
         }
         // After it has come, the whole ioGrid needs a moment until it answers.
-        let isAwaited = Date().timeIntervalSince1970 - (it["added"] as? Double ?? 0) < 1
-        let there = names("there"), on = names("on"), open = names("open")
+        let isAwaited = it["starts"] as? Bool == true || Date().timeIntervalSince1970 - (it["added"] as? Double ?? 0) < 1
+        // Until then it says of each part that it is off.
+        let there = names("there"), on = isAwaited ? [] : names("on"), open = names("open")
         let all = ["internet", "models", "programs", "iphone", "android", "tomorrow"].map { (id: String) -> [String: Any] in
             let isThere = isWhole && (sizes[id] == nil || there.contains(id)), size = sizes[id] ?? 0
             let cannot = id == "programs" && !on.contains("models") ? "Switch on AI models first." : ""
