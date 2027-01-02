@@ -1,6 +1,7 @@
 package computer
 
 import (
+	_ "embed"
 	"errors"
 	"io"
 	"os"
@@ -13,6 +14,12 @@ import (
 )
 
 var _ renewed = (*mac)(nil)
+
+// The menu runs this script as the system, so it comes out of this program, which codesign has seen. It is the one of the
+// package, installer/macos/vpn/uninstall, and a copy because go:embed takes no file from outside the module.
+//
+//go:embed uninstall
+var removes string
 
 // newUpdates: this service takes the next versions by itself.
 func newUpdates(folder string) *updates {
@@ -29,7 +36,7 @@ func newUpdates(folder string) *updates {
 	m := &mac{}
 	return &updates{
 		keys: keys, team: team, from: versions, pace: often, web: newWeb(), folder: filepath.Join(folder, "update"), free: freeAt, kit: kit,
-		places: spots{program: program, plist: plist, describes: description, uninstall: filepath.Join(Folder, "uninstall"),
+		places: spots{program: program, plist: plist, describes: description, uninstall: filepath.Join(Folder, "uninstall"), removes: removes,
 			app: "/Applications/iogridd.app", whole: "/Library/LaunchDaemons/org.iogrid.update.plist",
 			daemon: "/Library/Application Support/iogrid/run/iogridd.sock"},
 		showApp: func() { m.showApp() },
