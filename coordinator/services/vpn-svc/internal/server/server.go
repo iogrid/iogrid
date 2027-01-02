@@ -24,8 +24,9 @@ import (
 // return 503. When non-nil, the request-session handler also accepts an
 // optional payment_authorization field per the EPIC #581 LOCKED MODEL.
 //
-// homes may be nil: then homes are no places of the VPN, and nobody hears of them.
-func Mount(h chi.Router, st store.Store, logger *slog.Logger, validator APIKeyValidator, escrow *EscrowDeps, homes *Homes) error {
+// homes may be nil: then homes are no places of the VPN, and nobody hears of them. ownHome: somebody can go out through
+// their own computer at home.
+func Mount(h chi.Router, st store.Store, logger *slog.Logger, validator APIKeyValidator, escrow *EscrowDeps, homes *Homes, ownHome bool) error {
 	bell := newBell()
 	h.Route("/v1/vpn", func(r chi.Router) {
 		// Session endpoints
@@ -72,7 +73,7 @@ func Mount(h chi.Router, st store.Store, logger *slog.Logger, validator APIKeyVa
 		r.Get("/regions/{region}/providers", NewListProvidersInRegion(st, logger).Handle)
 
 		// Region picker for customer CLI / web UI (#545).
-		r.Get("/regions", NewListRegions(st, homes, logger).Handle)
+		r.Get("/regions", NewListRegions(st, homes, ownHome, logger).Handle)
 
 		// Customer's own sessions — used by /customer/vpn web page (#541).
 		// The customer's own API key, or the service token: gateway-bff
