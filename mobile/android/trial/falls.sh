@@ -20,9 +20,6 @@ trace() {
 }
 front() { inside "am start -W -n $app/.MainActivity" >/dev/null; sleep "${1:-2}"; }
 home() { inside 'input keyevent KEYCODE_HOME'; sleep 1; }
-# The phone's own iptables finds no tables in this kernel. That of the machine works in the phone's network too, but it
-# cannot tell the apps apart: what counts is where a packet wants to go.
-table() { sudo -n nsenter -t "$phone" -n iptables -w "$@"; }
 passed() { table -L OUTPUT 1 -nvx | awk '{ print $1 }'; }
 up() { local t; read -r t _ </proc/uptime; echo "${t%.*}${t#*.}0"; }
 # Knocks for so many seconds, does what is asked after the first two, and says each change: how many knocks went past the
@@ -58,8 +55,6 @@ settle() { for _ in $(seq 1 "${1:-12}"); do sleep 3; words 160 | grep -q "You ar
 iogrid-phone start --width 1080 --height 2400 --dpi 420 || exit 1
 inside 'getprop ro.build.version.release; getprop ro.build.version.sdk'
 grep -qw tun /proc/misc || sudo -n modprobe tun
-phone=$(docker inspect -f '{{.State.Pid}}' iogrid-phone)
-table -L OUTPUT -n >/dev/null || { echo "no iptables: nothing can be counted"; exit 1; }
 inside 'mknod /dev/tun c 10 200; chmod 666 /dev/tun; logcat -G 16M' 2>/dev/null
 # It asks for names the plain way, so that they still come while the computers of the network are cut off.
 inside 'settings put global private_dns_mode off'
@@ -67,19 +62,9 @@ gate=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
 inside "ip route add $gate/32 dev eth0 table 77; ip rule add to $gate/32 lookup 77 pref 9000"
 serial=$(adb get-serialno)
 
-echo "== a stand-in for our server, for later: only this phone believes it"
-openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=api.iogrid.org -addext subjectAltName=DNS:api.iogrid.org -keyout stand-in.key -out stand-in.pem 2>/dev/null
-believed=$(openssl x509 -subject_hash_old -noout -in stand-in.pem).0
-inside 'mkdir -p /data/local/tmp/ca; cp /apex/com.android.conscrypt/cacerts/* /data/local/tmp/ca/'
-docker cp -q stand-in.pem "iogrid-phone:/data/local/tmp/ca/$believed" 2>/dev/null || docker exec -i iogrid-phone /system/bin/sh -c "cat >/data/local/tmp/ca/$believed" <stand-in.pem
-# Its nsenter takes every option for its own.
-inside 'chmod 755 /data/local/tmp/ca; chmod 644 /data/local/tmp/ca/*
-  echo "mount --bind /data/local/tmp/ca /apex/com.android.conscrypt/cacerts" >/data/local/tmp/believe.sh
-  for p in $(pidof zygote64) $(pidof zygote); do nsenter --mount=/proc/$p/ns/mnt /system/bin/sh /data/local/tmp/believe.sh && echo "believed by what $p starts"; done'
-curl -s -m 20 https://api.iogrid.org/v1/vpn/regions >regions.json; wc -c regions.json
-server=$(python3 -I -c 'import socket; print(socket.gethostbyname("api.iogrid.org"))')
-sudo -n nsenter -t "$phone" -n python3 -I "$PWD/stand-in.py" "$PWD" >stand-in.log 2>&1 &
-stand_in() { table -t nat "$1" OUTPUT -p tcp -d "$server" --dport 443 -j DNAT --to-destination 127.0.0.1:8443; }
+echo "== a stand-in for our server, for later"
+source ./believe.sh
+table -L OUTPUT -n >/dev/null || { echo "no iptables: nothing can be counted"; exit 1; }
 
 adb install -r app.apk
 other=$(uid org.chromium.webview_shell); echo "another app: $other, our app: $(uid $app)"

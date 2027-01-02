@@ -546,12 +546,13 @@ function expectHonest(where: string, bodies: Element[]) {
 // ----------------------------------------------------------------- the tests
 
 describe("work that cannot be ordered is not sold", () => {
-  // Also with the sentences that wait for the next program, see programHasSwitches(), and with the VPN for the Mac.
+  // Also with the sentences that wait for the next program, see programHasSwitches(), and with the VPN for every device.
   it.each(PUBLIC)("on $route", async ({ file, route }) => {
     for (const switches of ["", "true"]) {
       vi.stubEnv("IOGRID_PROGRAM_HAS_SWITCHES", switches);
       vi.stubEnv("IOGRID_PRIVATE_BETA", switches); // closed and open
       vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", switches && "https://releases.iogrid.org/latest/iogrid-vpn.pkg");
+      vi.stubEnv("IOGRID_ANDROID_VPN_DOWNLOAD_URL", switches && "https://releases.iogrid.org/latest/iogrid-vpn.apk");
       vi.stubEnv("IOGRID_WINDOWS_VPN_DOWNLOAD_URL", switches && "https://releases.iogrid.org/latest/iogrid-vpn-windows-x64.msi");
       vi.stubEnv("IOGRID_LINUX_VPN_HAS_SIGN", switches);
       expectHonest(route, await render(file, route));

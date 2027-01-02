@@ -12,16 +12,26 @@ import (
 const ConnectionsKnownFor = 31 * 24 * time.Hour
 
 // ForgetConnections deletes what the use of the VPN says about connections that ended long ago. How much a computer has
-// passed on stands in vpn-svc, without the customer. A connection that has cost something stays: it belongs to a bill.
-func (s *Store) ForgetConnections(ctx context.Context) (int64, error) {
-	done, err := s.pool.Exec(ctx, `
-		DELETE FROM usage_event
-		 WHERE workload_type = $1 AND cost_cents = 0 AND recorded_at < now() - $2::interval`,
-		"BANDWIDTH_VPN", ConnectionsKnownFor)
+// passed on stands in vpn-svc, without the customer. A connection with a price stays, for what its computer has passed
+// on, with its own number in place of the customer and with the day: every connection of more than some megabytes has one.
+func (s *Store) ForgetConnections(ctx context.Context) (n int64, err error) {
+	err = s.pool.QueryRow(ctx, `
+		WITH old AS (
+			SELECT id, cost_cents = 0 AS free FROM usage_event
+			 WHERE workload_type = $1 AND recorded_at < now() - $2::interval
+			   AND (cost_cents = 0 OR workspace_id <> workload_id OR recorded_at <> date_trunc($3, recorded_at, $4))
+		), gone AS (
+			DELETE FROM usage_event u USING old WHERE u.id = old.id AND old.free RETURNING 1
+		), nobody AS (
+			UPDATE usage_event u SET workspace_id = workload_id, recorded_at = date_trunc($3, recorded_at, $4)
+			  FROM old WHERE u.id = old.id AND NOT old.free RETURNING 1
+		)
+		SELECT (SELECT count(*) FROM gone) + (SELECT count(*) FROM nobody)`,
+		"BANDWIDTH_VPN", ConnectionsKnownFor, "day", "UTC").Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("forget the connections: %w", err)
 	}
-	return done.RowsAffected(), nil
+	return n, nil
 }
 
 // ForgetConnectionsEveryHour does so now and every hour until ctx ends.

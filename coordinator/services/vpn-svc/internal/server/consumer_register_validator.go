@@ -32,20 +32,23 @@ var consumerNumberRe = regexp.MustCompile(`^[0-9]{16}$`)
 // ConsumerRegisteringValidator decorates an APIKeyValidator with
 // register-on-first-use for 16-digit consumer account numbers.
 type ConsumerRegisteringValidator struct {
-	inner  APIKeyValidator
-	client billingv1connect.ApiKeyServiceClient
+	inner   APIKeyValidator
+	client  billingv1connect.ApiKeyServiceClient
+	numbers newNumbers
 }
 
 // NewConsumerRegisteringValidator wraps inner; baseURL dials billing-svc
 // (same endpoint the BillingValidator speaks to). httpClient nil → 3s
-// timeout default.
-func NewConsumerRegisteringValidator(inner APIKeyValidator, baseURL string, httpClient connect.HTTPClient) *ConsumerRegisteringValidator {
+// timeout default. fromOneNetwork is how many new numbers one network can bring at once, and
+// inAnHour how many more in each hour after that.
+func NewConsumerRegisteringValidator(inner APIKeyValidator, baseURL string, httpClient connect.HTTPClient, fromOneNetwork, inAnHour int) *ConsumerRegisteringValidator {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 3 * time.Second}
 	}
 	return &ConsumerRegisteringValidator{
-		inner:  inner,
-		client: billingv1connect.NewApiKeyServiceClient(httpClient, baseURL),
+		inner:   inner,
+		client:  billingv1connect.NewApiKeyServiceClient(httpClient, baseURL),
+		numbers: newNumbers{atOnce: fromOneNetwork, inAnHour: inAnHour},
 	}
 }
 
@@ -58,11 +61,21 @@ func (v *ConsumerRegisteringValidator) Validate(ctx context.Context, apiKey stri
 	if !errors.Is(err, errInvalidKey) || !consumerNumberRe.MatchString(apiKey) {
 		return Key{}, err
 	}
+	comes, _ := ctx.Value(comesFromKey{}).(comesFrom)
+	counts := comes.counts(ctx)
+	if !v.numbers.oneMore(counts) {
+		return Key{}, errTooManyNew
+	}
 	// Register-on-first-use (idempotent server-side; a lost race still
-	// resolves to the same identity).
-	if _, rerr := v.client.RegisterConsumerAccount(ctx, connect.NewRequest(&billingv1.RegisterConsumerAccountRequest{
+	// resolves to the same identity). Whoever hangs up does not stop it: what we give back
+	// below would be a number that there is.
+	if _, rerr := v.client.RegisterConsumerAccount(context.WithoutCancel(ctx), connect.NewRequest(&billingv1.RegisterConsumerAccountRequest{
 		AccountNumber: apiKey,
 	})); rerr != nil {
+		// An answer that comes too late can be of a number that there is.
+		if connect.CodeOf(rerr) != connect.CodeDeadlineExceeded {
+			v.numbers.giveBack(counts)
+		}
 		// Fail closed, but say that nobody knows: the number may be good.
 		return Key{}, fmt.Errorf("register an account number at billing-svc: %w", rerr)
 	}

@@ -8,6 +8,7 @@
     <string name="looking_for_another_way">Buscando otro camino</string>
     <string name="one_moment">Un momento</string>
     <string name="stay_protected">Sigues protegido por el camino</string>
+    <string name="open_for_a_moment">Sin protección por un momento</string>
     <string name="protected_">Protegido</string>
     <string name="not_protected">Ahora mismo sin protección</string>
     <string name="through">por %1$s</string>
@@ -42,8 +43,14 @@
     <string name="no_entry">No hay un primer ordenador</string>
     <string name="stopped">Hemos detenido tu VPN</string>
     <string name="stopped_advice">¿Preguntas? Escribe a support@iogrid.org.</string>
+    <string name="many_new">Ahora se unen muchos a la vez</string>
+    <string name="many_new_advice">Inténtalo de nuevo en unos minutos o cambia entre Wi-Fi y datos móviles.</string>
     <string name="suggested">Sugerido</string>
     <string name="nearest_hub">Nodo más cercano</string>
+    <string name="kind_home">hogar</string>
+    <string name="kind_datacenter">centro de datos</string>
+    <string name="kind_both">hogar y centro de datos</string>
+    <string name="who_needs_which">Algunas webs solo funcionan desde un hogar; para las demás también sirve un centro de datos.</string>
     <string name="favourites">Favoritos</string>
     <string name="recent">Recientes</string>
     <string name="found">Encontrados</string>
@@ -77,6 +84,8 @@
     <string name="copied">Copiado</string>
     <string name="version">Versión</string>
     <string name="number_note">Soporte te pedirá este número. La VPN no sabe tu nombre.</string>
+    <string name="privacy">Privacidad</string>
+    <string name="delete_number">Borrar tu número</string>
     <string name="your_connection">Tu conexión</string>
     <string name="all_through">Todo pasa por la VPN</string>
     <string name="in_at">Entrada por %1$s: el ordenador en %2$s no ve tu dirección</string>
@@ -93,6 +102,7 @@
     <string name="welcome_no_name">Sin registro, sin nombre, sin correo</string>
     <string name="welcome_free">2 GB gratis cada mes</string>
     <string name="welcome_no_list">ioGrid no guarda ninguna lista de lo que abres</string>
+    <string name="we_get">ioGrid recibe un número que inventa esta aplicación y, de cada conexión, el ordenador, la hora y la cantidad. Un mes después ya no sabe qué ordenador era.</string>
     <string name="start">Empezar</string>
     <string name="globe_hint">Los mismos lugares están en la lista de abajo.</string>
     <string name="free_this_month">Gratis este mes</string>
@@ -130,7 +140,7 @@
     <string name="double_">Privacidad extra</string>
     <string name="double_text">Tu VPN ya está cifrada. Esto añade una segunda parada.</string>
     <string name="always_on">Siempre activa</string>
-    <string name="always_on_note">Si la app se detiene, nada sale de tu teléfono en los segundos hasta que la VPN vuelve. Cuando el teléfono arranca o la app se actualiza, solo Android puede encargarse: toca allí la rueda junto a ioGrid VPN y activa las dos opciones.</string>
+    <string name="always_on_note">Si la VPN se cae, nada sale de tu teléfono hasta que vuelve. La app no puede encargarse de eso mientras el teléfono arranca, mientras la app se actualiza, cuando Android cierra la app entera (un minuto o más, y puede que la notificación siga diciendo «Protegido») ni, por un momento, cuando cambias lo que se bloquea. Android sí puede: toca allí la rueda junto a ioGrid VPN y activa las dos opciones.</string>
     <string name="add_tile">Añadir un interruptor a los ajustes rápidos</string>
     <string name="welcome_note">La primera vez, Android pregunta si ioGrid puede configurar una VPN. Elige Aceptar.</string>
     <string name="nothing_found">Ningún lugar con ese nombre</string>

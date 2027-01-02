@@ -117,6 +117,20 @@ data class Place(val id: String) {
     }
 }
 
+/** What the computers of a place are, as our server has measured it. A place of which it does not know has none. */
+enum class Kind {
+    HOME,
+    DATACENTER,
+    BOTH;
+
+    companion object {
+        fun of(isHome: Boolean, isDatacenter: Boolean): Kind? = if (isHome && isDatacenter) BOTH else if (isHome) HOME else if (isDatacenter) DATACENTER else null
+    }
+}
+
+/** Homes and data centers: only then does it matter to anybody which is which. */
+fun Collection<Kind>.hasBoth(): Boolean = any { it != Kind.DATACENTER } && any { it != Kind.HOME }
+
 /** What must not get through, besides the VPN itself. It is done by the name server that the tunnel asks. */
 enum class Shield(val servers: List<String>) {
     OFF(listOf("1.1.1.1", "1.0.0.1")),

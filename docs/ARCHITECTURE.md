@@ -900,6 +900,8 @@ signature. At its end the owner's browser opens `/connect`, and there he connect
 `IOGRID_MAC_VPN_DOWNLOAD_URL` does the same on `/vpn` for the small package with the VPN alone, and
 `IOGRID_WINDOWS_VPN_DOWNLOAD_URL` for the one for Windows. `IOGRID_LINUX_VPN_HAS_SIGN` says that the one for Linux has the
 panel and the sign beside the clock.
+`IOGRID_ANDROID_VPN_DOWNLOAD_URL` offers the Android app without a store. That app finds its newer versions itself: it reads
+`iogrid-vpn-android.json` there once a day, loads `iogrid-vpn.apk` and offers it only when it is signed by who signed the app.
 
 For Docker and Podman the same address serves `iogrid-container-amd64.tar.gz` and `-arm64`: an image around the program of the
 release, for the shared internet alone ([ADR 0034](adr/0034-iogrid-as-a-container.md)). `IOGRID_CONTAINER_FOLDER_URL` of `web`

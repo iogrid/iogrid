@@ -42,6 +42,9 @@ class SaysTest {
     @Test fun lostWithoutATunnel() = says(on.copy(phase = Phase.MOVING, holds = false), japan, "Looking for another way", "Not protected right now", brief = "Not protected right now")
     @Test fun onTheWay() = says(on.copy(phase = Phase.MOVING, goal = "gb-london", isAsked = true), japan, "Moving to London", "You stay protected on the way", brief = "You stay protected on the way")
 
+    /** Android puts one tunnel in the place of another for it, and the phone is open for a moment. */
+    @Test fun somethingElseIsBlocked() = says(on.copy(phase = Phase.MOVING, isAsked = true, opens = true), japan, "Moving to Tokyo", "Not protected for a moment", brief = "Not protected for a moment")
+
     @Test fun usedUp() {
         says(on.copy(phase = Phase.MOVING, problem = Problem.SHARE_USED), null, "Your internet is on hold", "Nothing leaves your phone until you disconnect", brief = "Your internet is on hold")
         assertEquals(1, count("Your free 2 GB are used up"))
