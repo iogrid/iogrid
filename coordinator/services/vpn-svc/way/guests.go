@@ -162,6 +162,21 @@ func (h *Hub) Pick(ctx context.Context, session, country string) (Place, error) 
 	return Place{}, ErrNoHome
 }
 
+// Countries are those in which a home has room for a guest now, in two small letters. Anybody can read them, so they
+// do not say how many homes there are.
+func (h *Hub) Countries() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	all := []string{}
+	for _, l := range h.homes {
+		if !l.barred && l.country != "" && !slices.Contains(all, l.country) && h.guestsAt(l) < l.takes {
+			all = append(all, l.country)
+		}
+	}
+	slices.Sort(all)
+	return all
+}
+
 // keep keeps a place at a home, if it still has one.
 func (h *Hub) keep(computer, session string) bool {
 	h.mu.Lock()
@@ -220,9 +235,14 @@ func why(waits string) string {
 	return "other"
 }
 
+// mayShare says whether the computers of this account can be there for others.
+func (h *Hub) mayShare(account string) bool {
+	return h.cfg.Guests != nil && (slices.Contains(h.cfg.Hosts, Everybody) || slices.Contains(h.cfg.Hosts, account))
+}
+
 // settle makes how many guests a home gets out of what it says, of its owner's word from elsewhere, and of ours.
 func (h *Hub) settle(ctx context.Context, l *line) {
-	if h.cfg.Guests == nil {
+	if !h.mayShare(l.account) {
 		return
 	}
 	h.mu.Lock()
@@ -359,7 +379,8 @@ func (h *Hub) checkGuests(ctx context.Context, home *line) {
 	before := slices.Clone(home.guests)
 	tried, direct := false, false
 	for _, m := range h.meetings {
-		if m.home == home && !m.device.visitor {
+		// Whoever hides comes through us in any case, which says nothing about the home.
+		if m.home == home && !m.device.hides {
 			tried, direct = tried || time.Since(m.since) > tries, direct || m.direct
 		}
 	}
@@ -480,9 +501,14 @@ func (h *Hub) stopSharing(w http.ResponseWriter, r *http.Request) {
 }
 
 // shared is what the owner's page shows: the computers that are there for others, where none can be, and whether the
-// account has shared enough to have its month for nothing.
+// account has shared enough to have its month for nothing. Whose computers can be there for nobody reads what everybody
+// reads while homes are off.
 func (h *Hub) shared(w http.ResponseWriter, r *http.Request) {
 	account := chi.URLParam(r, "account")
+	if !h.mayShare(account) {
+		svcauth.Error(w, http.StatusNotFound, "not_found", "the computers of this account can be there for nobody else")
+		return
+	}
 	d, err := h.cfg.Guests.SharedSince(r.Context(), account, sharedDays)
 	if err != nil {
 		h.failed(w, r, err)

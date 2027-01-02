@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
+	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/way"
 	"github.com/iogrid/iogrid/coordinator/shared/freeport"
 	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 )
@@ -142,6 +144,7 @@ func TestTheDirectWayIsOffUntilItIsSwitchedOn(t *testing.T) {
 		{"VPN_NOT_OFFERED_IN", "France", "no country code"},
 		{"VPN_HOMES", "yes", "neither on nor off"},
 		{"VPN_HOMES", "on", "VPN_DIRECT must be on as well"},
+		{"VPN_HOMES_OF", "ann", "is no account"},
 	} {
 		t.Run(wrong.name, func(t *testing.T) {
 			t.Setenv(wrong.name, wrong.value)
@@ -177,5 +180,24 @@ func TestTheDirectWayIsOffUntilItIsSwitchedOn(t *testing.T) {
 	}
 	if got := code("GET", "/v1/vpn/way"); got != http.StatusUnauthorized {
 		t.Errorf("on: %d", got)
+	}
+}
+
+func TestWhoseComputersMayBeHomes(t *testing.T) {
+	const one, other = "11111111-2222-4333-8444-5555555555ab", "11111111-2222-4333-8444-5555555555cd"
+	for list, want := range map[string][]string{
+		"":    nil,
+		" , ": nil,
+		"all": {way.Everybody},
+		" " + strings.ToUpper(one) + " ,\n" + other: {one, other},
+	} {
+		if got, err := accounts(list); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%q: %v, %v", list, got, err)
+		}
+	}
+	for _, list := range []string{"ALL", "everybody", one + " " + other} {
+		if got, err := accounts(list); err == nil {
+			t.Errorf("%q: %v", list, got)
+		}
 	}
 }

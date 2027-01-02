@@ -77,7 +77,7 @@ final class VPN {
         let mine = wish(on: true)
         let earlier = self.place
         self.place = place
-        entry = Choices.shared.isDouble ? World.shared.entries(to: place).first : nil
+        entry = Choices.shared.isDouble(to: place) ? World.shared.entries(to: place).first : nil
         Choices.shared.went(to: place)
         forgetProof()
         if isOn {
@@ -278,7 +278,7 @@ final class VPN {
     private func order(for place: Place) throws -> Order {
         let me = try Identity.mine()
         var order = Order(place: place.id, shield: Choices.shared.shield, account: me.number, customer: me.customer, privateKey: me.privateKey, publicKey: me.publicKey)
-        if Choices.shared.isDouble {
+        if Choices.shared.isDouble(to: place) {
             (order.privateKey, order.publicKey) = (me.exit.privateKey, me.exit.publicKey)
             order.entry = Order.Entry(places: World.shared.entries(to: place).map(\.id), privateKey: me.entry.privateKey, publicKey: me.entry.publicKey)
         }
@@ -296,7 +296,7 @@ final class VPN {
         defer { isKeeping = false }
         let tunnel = NETunnelProviderProtocol()
         tunnel.providerBundleIdentifier = "io.iogrid.app.PacketTunnelProvider"
-        tunnel.serverAddress = Place(id: order.place).name
+        tunnel.serverAddress = Place(id: order.place).spoken
         tunnel.providerConfiguration = [Order.key: order.text]
         manager.protocolConfiguration = tunnel
         manager.localizedDescription = "ioGrid"
@@ -409,7 +409,7 @@ final class VPN {
         // It said so while the tunnel looked for one.
         if wasMoving, phase == .on, problem == .noEntry { problem = nil }
         // The switch says two countries, and the tunnel has one: the app has ended before it could tell it.
-        if phase == .on, Choices.shared.isDouble, report.entry == nil, (reminded.map { $0.duration(to: now) > .seconds(20) } ?? true) {
+        if phase == .on, let place, Choices.shared.isDouble(to: place), report.entry == nil, (reminded.map { $0.duration(to: now) > .seconds(20) } ?? true) {
             (reminded, asked) = (now, nil)
             Task { await adopt() }
         }
@@ -456,8 +456,8 @@ final class VPN {
         speed = history[59]
         (received, sent) = (1_840_000_000, 96_000_000)
         seen = Seen(address: "203.0.113.24", country: place.country, delay: 46)
-        (hasSecondKey, isDisguised) = (true, Choices.shared.isDisguised)
-        entry = Choices.shared.isDouble ? Place(id: "it-milan") : nil
+        (hasSecondKey, isDisguised) = (!place.isHome, Choices.shared.isDisguised && !place.isHome)
+        entry = Choices.shared.isDouble(to: place) ? Place(id: "it-milan") : nil
     }
     #endif
 }

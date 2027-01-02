@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 import Licence from "@/app/legal/mobile-eula/page";
 import AppPrivacy from "@/app/legal/mobile-privacy/page";
 import Privacy from "@/app/privacy/page";
-import { EXITS_ARE } from "@/content/products";
+import { exitsAre } from "@/content/products";
 
 vi.mock("next/font/local", () => ({ default: () => ({ variable: "" }) }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ getAll: () => [] }), headers: async () => new Headers() }));
@@ -25,7 +25,7 @@ const text = (page: ReactElement) => {
 const pages = { licence: text(<Licence />), "privacy of the app": text(<AppPrivacy />), privacy: text(<Privacy />) };
 
 it.each(Object.entries(pages))("%s: the places are ours today, in the same sentence", (_, words) => {
-  expect(words).toContain(EXITS_ARE);
+  expect(words).toContain(exitsAre(false));
   expect(words).not.toMatch(/somebody in the ioGrid network|residential VPN/i);
 });
 
