@@ -31,6 +31,8 @@ struct Settings {
     key: Option<u8>,
     #[serde(default)]
     guests: usize,
+    /// Seconds that it goes on without our server.
+    alone: u64,
 }
 
 /// A word on the standard input: for whom the home is open from now on.
@@ -197,6 +199,7 @@ async fn main() {
         pretend: (!s.through.is_empty()).then_some(Pretend {
             through: s.through,
             addresses,
+            alone: Duration::from_secs(s.alone),
         }),
     };
     let status = iogrid_home_vpn::start(config, open, || async {});

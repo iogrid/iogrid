@@ -317,14 +317,16 @@ func (h *Hub) newCode(w http.ResponseWriter, r *http.Request) {
 		h.failed(w, r, err)
 		return
 	}
+	h.codes.WithLabelValues("made").Inc()
 	answer(w, http.StatusCreated, map[string]any{"code": code, "expires_at": until})
 }
 
 func (h *Hub) join(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	// A code has 31^10 possibilities and lives for ten minutes; this keeps anybody from trying many.
-	if !h.tries.allow(h.caller(r)) {
-		svcauth.Error(w, http.StatusTooManyRequests, "too_many", "too many tries; wait a minute")
+	who := h.caller(r)
+	if h.wrong.tooMany(who) {
+		h.codes.WithLabelValues("refused").Inc()
+		svcauth.Error(w, http.StatusTooManyRequests, "too_many", "too many wrong codes; wait a minute")
 		return
 	}
 	var ask struct {
@@ -357,12 +359,16 @@ func (h *Hub) join(w http.ResponseWriter, r *http.Request) {
 	d, err := h.cfg.Store.UseCode(r.Context(), hash(tidy(ask.Code)), Device{ID: id, Name: cmp.Or(name, "device"), PublicKey: public, SecretHash: hash(token)})
 	switch {
 	case errors.Is(err, ErrNoCode):
+		h.wrong.count(who)
+		h.codes.WithLabelValues("wrong").Inc()
 		svcauth.Error(w, http.StatusNotFound, "no_such_code", "this code is not valid any more; ask for a new one on your page")
 	case errors.Is(err, ErrTooMany):
+		h.codes.WithLabelValues("full").Inc()
 		svcauth.Error(w, http.StatusConflict, "too_many_devices", fmt.Sprintf("there are %d devices already; remove one on your page first", MostDevices))
 	case err != nil:
 		h.failed(w, r, err)
 	default:
+		h.codes.WithLabelValues("used").Inc()
 		answer(w, http.StatusCreated, map[string]string{"device": d.ID, "name": d.Name, "credential": token})
 	}
 }
@@ -381,13 +387,25 @@ func (h *Hub) caller(r *http.Request) string {
 	return who
 }
 
-// limiters let each caller try ten times, and then once in six seconds; all without an address ten times as often.
-type limiters struct {
+// wrongCodes counts those of each address: ten, and then one in six seconds. Without an address ("") it counts none:
+// that would be one count for everybody, and whoever sends wrong codes would keep all others out. What nobody can guess is
+// the code itself: it has 31^10 possibilities, lives for ten minutes, and an account has one at a time.
+type wrongCodes struct {
 	mu  sync.Mutex
 	all map[string]*rate.Limiter
 }
 
-func (t *limiters) allow(who string) bool {
+func (t *wrongCodes) tooMany(who string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	l := t.all[who]
+	return l != nil && l.Tokens() < 1
+}
+
+func (t *wrongCodes) count(who string) {
+	if who == "" {
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if len(t.all) > 10_000 || t.all == nil {
@@ -395,11 +413,8 @@ func (t *limiters) allow(who string) bool {
 	}
 	if t.all[who] == nil {
 		t.all[who] = rate.NewLimiter(rate.Every(6*time.Second), 10)
-		if who == "" {
-			t.all[who] = rate.NewLimiter(rate.Every(600*time.Millisecond), 100)
-		}
 	}
-	return t.all[who].Allow()
+	t.all[who].Allow()
 }
 
 type deviceShown struct {

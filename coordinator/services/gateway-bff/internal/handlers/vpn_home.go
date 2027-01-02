@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	commonv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/common/v1"
 	providersv1 "github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/providers/v1"
@@ -228,7 +229,8 @@ func retry(ctx context.Context, try func() error) error {
 
 func vpnCaller(w http.ResponseWriter, r *http.Request) (string, bool) {
 	claims, ok := auth.FromContext(r.Context())
-	if !ok {
+	// A login whose subject is no person would be the account of nobody, which all such logins would share.
+	if !ok || claims.UserID() == uuid.Nil {
 		writeError(w, http.StatusUnauthorized, "unauthenticated", "valid Bearer token required")
 		return "", false
 	}

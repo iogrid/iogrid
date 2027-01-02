@@ -14,8 +14,8 @@ Why it is so: [ADR 0024](../adr/0024-the-vpn-on-the-direct-way.md). The tests of
 
 | Call | Who | |
 |---|---|---|
-| `POST /internal/v1/vpn/accounts/{account}/device-codes` | our own services, for the owner's page | `201 {"code","expires_at"}`: works once, for 10 minutes |
-| `POST /v1/vpn/devices` with `{"code","name","public_key"}` | the device | `201 {"device","name","credential"}`; `404`: no such code; `409`: ten devices already |
+| `POST /internal/v1/vpn/accounts/{account}/device-codes` | our own services, for the owner's page | `201 {"code","expires_at"}`: works once, for 10 minutes, or until the next one of this account. The page asks for a sign-in of the last five minutes first |
+| `POST /v1/vpn/devices` with `{"code","name","public_key"}` | the device | `201 {"device","name","credential"}`; `404`: no such code; `409`: ten devices already; `429`: ten wrong codes came from this internet address, then one more every six seconds. Good ones are not counted, and where the edge does not say the address nothing is |
 | `GET /internal/v1/vpn/accounts/{account}/devices` | our own services | `devices`: name, last seen, here or not, directly or not; `homes`: the computers that are here; `not_offered_in`: countries |
 | `DELETE /internal/v1/vpn/accounts/{account}/devices/{id}` | our own services | `204`; everything of the device ends at once |
 | `POST /v1/vpn/sessions/home`; `GET …/accounts/{account}/shared`; `DELETE …/accounts/{account}/homes/{id}/guests` | | somebody else's home, section 7 |
@@ -59,7 +59,7 @@ Authorization: Bearer <the computer's credential as for its other calls, or that
 
 **Binary** is packets for the other end of an introduction: `conn` (4 bytes), then for each packet its length (2 bytes) and the packet; all numbers with the high byte first; at most 64 KB. We pass a message on only between the two ends of `conn`. Who sends more than 25 Mbit/s waits; nothing is thrown away for that. When 256 KB wait for a slow end, what comes then is lost, as on any line that is full.
 
-A line that breaks says nothing about the direct way, which goes on without us. An end that comes back asks for a new introduction. A home lets the tunnel go on for 15 minutes without us, no longer: then a device that has been removed is out as well. A device that has been removed is also forgotten: a home remembers the keys of 500.
+A line that breaks says nothing about the direct way, which goes on without us. An end that comes back asks for a new introduction. A home lets the tunnel go on for 15 minutes without us, no longer: then a device that has been removed is out as well. The 15 minutes begin when the home notices that we are away, at most 40 s later. A device that has been removed is also forgotten: a home remembers the keys of 500.
 
 **What a device reaches through its home** is decided by the one guard of iogridd, as in [`vpn-v1`](./vpn-v1.md): the public internet over IPv4, not the home's own network or address, and no port for mail. Our own pages open as well. The guard has to know the home's address for that. While we are silent it asks the public STUN servers instead, so that the 15 minutes are true.
 
@@ -181,5 +181,7 @@ Why it is so: [ADR 0033](../adr/0033-a-home-is-a-place-of-the-vpn.md). A **guest
 - If the way through us is not there, there is no way. It never falls back to the direct one.
 
 What it costs stands in [ADR 0033](../adr/0033-a-home-is-a-place-of-the-vpn.md). One's own devices go directly as ever: nobody has to hide from his own home.
+
+**Codes are counted** in `vpn_way_codes_total{is}`: `made`, `used`, `wrong`, `refused` (after too many wrong ones) and `full` (ten devices already). No account and no address stands there.
 
 **What goes through us is counted** in `vpn_way_relayed_bytes_total{from,for}`, each message once: `from` = `home` or `device`, `for` = `own`, `guest`, `hidden` or `visit`. On the wire each byte is there twice, in and out. It is the sum of all, with no number of a customer.

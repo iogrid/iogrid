@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use boringtun::noise::rate_limiter::RateLimiter;
@@ -58,9 +59,8 @@ const HELP_HOLDS: Time = 12 * S;
 const HELP_AGAIN: Time = 60 * S;
 /// Packets of one device before the next one has its turn.
 const TURN: usize = 64;
-/// Without our server the direct way goes on for so long; then a device that has been removed is out as well. And for so
-/// long a device may be silent.
-const ALONE: Time = 900 * S;
+/// So long a device may be silent.
+const SILENT: Time = 900 * S;
 
 /// One introduction by our server.
 struct Conn {
@@ -1153,9 +1153,10 @@ impl Engine {
         }
         self.look_where(now);
         self.part_if(now, |c| {
-            c.ends_at.is_some_and(|at| at <= now) || now > c.heard_at + ALONE
+            c.ends_at.is_some_and(|at| at <= now) || now > c.heard_at + SILENT
         });
-        if self.alone_since.is_some_and(|at| now > at + ALONE) && !self.conns.is_empty() {
+        let alone = self.alone_since.map_or(0, |at| now.saturating_sub(at));
+        if Duration::from_micros(alone) > self.config.alone() && !self.conns.is_empty() {
             tracing::info!("our server is away for too long: the VPN waits for it");
             self.part_if(now, |_| true);
         }
