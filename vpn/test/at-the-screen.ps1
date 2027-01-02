@@ -133,9 +133,9 @@ function Check($what, $is) {
 # What the sign is called: the words that a screen reader says.
 function Called { "$((Sign_).Current.Name)".Trim() }
 function Says($state, $seconds) {
-    if (Within $seconds { (Called) -eq "ioGrid VPN: $state" }) { return $true }
-    Note "LOOK the sign is called '$(Called)'"
-    $false
+    $is = [bool](Within $seconds { (Called) -like "*ioGrid VPN: $state" })
+    if ((Called) -ne "ioGrid VPN: $state") { Note "LOOK the sign is called '$(Called)'" } # the bar says before it what it said when it came there
+    $is
 }
 function Menu_ {
     if (-not (Press (Within 20 { Sign_ }) $true) -and -not (Within 5 { Window_ '#32768' })) { Note 'LOOK no menu has come' }

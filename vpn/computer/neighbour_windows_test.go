@@ -30,7 +30,7 @@ const (
 	sharedWith    = "iogrid-vpn-test-2"
 )
 
-func meet(t *testing.T, where string) *neighbour {
+func moveIn(t *testing.T, where string) *neighbour {
 	t.Helper()
 	id, at := adapterID, "192.168.77.1/24"
 	id.Data4[7]++
@@ -213,7 +213,7 @@ func TestOnWindowsNobodyBesideSpeaksIntoTheTunnel(t *testing.T) {
 	if err := f.w.take(f.r); err != nil {
 		t.Fatal(err)
 	}
-	n := meet(t, neighbourhood)
+	n := moveIn(t, neighbourhood)
 	ours, _, err := ourCard()
 	if err != nil {
 		t.Fatal(err)
@@ -255,8 +255,8 @@ func TestOnWindowsNorWithInternetSharing(t *testing.T) {
 	if err := f.w.take(f.r); err != nil {
 		t.Fatal(err)
 	}
-	n := meet(t, neighbourhood)
-	meet(t, sharedWith)
+	n := moveIn(t, neighbourhood)
+	moveIn(t, sharedWith)
 	for _, shared := range []struct{ of, with string }{
 		{neighbourhood, sharedWith}, // what comes from the neighbour's network, for the one it is shared with
 		{f.r.card.name, sharedWith},

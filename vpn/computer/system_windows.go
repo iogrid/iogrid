@@ -151,7 +151,7 @@ func (w *win) take(r routes) error {
 	if err := errors.Join(address(ours, r.own), rank(ours, windows.AF_INET, firstOfAll)); err != nil {
 		return err
 	}
-	if !asks(ours) {
+	if !isAsked(ours) {
 		if err := ours.SetDNS(windows.AF_INET, nameServers, nil); err != nil {
 			return fmt.Errorf("the name servers: %w", err)
 		}
@@ -170,7 +170,7 @@ func (w *win) take(r routes) error {
 
 func (w *win) holds(r routes) bool {
 	ours, number, err := ourCard()
-	if err != nil || w.wire == nil || !w.wire.has(r.turn) || !asks(ours) || w.filters == nil || w.filters.of != layoutOf(ours, number, r.own) || !w.filters.stands() {
+	if err != nil || w.wire == nil || !w.wire.has(r.turn) || !isAsked(ours) || w.filters == nil || w.filters.of != layoutOf(ours, number, r.own) || !w.filters.stands() {
 		return false
 	}
 	if a, err := addresses(ours); err != nil || !slices.Equal(a, []netip.Addr{r.own}) {
@@ -254,8 +254,8 @@ func ourCard() (luid winipcfg.LUID, number int, err error) {
 	return luid, int(row.InterfaceIndex), nil
 }
 
-// asks: Windows asks our name servers at this card.
-func asks(ours winipcfg.LUID) bool {
+// isAsked: Windows asks our name servers at this card.
+func isAsked(ours winipcfg.LUID) bool {
 	all, err := ours.DNS()
 	all = slices.DeleteFunc(all, func(a netip.Addr) bool { return !a.Is4() }) // some are there by themselves
 	return err == nil && slices.Equal(all, nameServers)

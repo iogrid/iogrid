@@ -98,7 +98,8 @@ func (t *tray) draw() {
 	put(n.Tip[:], sign.Words)
 	is := t.notify(nimModify, n)
 	if !is {
-		// It comes without words: to a screen reader the bar says those it came with and those of now, as "off on".
+		// It comes without words: to a screen reader the bar says those with which a sign came into it, and then those
+		// of now, as "off on". When the person drags it out from behind the arrow, that stays so until the next sign-in.
 		t.notify(nimAdd, first) // Windows says "no" when it has worked and the bar was slow
 		is = t.notify(nimModify, n)
 	}
