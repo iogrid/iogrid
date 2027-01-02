@@ -22,3 +22,6 @@ data:
   # point customers at their own docs mirror. Empty = fall back to
   # https://docs.iogrid.org (the default the binary ships with). Refs #418.
   IOGRID_DOCS_BASE_URL: ""
+  # The parts with which a computer can earn today (docs/contracts/earn-computer-v1.md), with a comma
+  # between two and no space. Empty: the application shows each as coming, and nobody can switch one on.
+  IOGRID_EARN_OPEN: ""

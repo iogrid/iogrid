@@ -9,6 +9,9 @@ enum class Problem {
     /** Too many others from the same network have begun just now. */
     MANY_NEW,
 
+    /** We give no new free share to this network for a time. */
+    NETWORK_STOPPED,
+
     /** The Keystore of Android does not open the number of this phone. */
     NO_KEY,
 
@@ -20,6 +23,9 @@ enum class Problem {
 
     /** No other try changes it today. */
     val isFinal: Boolean get() = this == SHARE_USED || this == STOPPED || this == NOT_ALLOWED || this == TAKEN
+
+    /** With a paid month it goes on. */
+    val endsWithAMonth: Boolean get() = this == SHARE_USED || this == NETWORK_STOPPED
 
     companion object {
         fun of(error: Throwable): Problem = when (error) {

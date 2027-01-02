@@ -1,23 +1,29 @@
 // Package phishtank wraps the PhishTank "online-valid" JSON feed.
 //
 // The feed is a JSON array of objects, each containing a "url" field.
-// PhishTank requires a registered application key for unthrottled
-// download; the URL is then
+// With a registered application key it is at
 //
-//	https://data.phishtank.com/data/<api-key>/online-valid.json
+//	https://data.phishtank.com/data/<api-key>/online-valid.json.gz
 //
-// Without a key we fall back to
+// and without one at
 //
-//	http://data.phishtank.com/data/online-valid.json
+//	https://data.phishtank.com/data/online-valid.json.gz
 //
-// which is rate-limited to ~hourly. The cache is refreshed in the
-// background (default 24h) and lookups are pure-memory O(1) against
-// a normalised set of URLs.
+// where one address may load it about 25 times a day. Only the packed
+// file is there without a key: online-valid.json answers 404. Its terms
+// of use (phishtank.org/terms.php) allow commercial use without charge.
+// The cache is refreshed in the background (default 24h) and lookups
+// are pure-memory. A whole host is closed by one bad page on it, but
+// for those that many people share (see filters.Hosts): there only
+// that page is. The proxy asks for hosts and never for a page.
 package phishtank
 
 import (
+	"bufio"
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -53,14 +59,17 @@ var syntheticPhishHosts = map[string]struct{}{
 
 // Backend implements filters.Backend against the PhishTank feed.
 type Backend struct {
-	apiKey   string
-	feedURL  string
-	refresh  time.Duration
-	client   *http.Client
-	enabled  bool
+	apiKey  string
+	feedURL string
+	refresh time.Duration
+	client  *http.Client
+	least   int
+	open    filters.Opened
+	enabled bool
 
 	mu       sync.RWMutex
 	urls     map[string]struct{}
+	hosts    filters.Hosts
 	loaded   atomic.Bool
 	lastSync time.Time
 }
@@ -77,6 +86,12 @@ type Options struct {
 	Client *http.Client
 	// FeedURL overrides the feed location (used by tests).
 	FeedURL string
+	// Least is how many hosts the feed has at least (default 3,000, a
+	// quarter of what it had at the start of 2027). With fewer, the
+	// feed from before stays.
+	Least int
+	// Open are domains that it closes never, nor a page there.
+	Open filters.Opened
 }
 
 // New constructs the backend. It does NOT block on the first feed
@@ -87,20 +102,25 @@ func New(opts Options) *Backend {
 		feedURL: opts.FeedURL,
 		refresh: opts.Refresh,
 		client:  opts.Client,
+		least:   opts.Least,
+		open:    opts.Open,
 		urls:    map[string]struct{}{},
 		enabled: true,
 	}
 	if b.refresh <= 0 {
 		b.refresh = 24 * time.Hour
 	}
+	if b.least <= 0 {
+		b.least = 3_000
+	}
 	if b.client == nil {
 		b.client = &http.Client{Timeout: 60 * time.Second}
 	}
 	if b.feedURL == "" {
 		if b.apiKey != "" {
-			b.feedURL = "https://data.phishtank.com/data/" + b.apiKey + "/online-valid.json"
+			b.feedURL = "https://data.phishtank.com/data/" + b.apiKey + "/online-valid.json.gz"
 		} else {
-			b.feedURL = "https://data.phishtank.com/data/online-valid.json"
+			b.feedURL = "https://data.phishtank.com/data/online-valid.json.gz"
 		}
 	}
 	return b
@@ -112,65 +132,101 @@ func (b *Backend) Name() string { return Name }
 // Enabled is true when the backend is configured to operate.
 func (b *Backend) Enabled() bool { return b.enabled }
 
-// Disable forces the backend into no-op mode.
+// Disable forces the backend into no-op mode. Before Start it loads
+// nothing at all.
 func (b *Backend) Disable() { b.enabled = false }
 
 // Start launches the background refresh loop. It performs one
 // immediate fetch and then re-fetches every Options.Refresh interval.
 // Returns immediately; cancelling ctx stops the loop.
 func (b *Backend) Start(ctx context.Context) {
-	go func() {
-		// First fetch is best-effort; failures are logged but do not
-		// disable the backend (the cache may already be warm from a
-		// prior process).
-		_ = b.Refresh(ctx)
-		t := time.NewTicker(b.refresh)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				_ = b.Refresh(ctx)
-			}
-		}
-	}()
+	if !b.enabled {
+		return
+	}
+	// Without a key PhishTank gives the list about 25 times a day.
+	go filters.KeepFresh(ctx, Name, b.refresh, time.Hour, b.Refresh)
 }
 
 // Refresh performs a single feed download + cache rebuild.
 func (b *Backend) Refresh(ctx context.Context) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.feedURL, nil)
 	if err != nil {
-		return err
+		return filters.WithoutURL(err)
 	}
 	req.Header.Set("User-Agent", "iogrid-antiabuse-svc/1.0")
 	resp, err := b.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("phishtank fetch: %w", err)
+		return fmt.Errorf("phishtank fetch: %w", filters.WithoutURL(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return fmt.Errorf("phishtank fetch: status %d", resp.StatusCode)
 	}
-	var rows []struct {
-		URL string `json:"url"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&rows); err != nil {
+	next := map[string]struct{}{}
+	var all []string
+	err = eachURL(resp.Body, func(url string) error {
+		if len(all) == filters.Most {
+			return filters.ErrTooMany
+		}
+		if u := normalizeURL(url); filters.IsURL(u) && !b.open.Has(u) {
+			next[u] = struct{}{}
+			all = append(all, u)
+		}
+		return nil
+	})
+	if err != nil {
 		return fmt.Errorf("phishtank decode: %w", err)
 	}
-	next := make(map[string]struct{}, len(rows))
-	for _, r := range rows {
-		if u := normalizeURL(r.URL); u != "" {
-			next[u] = struct{}{}
-		}
+	hosts, err := filters.HostsOf(all, b.least, b.open)
+	if err != nil {
+		return fmt.Errorf("phishtank fetch: %w", err)
+	}
+	written := time.Now()
+	if at, err := http.ParseTime(resp.Header.Get("Last-Modified")); err == nil && at.Before(written) {
+		written = at
 	}
 	b.mu.Lock()
-	b.urls = next
-	b.lastSync = time.Now()
+	b.urls, b.hosts = next, hosts
+	b.lastSync = written
 	b.mu.Unlock()
 	b.loaded.Store(true)
 	return nil
+}
+
+// mostBytes is how long the unpacked feed can be, almost three times
+// what it had at the start of 2027.
+const mostBytes = 64 << 20
+
+// eachURL reads the feed, packed or not, row by row. A feed without its end is an error.
+func eachURL(from io.Reader, do func(url string) error) error {
+	in := bufio.NewReader(from)
+	if head, _ := in.Peek(2); len(head) == 2 && head[0] == 0x1f && head[1] == 0x8b {
+		packed, err := gzip.NewReader(in)
+		if err != nil {
+			return err
+		}
+		in = bufio.NewReader(packed)
+	}
+	rows := json.NewDecoder(filters.AtMost(in, mostBytes))
+	if begins, err := rows.Token(); err != nil {
+		return err
+	} else if begins != json.Delim('[') {
+		return errors.New("it is not a list")
+	}
+	for rows.More() {
+		var row struct {
+			URL string `json:"url"`
+		}
+		if err := rows.Decode(&row); err != nil {
+			return err
+		}
+		if err := do(row.URL); err != nil {
+			return err
+		}
+	}
+	_, err := rows.Token()
+	return err
 }
 
 // Size returns the number of cached URLs (used by ListFilters).
@@ -180,11 +236,19 @@ func (b *Backend) Size() int {
 	return len(b.urls)
 }
 
-// LastSync returns the timestamp of the last successful refresh.
+// LastSync says when PhishTank wrote what was loaded last, or when it
+// came if the answer does not say so.
 func (b *Backend) LastSync() time.Time {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return b.lastSync
+}
+
+// Hosts are the hosts that the feed closes, and none before it has come.
+func (b *Backend) Hosts() filters.Hosts {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.hosts
 }
 
 // CheckURL performs the lookup against the cached set.
@@ -207,25 +271,25 @@ func (b *Backend) CheckURL(ctx context.Context, target string) filters.Result {
 	b.mu.RLock()
 	_, hit := b.urls[n]
 	b.mu.RUnlock()
-	if hit {
+	if hit || b.Hosts().Has(target) {
 		return filters.NewBlock(Name, "phishtank_listed",
-			"PhishTank reports this URL as a verified phish")
+			"PhishTank reports a verified phish there")
 	}
 	return filters.NewAllow(Name)
 }
 
-// CheckDomain hook — phishtank is URL-only, but we DO honour the
-// synthetic test corpus on the domain path too so SOCKS5 / CONNECT
-// flows (which only know host:port) can prove the deny path.
-
-// CheckDomain is mostly a no-op (PhishTank's real feed operates on
-// URLs), but it DOES match the synthetic test corpus so SOCKS5 /
-// HTTP-CONNECT flows (which surface host-only, no URL) can prove the
-// deny path end-to-end. See syntheticPhishHosts.
+// CheckDomain looks for the host alone. It matches the synthetic test
+// corpus too, so that SOCKS5 / HTTP-CONNECT flows (which surface
+// host-only, no URL) can prove the deny path end-to-end. See
+// syntheticPhishHosts.
 func (b *Backend) CheckDomain(ctx context.Context, domain string) filters.Result {
 	if _, hit := syntheticPhishHosts[strings.ToLower(strings.TrimSpace(domain))]; hit {
 		return filters.NewBlock(Name, "phishtank_listed",
 			"synthetic phish test host matched (proxy-gateway integration test)")
+	}
+	if b.enabled && b.Hosts().Has(domain) {
+		return filters.NewBlock(Name, "phishtank_listed",
+			"PhishTank reports a verified phish there")
 	}
 	return filters.NewAllow(Name)
 }

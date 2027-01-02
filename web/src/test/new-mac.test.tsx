@@ -168,7 +168,7 @@ describe("the page with the line", () => {
     states.id1 = { state: "online", name: "Desk" };
     await pass(5_000);
     expect(screen.getByText("What happens now").parentElement).toHaveTextContent(
-      /Your internet connection carries nobody.s traffic unless you switch that on, and that is not open yet\. That is so from version 0\.1\.7/,
+      /Your internet connection carries nobody.s traffic unless you switch that on, and that is not open yet\./,
     );
     expect(screen.getByText("sc.exe stop iogridd")).toBeInTheDocument();
     expect(

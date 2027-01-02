@@ -85,12 +85,13 @@ for such words in the answers.
 | **vpn-svc** (`/v1/vpn`) | | `internal/server/guard.go` |
 | `GET /regions` | iOS app, CLI | open: region names and counts; while `VPN_HOMES` is on, in `homes` the countries in which a home has room; while `VPN_DIRECT` is on, `own_home`: an app can offer somebody's own computer at home; and in `kinds` how many of the computers that are on are in a home and how many in a data center ([what an internet connection counts as](../ARCHITECTURE.md#114-settings-of-a-machine)) |
 | `GET /regions/{r}/providers` | iOS tunnel, CLI, CI | open, but only the count. Note 2 |
-| `POST /sessions`, `/sessions/mobile` | iOS app, CLI, SDKs | API key in the body. `"kind": "home"` or `"datacenter"` takes only such a computer, now and at a failover; without it any. None there: 503, never the other kind. A phone may send `mlkem768_key` and hears `mlkem768_answer` ([ADR 0025](../adr/0025-a-second-key-for-the-vpn.md)) |
+| `POST /sessions`, `/sessions/mobile` | iOS app, CLI, SDKs | API key in the body. `"kind": "home"` or `"datacenter"` takes only such a computer, now and at a failover; without it any. None there: 503, never the other kind. A new number from a network that an administrator has stopped: 403 `network_stopped`. A phone may send `mlkem768_key` and hears `mlkem768_answer` ([ADR 0025](../adr/0025-a-second-key-for-the-vpn.md)) |
 | `POST /sessions/home` | iOS tunnel (a place that is a home) | API key in the body, as for `/sessions/mobile`. The answer is a credential for the line `/way`, for one day and for one home that is somebody else's ([ADR 0033](../adr/0033-a-home-is-a-place-of-the-vpn.md)). 405 while `VPN_HOMES` is off |
 | `GET /sessions/{id}`; `confirm`, `refresh`, `terminate`, `failover`, `bind-customer-wg-key` | iOS app, CLI, Go SDK | API key of the session's customer |
 | `POST /sessions/{id}/heartbeat` | iOS tunnel, at the end of a session | API key of the session's customer |
 | `POST /sessions/{id}/bind-provider` | daemon `routing/src/peer_binder.rs` | the provider the session is assigned to. It may answer the phone's question for a second key here, once |
 | `/providers/{id}/register`, `candidates`, `health`, `offline`, `assigned-sessions`, `bound-sessions` | daemon `routing/src/{health,ice,peer_binder}.rs` | that provider |
+| `GET /providers/{id}/bad-hosts` | daemon `core/src/bad_hosts.rs`, where the owner shares | that provider. The hosts that no guest reaches, and how old the list is. With `?have=<hash>` only the age when it is still the same. 503 while there is none: then the home lets in nobody |
 | `GET /customers/{id}/sessions`, `POST …/terminate-all` | CLI | that customer |
 | `GET /customers/{id}/plan` | iOS app | that customer: until when he has paid, what he has used of the free share, and why his VPN is stopped if we have stopped it |
 | `POST /months` | iOS app, 2.4 and later; the programs for a Mac and for Android | API key in the body, and the secret of a month that is paid. billing-svc says whether it is, and it counts once. Whoever has the secret is on the month: five devices at the same time, ten in all ([the contract](../contracts/vpn-month-v1.md)) |
@@ -102,13 +103,16 @@ for such words in the answers.
 | `/v1/auth/magic-link/request`, `/complete` | user, from the e-mailed link | open; so many mails an hour for an address, apart from those of the website and of the admin console; single-use token. While ioGrid is closed only an [invited](../RUNBOOKS.md#closed-website) address gets a mail and a session; the answer is the same for all, and so many questions an hour from one caller |
 | `/v1/auth/code`, `/code/use` | the app on an iPhone | open; the limits and the equal answers of the codes of the website ([ADR 0010](../adr/0010-invited-only.md#signing-in-with-a-code)); a code of six digits, good once, for ten minutes and with the secret that asked for it. 404 where no codes are mailed. The end is a session, as after a link |
 | `/v1/auth/refresh`, `/sign-out` | holder of a refresh token | refresh token in the body; while ioGrid is closed only of an invited address |
-| **gateway-bff** (`/healthz`, `/api/v1/*`, `/status/*`) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature), `webhooks/ping`, `payments/{id}`, `wallet-proofs`, `ask`, `tell-me`. `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
+| **gateway-bff** (`/healthz`, `/api/v1/*`, `/status/*`) | web, API users | `/api/v1/*` needs a login; ids and maps in a request: [next section](#gateway-bff-what-a-login-may-reach). `internal/server/anonymous_test.go` lists the exceptions: sign-in, sign-out, `offramp/providers`, `webhooks/offramp` (partner signature), `webhooks/ping`, `payments/{id}`, `wallet-proofs`, `ask`, `tell-me`, `earn/open`. `/healthz`, `/status/*` are open. Only where `BUILDS_OFF` is set, the paths of `build-gateway` answer 403 `builds_off` to everybody |
 
 `POST /api/v1/ask` and `/tell-me` take a mail address and what its owner wants: an invitation, or one
 mail on the day something opens. Anybody can type any address, so the answer is the same for all, a
 row proves nothing, and nothing is mailed. identity-svc counts: 30 an hour for a caller (the limit
 of the sign-in links), 20 for a mailbox, 500 new ones in all. The operators read the list
 ([Closed website](../RUNBOOKS.md#closed-website)).
+
+`GET /api/v1/earn/open` says which parts of the application a person can switch on today to earn
+([the contract](../contracts/earn-computer-v1.md)). It is the setting `IOGRID_EARN_OPEN`, the same for everybody.
 
 `POST /api/v1/wallet-proofs` takes the proof that a Ping wallet has signed an ask of ours: at most
 4 KB, 60 for a caller in 10 minutes and 10 for an ask in a minute, on each replica. billing-svc
@@ -239,6 +243,7 @@ else. Handlers are in
 | `POST /admin/providers/{id}/removal` | any id | ADMIN role. Takes a computer that is gone out of the list of its owner, who can add it again. The act is in the log of what administrators do |
 | `PUT /admin/providers/{id}/stop` | any id; `stopped`, `reason` | ADMIN role. The computer gets nothing new until it is let go on, also after it was added again with the same key, under whatever account, or set up again; its owner reads the reason. The act is in the log of what administrators do and in the provider's audit log |
 | `GET`, `PUT /admin/vpn/customers/{id}/stop` | any number of a customer of the VPN; `stopped`, `reason` | ADMIN role. The VPN of this customer ends within two minutes and does not come back until it is let go on, also not with a key that they have made for another workspace. The answer has the stops from before too, each with who, when and why. Only the customer reads the reason, never the others in a workspace of theirs, and never who did it. An administrator who may only look cannot change it. The act is in the log of what administrators do |
+| `PUT /admin/network/stops` | `network`, an address on the internet; `stopped`, `for`, `why`, one of three words | ADMIN role. No number that the VPN does not know yet gets a free share there until the stop ends. Numbers that exist, accounts and paid months go on. The address is deleted when the stop is lifted or over. The act is in the log of what administrators do, without the address |
 | `GET`, `PUT /admin/providers/{id}/build-trust` | any id; `trusted`, `reason`, `looked_at` | ADMIN role. The change is in the provider's audit log, with the administrator's id. A yes for a machine that was set up again must name what was looked at |
 | `GET /admin/earnings/{id}`, `/builds`, `POST /admin/earnings/{id}/stop` | any user id; `stopped`, `reason` | ADMIN role. The stop is stored with the administrator's id |
 

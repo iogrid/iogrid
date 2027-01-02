@@ -32,7 +32,7 @@ func guestWorld(t *testing.T, change func(*Config)) (*world, *MemoryGuests) {
 
 // shares is a home that lets guests in.
 func (w *world) shares(id, account string, key byte, takes int) *end {
-	return w.end("home:"+id+":"+account, fmt.Sprintf(`{"t":"home","v":1,"key":"%s","version":"0.2.0","takes":%d}`, testKey(key), takes))
+	return w.end("home:"+id+":"+account, fmt.Sprintf(`{"t":"home","v":1,"key":"%s","version":"0.2.0","lists":true,"takes":%d}`, testKey(key), takes))
 }
 
 // guest is somebody who has asked for a home and got this one.
@@ -194,7 +194,7 @@ func TestTheOwnersOwnDevicesAndAGuestDoNotDisturbEachOther(t *testing.T) {
 func TestAHomeMayBeThereForGuestsAlone(t *testing.T) {
 	w, guests := guestWorld(t, nil)
 	_, own := w.device("ann", "phone", 2)
-	home := w.end("home:pc-1:ann", `{"t":"home","v":1,"key":"`+testKey(9)+`","takes":5,"only_guests":true}`)
+	home := w.end("home:pc-1:ann", `{"t":"home","v":1,"key":"`+testKey(9)+`","lists":true,"takes":5,"only_guests":true}`)
 	home.next("welcome")
 	device := w.end(own, asDevice)
 	if welcome := device.next("welcome"); len(*welcome.Homes) != 0 {
@@ -529,7 +529,7 @@ func TestTheTimeOfSharingIsCounted(t *testing.T) {
 // A home whose owner has said yes and that takes nobody now is on the page with the reason, and hears a no there.
 func TestTheOwnerSeesWhyAHomeWaitsAndCanSwitchItOff(t *testing.T) {
 	w, _ := guestWorld(t, nil)
-	home := w.end("home:pc-1:ann", fmt.Sprintf(`{"t":"home","v":1,"key":"%s","only_guests":true,"waits":"battery"}`, testKey(9)))
+	home := w.end("home:pc-1:ann", fmt.Sprintf(`{"t":"home","v":1,"key":"%s","lists":true,"only_guests":true,"waits":"battery"}`, testKey(9)))
 	home.next("welcome")
 	shows := func(want string) {
 		t.Helper()
@@ -552,6 +552,8 @@ func TestTheOwnerSeesWhyAHomeWaitsAndCanSwitchItOff(t *testing.T) {
 	shows("[map[guests:0 id:pc-1 takes:5]]")
 	home.say(`{"t":"takes","only_guests":true,"waits":"<b>"}`)
 	shows("[map[guests:0 id:pc-1 takes:0 waits:other]]")
+	home.say(`{"t":"takes","only_guests":true,"waits":"lists"}`)
+	shows("[map[guests:0 id:pc-1 takes:0 waits:lists]]")
 
 	if code, _ := w.call("DELETE", "/internal/v1/vpn/accounts/ann/homes/pc-1/guests", token, nil); code != http.StatusNoContent {
 		t.Fatal(code)
@@ -560,7 +562,7 @@ func TestTheOwnerSeesWhyAHomeWaitsAndCanSwitchItOff(t *testing.T) {
 	shows("[]")
 	// It has not written the no down and comes again: it hears it again.
 	_ = home.ws.CloseNow()
-	home = w.end("home:pc-1:ann", fmt.Sprintf(`{"t":"home","v":1,"key":"%s","only_guests":true,"waits":"battery"}`, testKey(9)))
+	home = w.end("home:pc-1:ann", fmt.Sprintf(`{"t":"home","v":1,"key":"%s","lists":true,"only_guests":true,"waits":"battery"}`, testKey(9)))
 	home.next("stop")
 	shows("[]")
 	home.say(`{"t":"stopped"}`)
@@ -604,6 +606,29 @@ func TestALineOfADataCenterIsNoHome(t *testing.T) {
 	shows("[map[guests:0 id:pc-1 takes:0 waits:datacenter]]")
 	home.say(`{"t":"takes","takes":0}`)
 	shows("[]")
+}
+
+// The programs of before know nothing of the lists of bad hosts, so nobody goes out through them, whatever they say.
+func TestAProgramWithoutTheListsGetsNoGuests(t *testing.T) {
+	w, _ := guestWorld(t, nil)
+	home := w.end("home:pc-1:ann", `{"t":"home","v":1,"key":"`+testKey(9)+`","version":"0.1.24","takes":5}`)
+	home.next("welcome")
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		got := fmt.Sprint(w.sharedBy("ann"))
+		if got == "[map[guests:0 id:pc-1 takes:0 waits:program]]" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(got)
+		}
+	}
+	home.say(`{"t":"takes","takes":5}`)
+	w.shares("pc-2", "bob", 8, 5).next("welcome")
+	for range 3 {
+		if at, err := w.hub.Pick(t.Context(), uuid.NewString(), ""); err != nil || at.Computer != "pc-2" {
+			t.Errorf("%+v, %v", at, err)
+		}
+	}
 }
 
 // While it is tried out, only the computers of some accounts are homes for others. The others hear and show what they do

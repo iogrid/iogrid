@@ -366,6 +366,41 @@
     }
    }
   },
+  "A paid month works here. Or switch between Wi-Fi and mobile data.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "الشهر المدفوع يعمل هنا. أو بدّل بين الـ Wi-Fi وبيانات الجوال."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ein bezahlter Monat geht hier. Oder wechsle zwischen WLAN und mobilen Daten."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Un mes pagado funciona aquí. O cambia entre Wi-Fi y datos móviles."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Un mois payé fonctionne ici. Ou passez du Wi-Fi aux données mobiles ou l’inverse."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ödenmiş bir ay burada çalışır. Ya da Wi-Fi ile mobil veri arasında geçiş yap."
+     }
+    }
+   }
+  },
   "A phone in the browser": {
    "extractionState": "manual",
    "localizations": {
@@ -4198,6 +4233,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Sınırsız"
+     }
+    }
+   }
+  },
+  "No new free share is open from this network": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "لا تتوفر الآن حصة مجانية جديدة من هذه الشبكة"
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "In diesem Netz gibt es gerade keine neuen Gratis-GB"
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Desde esta red no hay ahora GB gratis nuevos"
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Pas de nouveaux Go gratuits depuis ce réseau"
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Bu ağda şu anda yeni ücretsiz GB verilmiyor"
      }
     }
    }

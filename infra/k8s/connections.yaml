@@ -122,6 +122,8 @@ connections:
   - {from: vpn-svc, to: providers-svc, port: 8080, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go"}
   - {from: vpn-svc, to: billing-svc, port: 8080, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go"}
   - {from: vpn-svc, to: nats, port: 4222, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go"}
+  # The hosts that nobody reaches through somebody's home.
+  - {from: vpn-svc, to: antiabuse-svc, port: 8080, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go"}
 
   # The block list, and the TCP connections of VPN customers once it forwards them.
   - {from: vpn-gateway, to: internet, port: any, nodes: closed, at: "coordinator/services/vpn-gateway/internal/wireguard/userspace.go"}
@@ -157,7 +159,7 @@ connections:
   - {from: demo-gateway, to: demo-gateway, port: 8081, at: "coordinator/services/demo-gateway/internal/relay/pass.go"}
 
   # Lists of bad addresses. Its settings for Redis, NATS and Postgres are not used here.
-  - {from: antiabuse-svc, to: internet, port: 443, at: "coordinator/services/antiabuse-svc/internal/filters/openphish/openphish.go"}
+  - {from: antiabuse-svc, to: internet, port: 443, at: "coordinator/services/antiabuse-svc/internal/filters/destroylist/destroylist.go"}
   - {from: antiabuse-svc-transparency-report, to: gateway-bff, port: 8080, token: shown, at: "coordinator/services/antiabuse-svc/internal/transparency/publisher.go"}
 
   # What the main branch names. Nobody connects to it.

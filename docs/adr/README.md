@@ -47,4 +47,5 @@
 - [0033 — "Share my internet": a home is a place of the VPN](./0033-a-home-is-a-place-of-the-vpn.md)
 - [0034 — ioGrid as a container on Linux: what is offered in it, and what is not](./0034-iogrid-as-a-container.md)
 - [0035 — The VPN of a Mac takes its next version by itself](./0035-the-vpn-takes-its-next-version-itself.md)
+- [0036 — One application: the VPN comes first, and the rest grows on it](./0036-the-application-grows.md)
 - [0037 — The VPN as a container: for some of the containers of a Linux computer](./0037-the-vpn-as-a-container.md)

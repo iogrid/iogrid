@@ -21,7 +21,10 @@ export function VpnInAContainer({ folder }: { folder: string }) {
               <li>
                 <b>Start it with your country</b>
                 <CodeLine>{start}</CodeLine>
-                <p className="soft mt-1">Here it is Germany, de. With Podman, write podman for docker.</p>
+                <p className="soft mt-1">
+                  Here it is Germany, de. Another one later: <code className="break-words">docker exec vpn iogrid-vpn on gb</code>. With Podman, write podman for
+                  docker.
+                </p>
               </li>
               <li>
                 <b>Let others go out through it</b>
@@ -32,7 +35,8 @@ export function VpnInAContainer({ folder }: { folder: string }) {
               </li>
             </ol>
             <p className="mt-4">
-              Without the VPN they reach nothing on the internet, also after <code className="break-words">docker exec vpn iogrid-vpn off</code>.
+              Without the VPN they reach nothing on the internet, also after <code className="break-words">docker exec vpn iogrid-vpn off</code>. New
+              versions of the VPN come by themselves.
             </p>
             <p className="mt-4">
               <ButtonLink look="word" href={GUIDE}>

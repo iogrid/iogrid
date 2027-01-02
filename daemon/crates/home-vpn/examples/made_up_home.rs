@@ -93,7 +93,8 @@ impl Outside for MadeUp {
 }
 
 /// The network of the tests has addresses that nobody on the internet has.
-struct InTheTests(ForGuests, SocketAddr);
+#[derive(Clone)]
+struct InTheTests(Arc<ForGuests>, SocketAddr);
 
 impl Outside for InTheTests {
     fn connect(&self, to: SocketAddrV4) -> Dial<'_> {
@@ -143,8 +144,9 @@ fn for_guests(internet: SocketAddr) -> InTheTests {
     let guests = ForGuests {
         guard: Arc::new(fake::guard(&Arc::new(network))),
         lists: Arc::new(lists),
+        id: "all".into(),
     };
-    InTheTests(guests, internet)
+    InTheTests(Arc::new(guests), internet)
 }
 
 /// User and system time of this process, in milliseconds.
@@ -172,7 +174,7 @@ async fn main() {
         guests: s.guests,
         rate: 10_000_000,
     };
-    let guests = Arc::new(for_guests(s.internet));
+    let guests = for_guests(s.internet);
     let guard = guests.0.guard.clone();
     guard.let_guests(word.guests > 0);
     let (switch, open) = tokio::sync::watch::channel(Open::from(word));
@@ -191,7 +193,7 @@ async fn main() {
         version: "0.0.0".into(),
         state: s.state,
         outside: Arc::new(MadeUp(s.internet)),
-        outside_for_guests: guests,
+        outside_for_guests: Arc::new(move |_| Arc::new(guests.clone())),
         stop: Arc::new(no),
         clock: Clock::default(),
         pretend: (!s.through.is_empty()).then_some(Pretend {

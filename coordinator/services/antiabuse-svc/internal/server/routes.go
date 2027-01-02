@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/iogrid/iogrid/coordinator/internal/pb/iogrid/antiabuse/v1/antiabusev1connect"
+	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/guests"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/handler"
 	"github.com/iogrid/iogrid/coordinator/shared/fault"
 )
@@ -22,10 +23,14 @@ import (
 // Mount attaches the antiabuse-svc routes onto the shared chi router.
 // Pass a fully-wired *handler.Service; nil skips RPC routes (legacy
 // /v1 stub still mounted so smoke tests keep working).
-func Mount(r chi.Router, svc *handler.Service) {
+//
+// badHosts answers vpn-svc with what nobody reaches through somebody's home. As for the other routes, the NetworkPolicy
+// says who can ask.
+func Mount(r chi.Router, svc *handler.Service, badHosts http.HandlerFunc) {
 	r.Route("/v1", func(r chi.Router) {
 		r.Get("/", indexHandler)
 	})
+	r.Get(guests.Path, badHosts)
 	if svc == nil {
 		return
 	}

@@ -20,8 +20,8 @@ daemon so providers can audit them via the local UI bridge.
 | Adult domains | `domains.adult` | Static list (pornhub, onlyfans, …) | BLOCK unless provider opted-in (`category=ADULT_CONTENT`) |
 | Per-customer RPS | `ratelimit.customer` | 100 RPS default / 1000 RPS premium | BLOCK + `retry_after` |
 | Per-provider per-dest RPS | `ratelimit.provider_destination` | 10 RPS to LinkedIn / Facebook / Twitter / Google / Instagram | BLOCK + `retry_after` |
-| PhishTank | `phishtank` | URL feed, refreshed every 24h | BLOCK on match |
-| OpenPhish | `openphish` | URL feed, refreshed every 6h | BLOCK on match |
+| PhishTank | `phishtank` | the hosts of its bad addresses, and each address itself; at least 3,000 hosts; refreshed every 24h, after a failure every hour | BLOCK on match |
+| [Destroylist](https://github.com/phishdestroy/destroylist) (MIT License) | `destroylist` | names of hosts, at least 30,000; refreshed every 12h, after a failure every hour | BLOCK on match |
 | Google Safe Browsing | `google_safe_browsing` | per-request lookup, 5-min cache | BLOCK on match |
 | NCMEC PhotoDNA | `ncmec_photodna` | hash lookup against NCMEC (stub until partnership) | BLOCK on CSAM hit |
 | Container registry allowlist | `registry.docker_allowlist` | ghcr.io, docker.io/library, Bitnami/Grafana/Redis namespaces, quay.io, registry.k8s.io | BLOCK on miss |
@@ -29,6 +29,29 @@ daemon so providers can audit them via the local UI bridge.
 The orchestrator (`internal/filters/orchestrator.go`) fans every
 reputation backend in parallel and aggregates the strictest decision —
 a single feed outage cannot collapse the whole pipeline.
+
+The proxy asks for a host and never for a page, so PhishTank and
+Destroylist close whole hosts, each one exactly as it is written there.
+What many people use stays open, because one bad page would close it to
+everybody (`closes` in `internal/filters/hosts.go`):
+
+- the 50,000 names to which most other sites link, with and without `www.`
+  (`internal/filters/most-used.txt`: the first rows of the
+  [Majestic Million](https://majestic.com/reports/majestic-million), CC BY 3.0;
+  its first lines say how it is made anew), and Google in every country;
+- a host below such a name, as long as only a page on it is reported. When
+  its front page is, it is closed: `evil.weebly.com` is somebody else's;
+- a dozen short links and stores that are not among them (`shared`).
+
+Whoever knows the page itself is still told of that one.
+
+An answer with fewer hosts than a list has at least is not that list: the
+one from before stays, and the log says so each hour. While there is none
+from before, customers are checked by the other backends alone, and no
+home lets in a guest (`GET /v1/bad-hosts`).
+
+Before you add a list, read whether its terms allow a business and handing
+it on. `scripts/check-feed-terms.sh` keeps out one that allows neither.
 
 Every Check\* call emits an audit event to NATS JetStream (`AUDIT`
 stream, 90-day retention) per `docs/BUSINESS-STRATEGY.md` §6 — or to slog at INFO
@@ -41,9 +64,9 @@ when `NATS_URL` is unset.
 | Var | Default | Effect |
 |-----|---------|--------|
 | `LISTEN_ADDR` | `:8080` | HTTP bind address |
-| `PHISHTANK_API_KEY` | _empty_ | Registered-app key for unthrottled PhishTank feed; empty falls back to public unauthenticated feed (warning logged) |
+| `PHISHTANK_API_KEY` | _empty_ | Registered-app key for unthrottled PhishTank feed; empty falls back to the public feed, about 25 downloads a day (warning logged) |
 | `PHISHTANK_REFRESH` | `24h` | Cache refresh cadence |
-| `OPENPHISH_REFRESH` | `6h` | OpenPhish cache refresh cadence |
+| `PHISHTANK_ENABLED`, `DESTROYLIST_ENABLED` | on | `false` switches that list off (see below) |
 | `GSB_API_KEY` | _empty_ | Google Safe Browsing v4 lookup API key; empty disables the backend |
 | `PHOTODNA_API_KEY` | _empty_ | NCMEC PhotoDNA key; empty puts the backend in stub mode (warning logged on first call) |
 | `REDIS_URL` | _empty_ | Redis connection URL for rate limiting; empty uses in-memory fallback (NOT safe for multi-replica deploys) |
@@ -53,6 +76,7 @@ when `NATS_URL` is unset.
 | `PHOTODNA_BLOOM_REFRESH` | `168h` | Cadence at which the NCMEC published-hash bloom filter is rebuilt (7 days matches NCMEC's export cycle) |
 | `HIGH_VALUE_TARGETS` | `linkedin.com,facebook.com,twitter.com,google.com,instagram.com` | Comma-separated destinations under the 10 RPS-per-provider cap |
 | `BLOCK_DOMAINS` | _empty_ | Comma-separated operator deny-list (glob patterns supported). Matches return `FILTER_DECISION_BLOCK` with `reason=destination_blocked`. Intended for staging / e2e fixtures (`malware.test,known-bad.test,*.evil.example`); in prod the same list lives in the DB-backed loader (issue #72) |
+| `ALLOW_DOMAINS` | _empty_ | Comma-separated domains that neither PhishTank nor Destroylist closes, each with everything below it (see below). `iogrid.org` and `openova.io` are always among them |
 | `DEFAULT_CUSTOMER_RPS` | `100` | Per-customer aggregate cap |
 | `PREMIUM_CUSTOMER_RPS` | `1000` | Premium-tier per-customer cap |
 | `HIGH_VALUE_PROVIDER_RPS` | `10` | Per-provider per-destination cap for high-value targets |
@@ -72,6 +96,13 @@ Connect-RPC (HTTP/1.1 + HTTP/2 + gRPC + gRPC-Web) mounted at
 | `ReportEvent(ReportEventRequest)` | Audit-event ingestion from other services (proxy-gateway, daemon) |
 | `ListFilters(ListFiltersRequest)` | Rule snapshot + ruleset hash (daemon mirror) |
 
+`GET /v1/bad-hosts` is for vpn-svc, which passes it on to the computers of the owners who share their internet
+([ADR 0033](../../../docs/adr/0033-a-home-is-a-place-of-the-vpn.md)): the hosts of PhishTank, the names of
+Destroylist and the domains of `BLOCK_DOMAINS`, with a hash and with the age of the older of the two. `?have=<hash>` leaves
+the names out when nothing has changed. 503 while one of the two has not come: the log says which one, `vpn-svc` goes on
+with the last list that it has, and two days after that was written no home lets in a guest. Like the other routes it is open to whom the
+NetworkPolicy lets in.
+
 The legacy JSON probe at `/v1/` returns
 `{"service":"antiabuse-svc","status":"ready","rpc":"iogrid.antiabuse.v1.AbuseFilterService"}`
 for service-discovery sweeps.
@@ -86,7 +117,27 @@ The backend refreshes the cache every `PHISHTANK_REFRESH`. To force a
 refresh out-of-band, restart the Pod or send the binary a SIGHUP (TODO:
 SIGHUP handler — for now Pod restart is the documented path).
 
-### Disabling a backend at runtime
+### A list closes an honest site
+
+Open it, with everything below it, or switch the whole list off. Both
+are settings in the config map `antiabuse-svc-config` and need no new
+image. The values stand there and not in the Deployment, where the next
+delivery would take them back:
+
+```bash
+kubectl -n iogrid create configmap antiabuse-svc-config   # only when it is not there
+kubectl -n iogrid patch configmap antiabuse-svc-config --type merge -p '{"data":{"ALLOW_DOMAINS":"shop.example,other.example"}}'
+kubectl -n iogrid patch configmap antiabuse-svc-config --type merge -p '{"data":{"DESTROYLIST_ENABLED":"false"}}'
+kubectl -n iogrid rollout restart deployment/antiabuse-svc
+```
+
+The log says at the start what holds. `ALLOW_DOMAINS` opens nothing that
+another rule closes: banks, .gov, `BLOCK_DOMAINS`, Google Safe Browsing.
+It holds for the homes too. Without one of the two lists `/v1/bad-hosts`
+answers 503, so two days later no home lets in a guest: a home is open
+on both or not at all.
+
+### Disabling another backend
 
 There is no live toggle. Set the relevant `*_API_KEY` env var to empty
 and restart. The orchestrator handles a disabled backend transparently:
@@ -124,7 +175,7 @@ weeks. The required artefacts are:
    fire. Reviewers want enough specificity to understand the abuse
    model; rough numbers from `docs/BUSINESS-STRATEGY.md` §1 (Market) are sufficient.
 3. **Anti-abuse posture** — confirmation that other filters
-   (PhishTank / OpenPhish / Google Safe Browsing / domain deny-list /
+   (PhishTank / Destroylist / Google Safe Browsing / domain deny-list /
    port deny-list / per-customer KYC) are in place. `docs/BUSINESS-STRATEGY.md` §6
    ("Mandatory anti-abuse") is the canonical evidence.
 4. **Audit-log retention commitment** — written attestation that audit
@@ -184,7 +235,7 @@ Each report covers:
 - Total filter checks performed in the quarter
 - Total blocks issued, aggregate block rate
 - Per-category block counts (CSAM, phishing, fraud, rate-limit, etc.)
-- Per-backend hit rates (PhotoDNA, PhishTank, OpenPhish, GSB)
+- Per-backend hit rates (PhotoDNA, PhishTank, Destroylist, GSB)
 - Law-enforcement inquiries received + responses sent + breakdown by
   jurisdiction + request type
 - Audit-log retention compliance (configured vs required, last prune
@@ -204,7 +255,7 @@ Delivery channels:
 ## Tests
 
 Unit tests cover every layer — `go test ./...`. They make no external
-network calls; PhishTank / OpenPhish / GSB are mocked via
+network calls; PhishTank / Destroylist / GSB are mocked via
 `httptest.NewServer`.
 
 Integration tests live under `internal/handler/integration_test.go`

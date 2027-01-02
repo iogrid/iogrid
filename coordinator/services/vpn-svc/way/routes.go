@@ -59,13 +59,14 @@ type words struct {
 
 	// Guests: whom a home may have let in; Shares: we bring guests to a home like this one; Guest: this one is a guest;
 	// Takes: how many a home lets in now; OnlyGuests: it is not there for its owner's own devices; Waits: why it lets
-	// in none although its owner has said yes.
+	// in none although its owner has said yes. Lists: its program keeps guests off the hosts on our lists.
 	Guests     *[]string `json:"guests,omitempty"`
 	Shares     bool      `json:"shares,omitempty"`
 	Guest      bool      `json:"guest,omitempty"`
 	Takes      int       `json:"takes,omitempty"`
 	OnlyGuests bool      `json:"only_guests,omitempty"`
 	Waits      string    `json:"waits,omitempty"`
+	Lists      bool      `json:"lists,omitempty"`
 }
 
 type homeHere struct {
@@ -217,6 +218,7 @@ func (l *line) hello(ctx context.Context) error {
 			return err
 		}
 		l.wants, l.onlyGuests, l.waits = min(max(said.Takes, 0), mostTakes), said.OnlyGuests, why(said.Waits)
+		l.hasLists = said.Lists
 	}
 	if said.T != want {
 		return fmt.Errorf("way: it is a %s and says %q", want, said.T)

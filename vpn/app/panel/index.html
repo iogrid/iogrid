@@ -35,7 +35,7 @@
       <h1 id="title">One moment</h1>
       <p id="under" class="soft">&nbsp;</p>
       <p id="safe" class="soft" hidden><svg class="lamp"><use href="#lock"/></svg>Protected <span id="timer"></span></p>
-      <button id="switch" role="switch" aria-checked="false" aria-disabled="true" aria-label="VPN"><i></i></button>
+      <button id="switch" class="switch" role="switch" aria-checked="false" aria-disabled="true" aria-label="VPN"><i></i></button>
     </div>
   </div>
   <div class="below">
@@ -59,11 +59,15 @@
       <div class="bar" hidden><i></i></div>
     </div>
     <button id="to-month" class="line" hidden><span id="month-what"></span><span id="month-much"></span><svg class="go"><use href="#on"/></svg></button>
+    <div id="closed" class="small" hidden>
+      <p>Printers and disks here are closed. Is this your own network?</p>
+      <button id="settings" class="plain blue"><b>Choose “Private network” in the settings</b></button>
+    </div>
   </div>
-  <a id="earn" href="https://iogrid.org/providers" target="_blank" rel="noopener noreferrer">Earn with this computer</a>
+  <a id="to-earning" href="https://iogrid.org/providers" target="_blank" rel="noopener noreferrer">Earn with this computer</a>
 </section>
 
-<section id="places" class="page" hidden>
+<section id="where" class="page" hidden>
   <header><button class="back" aria-label="Back"><svg><use href="#on"/></svg></button><h1>Where to?</h1></header>
   <label class="field"><svg><use href="#find"/></svg><input id="search" type="search" placeholder="City or country" aria-label="City or country" autocomplete="off" spellcheck="false" maxlength="60"></label>
   <div id="list" class="list"></div>
@@ -82,6 +86,7 @@
     <button id="use" class="main" aria-disabled="true">Use the month here</button>
     <p class="small">The device that has the month shows its code: open the wallet there, and choose “Use this month on another device”.</p>
   </form>
+  <button id="forget" class="plain blue" hidden>Forget the month that is over</button>
   <div id="mine" hidden>
     <div class="amount">
       <p class="line"><span data-amount="what"></span><span data-amount="much"></span></p>
@@ -95,6 +100,57 @@
       <button id="leave-yes" class="plain red"><b>Take it off</b></button>
       <button id="leave-no" class="plain blue"><b>Cancel</b></button>
     </div>
+  </div>
+</section>
+
+<section id="earning" class="page" hidden>
+  <header><button class="back" aria-label="Back"><svg><use href="#on"/></svg></button><h1>Earn with this computer</h1></header>
+  <p id="earn-said" class="unseen" role="status"></p>
+  <div class="all">
+    <p id="earn-intro" class="small" hidden></p>
+    <div id="earn-trouble" class="trouble" role="alert" hidden>
+      <svg><use href="#alert"/></svg>
+      <div>
+        <b></b><span></span>
+        <a id="earn-other" href="https://iogrid.org/macs" target="_blank" rel="noopener noreferrer" hidden>Open your page</a>
+        <a id="earn-elsewhere" href="https://iogrid.org/providers" target="_blank" rel="noopener noreferrer" hidden>Other ways to take part</a>
+      </div>
+    </div>
+    <div class="part" data-part="programs" hidden>
+      <div class="head">
+        <div class="two"><b id="programs">Programs of customers</b><span id="programs-how" class="how">Off</span></div>
+        <button class="switch" role="switch" aria-checked="false" aria-disabled="true" aria-labelledby="programs" aria-describedby="programs-how"><i></i></button>
+      </div>
+      <dl class="small">
+        <div><dt>Does</dt><dd>Runs what others have packed and sent here, each locked in, also with your graphics card. Nobody comes to your files.</dd></div>
+        <div><dt>Takes</dt><dd>While one runs, up to three quarters of the processor and the memory, and 60 GB of the disk.</dd></div>
+        <div class="closed" hidden><dt>Gives</dt><dd>Nothing yet. <a href="https://iogrid.org/soon/box" target="_blank" rel="noopener noreferrer">Tell me when it opens</a></dd></div>
+        <div class="open" hidden><dt>Gives</dt><dd><a href="https://iogrid.org/providers" target="_blank" rel="noopener noreferrer">What it earns today</a></dd></div>
+        <div hidden><dt>Card</dt><dd class="cards"></dd></div>
+      </dl>
+    </div>
+    <div id="adding" hidden>
+      <p class="small">What is missing is fetched once, about 120 MB. It needs 500 MB of free space, and your system asks for the administrator.</p>
+      <button id="add" class="main">Yes, add it</button>
+      <button id="add-no" class="plain blue"><b>Cancel</b></button>
+    </div>
+    <div id="work" hidden>
+      <p class="line"><span id="work-what"></span><span id="work-much"></span></p>
+      <div class="bar" role="progressbar" aria-labelledby="work-what" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+    </div>
+    <div id="one-step" hidden>
+      <p class="small"><b>One step is left.</b> Say in the browser to which account of ioGrid this computer belongs.</p>
+      <button id="connect" class="main">Connect this computer</button>
+    </div>
+    <p id="whose" class="line" hidden><span>Connected to</span><span></span></p>
+    <p id="not-mine" class="small" hidden>Somebody else has set this up here. To change it, your system asks for the administrator.</p>
+    <button id="take-away" class="plain red" hidden>Take away what was added</button>
+    <div id="taking" hidden>
+      <p class="small">What was added to earn goes, also the connection to your account. The VPN stays.</p>
+      <button id="take-yes" class="plain red"><b>Take it away</b></button>
+      <button id="take-no" class="plain blue"><b>Cancel</b></button>
+    </div>
+    <p id="on-a-mac" class="small" hidden>AI models and iPhone builds need a Mac with an Apple chip.</p>
   </div>
 </section>
 </main>

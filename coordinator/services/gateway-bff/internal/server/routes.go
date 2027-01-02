@@ -10,6 +10,7 @@
 //	/api/v1/customer/*             —  GET/POST/DELETE (auth, customer role)
 //	/api/v1/admin/*                —  any  (auth, ADMIN role)
 //	/api/v1/vpn/*                  —  GET/POST (auth)
+//	/api/v1/earn/open              —  GET   (anon)
 //	/v1/builds*, /v1/xcode-versions — any  (anon — 403, only with BUILDS_OFF)
 //
 // Cross-cutting middleware (CORS, JWT parse, rate-limit) is layered
@@ -230,6 +231,9 @@ func Mount(deps Deps) func(chi.Router) {
 			r.Post("/ask", api.Ask)
 			r.Post("/tell-me", api.TellMe)
 
+			// The application on a computer asks it before anybody has signed in.
+			r.Get("/earn/open", handlers.EarnOpen(deps.Config.EarnOpen))
+
 			// /onboard ----------------------------------------------------
 			// /customer is the self-service B2B customer signup endpoint —
 			// docs/ROADMAP.md Phase 0 deliverable B. Reserves a workspace
@@ -373,6 +377,8 @@ func Mount(deps Deps) func(chi.Router) {
 				r.Get("/network/traffic", api.Network("traffic"))
 				r.Get("/network/health", api.Network("health"))
 				r.Get("/network/used-up", api.Network("used-up"))
+				// No new free numbers from a network for a time.
+				r.Put("/network/stops", api.Network("network-stops"))
 				// Whether the VPN of a customer is stopped: he gets no connection until it is lifted.
 				r.Get("/vpn/customers/{id}/stop", api.StopVPN)
 				r.Put("/vpn/customers/{id}/stop", api.StopVPN)

@@ -187,9 +187,9 @@ Good to know:
   and containerd, fixed versions and checksums) are in `/usr/local/lib/iogrid-programs`, images and what
   programs write in `/var/lib/iogrid-programs`. An installation of Docker is neither used nor touched. A
   graphics card needs a driver of NVIDIA that this version of gVisor knows; `iogridd status` says in one
-  sentence when it does not. An update of the program ends what runs there. The `.deb` and `.rpm` do not
-  bring the tools: this option of the command does, also on a computer that has one of them.
-  `IOGRID_PROGRAMS=0` and `sudo iogridd uninstall` remove all of it.
+  sentence when it does not. An update of the program ends what runs there.
+  `IOGRID_PROGRAMS=0` and `sudo iogridd uninstall` remove all of it. With apt and dnf the tools are the package
+  `iogrid-programs`, made of the same files (`install.sh place-files`), with the version of gVisor and containerd.
 - **Linux needs systemd and glibc 2.34 or newer** (Ubuntu 22.04, Debian 12, Fedora 35, Red Hat 9
   and its family, Amazon Linux 2023), **or it is Alpine** (from 0.1.19). A new Alpine has no `curl`: put `wget -qO-` in the
   place of `curl -fsSL` in the command, as root. The installer then gets `curl` and `procps-ng` with `apk`. There the
@@ -222,8 +222,22 @@ Good to know:
   `sudo dnf install iogrid-vpn`. It needs no account and no pairing, and `iogrid` is not part of it. After the installation it is off;
   `iogrid-vpn on` switches it on. On a desktop "ioGrid VPN" in the list of programs does it too, and from the next sign-in on the sign beside the clock. Who removes it keeps the number of the computer, which a paid month belongs to (`/var/lib/iogrid-vpn`); `apt purge` takes
   that too. For a system without a package of ours the program itself is beside them, `iogrid-vpn-linux-amd64` and `-arm64`: `sudo ./iogrid-vpn-linux-amd64 install`. The switch for a desktop is `iogrid-vpn-app-linux-amd64` and `-arm64`: start it as yourself. These bare files have a checksum and no signature; what comes from the repositories for apt and dnf is signed.
+  **It can grow,** once a part is open: "Earn with this computer" in its window, or `sudo iogrid-vpn earn programs on`, lets apt or dnf add `iogrid` and
+  `iogrid-programs` from our repository and switches their services on; `sudo iogrid-vpn earn remove` takes away what it has added
+  ([ADR 0036](../docs/adr/0036-the-application-grows.md)). Without that, the services in `iogrid` are off.
   More: [`vpn/README.md`](../vpn/README.md).
-- **Windows on ARM** runs the amd64 program.
+- **The VPN alone, for a whole Windows computer** (10 and 11, a processor of Intel or AMD), is a package of its own too:
+  `iogrid-vpn-windows-x64.msi`. Open it and click "Agree and install", or in PowerShell:
+
+  ```powershell
+  iwr -useb https://iogrid.org/install/vpn-win | iex
+  ```
+
+  After the installation it is off, and its sign is beside the clock. A newer package over it is the update, and a VPN that was on goes on.
+  In the settings of Windows, under "Apps", it goes again without a question, and the number of the computer stays, which a paid month
+  belongs to. Who wants that gone as well opens the package once more and ticks the box, or runs `msiexec /x <package> FORGET=1`. Beside an ioGrid
+  that is older than the VPN it installs nothing and says "Update ioGrid first": that one would have no internet while the VPN is on.
+- **Windows on ARM** runs the amd64 program of ioGrid, but not the VPN.
 
 `iogridd uninstall` stops the program and removes the service, the identity and the
 settings. It finds the state folder in the service that is installed; for a VPN exit on
@@ -305,13 +319,14 @@ docker run -d --name vpn --restart unless-stopped --read-only \
 
 Each container with `--network container:vpn --cap-drop NET_RAW` in its command goes out there. In a compose file these are
 `network_mode: service:vpn` and `cap_drop: [NET_RAW]`: [`container/compose-vpn.yaml`](./container/compose-vpn.yaml).
-`docker exec vpn iogrid-vpn status` says how it is.
+`docker exec vpn iogrid-vpn status` says how it is. Below, `my-app` stands for each of these containers.
 
 - **Without the VPN nothing gets out.** The others reach the internet through it or not at all: before it is on, when it falls, when
   its program ends, and after `off`. Your home network they always reach. IPv6 goes nowhere.
-- **Another country:** `docker exec vpn iogrid-vpn on gb`, or a place, `on gb-london`. `places` shows all, and there are `off` and
-  `on`. This holds until you choose again, or make the container with another `IOGRID_VPN_PLACE`.
-- **After a new start of the VPN's container start the others again, too:** it has a new network then. Until that they reach nothing.
+- **Another country:** `docker exec vpn iogrid-vpn on gb`, or a place, `on gb-london`. All containers stay as they are, and the others
+  go out there a moment later. It holds until you choose again. `places` shows all, and there are `off` and `on`.
+- **After a new start of the VPN's container** start the others again, too: `docker restart my-app`. It has a new network then, and until
+  that they reach nothing.
 - **Their ports** belong into the command of the VPN's container, `-p 8080:80`. They answer in your home network, and not to the
   internet. Names of other containers are not known there; their addresses work.
 - **`--cap-drop NET_RAW`** because with that right, which Docker gives by itself, a program could send packets past the VPN.
@@ -319,22 +334,26 @@ Each container with `--network container:vpn --cap-drop NET_RAW` in its command 
   `-v "$PWD/month:/run/secrets/iogrid-vpn-month:ro"`, which the account 10001 has to be allowed to read. In the environment the program refuses it.
 - **The volume `iogrid-vpn`** has the number that the free amount and a paid month belong to, and a newer program.
 - **New versions** come by themselves, and the one of the image stays for the day when a new one does not work. The others keep their
-  network meanwhile. The certificates are renewed with a newer file, as above.
-- **Podman** takes the same commands, as above. It takes the VPN's container away only after the others that use its network.
-- **Away again:** `docker rm -f vpn && docker volume rm iogrid-vpn && docker rmi localhost/iogrid-vpn`. Nothing else of it is on the computer.
+  network meanwhile. The certificates are renewed with a newer file, as above, and a new container.
+- **A new container of the VPN** is only for such a newer file, for a port, or for a month as a file. The others need new ones then, too,
+  and they go first: `docker rm -f my-app`, then `docker rm -f vpn`. Now start the VPN with its command as you want it, and the others
+  with theirs. The volume keeps the number, the month, and the country unless the command has another one than before. In Docker with a
+  compose file, `docker compose up -d` does all of this.
+- **Podman** takes the same commands, as above.
+- **Away again:** first the others, as for a new container. Then `docker rm -f vpn && docker volume rm iogrid-vpn && docker rmi localhost/iogrid-vpn`. Nothing else of it is on the computer.
 
 ## Files
 
 | Path | What it is |
 |---|---|
-| `install.sh`, `install.ps1` | the installers. The website serves copies of them; `sync-web.sh` makes the copies and CI checks them |
+| `install.sh`, `install.ps1`, `install-vpn.ps1` | the installers. The website serves copies of them; `sync-web.sh` makes the copies and CI checks them |
 | `macos/` | the `.pkg`, one for every Mac, with a menu bar app (`Makefile`), and the checks around Apple's signature (`signed.sh`) |
-| `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests |
-| `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm), and in `linux/vpn/` those of the VPN alone |
+| `windows/` | the `.msi` (`build.ps1`) and the WinGet manifests; in `windows/vpn/` the one of the VPN alone, with its programs from Linux (`programs.sh`); `resources.sh`, the version that Windows shows of a program |
+| `linux/` | the `.deb` and `.rpm` (`build.sh`, nfpm), in `linux/vpn/` those of the VPN alone, and in `linux/programs/` those of what locks programs in |
 | `container/` | the images for Docker and Podman, of ioGrid and of the VPN alone, made without them (`build.sh`), the name (`name`), and an example for compose of each |
 | `list.sh` | the list of the programs of one version, which we sign |
 | `publish.sh` | puts the files of one version on GitHub |
-| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `linux-vpn.sh`, the package of the VPN from its installation to "purge", `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `updates.ps1`, the same on Windows, where all of ours is ended in the middle, `install-with.ps1`, how both call the installer, `own-windows.ps1`, all of the Windows jobs on one small machine of our own, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too; `container-image.py`, what is in the image for Docker and Podman and what is not, and `container.sh`, all of its life in the real ones, with what `container-kit.sh` builds; `vpn-container.sh` and `vpn-container-kit.sh`, the same for the container of the VPN, against the live one |
+| `test/` | `e2e.sh` and `e2e.ps1`: the real installer against a real providers-svc; with stand-ins on Linux: `linux-service.sh` and `mac-service.sh`, the ways on Linux and on a Mac and which account does what, `linux-vpn.sh`, the package of the VPN from its installation to "purge", `linux-earn.sh`, how it grows and gets small again, with the real programs, `alpine.sh`, the whole way on a new Alpine in an emulated machine, `updates.sh`, how new versions come by themselves to a Debian in such a machine, also when its power goes off in the middle, `updates.ps1`, the same on Windows, where all of ours is ended in the middle, `install-with.ps1`, how both call the installer, `own-windows.ps1`, all of the Windows jobs on one small machine of our own, `list.sh`, the list of the programs of a release, `vm-tools.sh`, what it sets up for iOS builds, and `signed.py`, the way of the signed package through Apple to everybody; `on-a-mac.sh`: all that a release needs from a Mac, on one that is thrown away; `help-over-the-line.sh`: help with signing in with the signed program of a release, over the whole line, on such a Mac too; `container-image.py`, what is in the image for Docker and Podman and what is not, and `container.sh`, all of its life in the real ones, with what `container-kit.sh` builds; `vpn-container.sh` and `vpn-container-kit.sh`, the same for the container of the VPN, against the live one |
 | `auto-update/` | how a machine gets a new version without all this |
 | `install-cli.sh` | another program: the command-line tool `iogrid`, which orders builds and phones |
 
@@ -445,6 +464,7 @@ The packages for Linux are signed by the job `linux-repositories` with [`linux/r
 is in the environment `linux-packages` of the repository, which only a tag `provider-v*` reaches, and
 [`linux/iogrid.asc`](./linux/iogrid.asc) is its public half; a second copy of the key lies outside of GitHub. A pull request
 makes the same repositories with a key of its own, and `test/linux-repo.sh` installs and updates from them on ten Linux systems.
+`test/linux-earn.sh` needs a whole computer with systemd. The workflow runs it on Ubuntu; for the family of Red Hat start it in a machine.
 The key has no end. Before it is ever changed, a version of our packages has to bring the new one to the computers.
 
 `https://releases.iogrid.org/latest/<file>` leads to `provider-latest`, and
@@ -453,9 +473,9 @@ The key has no end. Before it is ever changed, a version of our packages has to 
 or the whole address stops. Programs are called
 `iogridd-<linux|darwin|windows>-<amd64|arm64>[.exe]`.
 
-The package for Windows is signed only where the signing secrets exist
-(`windows/build.ps1`). Without them Windows warns about an unknown publisher; the command from
-the website does not run into that. No key that signs for a Mac is in GitHub, and an unsigned
+The packages for Windows are signed only where the signing secrets exist
+(`windows/wix.ps1`). Without them Windows warns about an unknown publisher; the commands from
+the website do not run into that. No key that signs for a Mac is in GitHub, and an unsigned
 `.pkg` is never published: the build keeps it for two weeks as `mac-package-unsigned`, for our own trials.
 
 ## Tests
@@ -480,4 +500,8 @@ For Windows it does all of that by itself: the job `windows-updates` builds two 
 
 The same Windows steps also run without GitHub: `test/windows_steps.py` takes them out of `installer-ci.yml`, the programs and
 the test programs are compiled on Linux, and `test/own-windows.ps1` runs them on a new Windows Server 2025 that turns itself off.
-A new step of these jobs comes along by itself, or `windows_steps.py` says that it does not know it.
+A new step of these jobs comes along by itself, or `windows_steps.py` says that it does not know it. Who packs them lays two things in the
+root as the workflow does: `iogridd-windows-amd64.exe` after `windows/resources.sh`, and the folder `vpn-windows` that `windows/vpn/programs.sh` fills.
+
+`test/vpn-msi.ps1` walks the package of the VPN for Windows without switching it on. How it looks, and what happens while it is on, is in
+`vpn/test/msi-on-windows.ps1`, for a Windows that is thrown away.

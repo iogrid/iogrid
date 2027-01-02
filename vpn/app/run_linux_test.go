@@ -3,8 +3,9 @@ package app
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,57 +18,6 @@ import (
 	"github.com/godbus/dbus/v5"
 	"github.com/iogrid/iogrid/vpn/computer"
 )
-
-// service is one that is played. It does at once what it is told.
-type service struct {
-	mu      sync.Mutex
-	status  computer.Status
-	isGone  bool
-	refuses computer.Problem
-	fails   computer.Problem // the next "on"
-	lines   []string
-}
-
-func (s *service) computer() Computer {
-	return Computer{Here: pretend().Here, Ask: func(_ context.Context, line []byte) ([]byte, error) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.lines = append(s.lines, string(line))
-		if s.isGone {
-			return nil, errors.New("nobody is there")
-		}
-		if s.refuses != "" {
-			return json.Marshal(trouble{s.refuses})
-		}
-		var o struct{ Do, Place string }
-		_ = json.Unmarshal(line, &o)
-		switch o.Do {
-		case "on":
-			s.status = computer.Status{State: computer.On, Place: o.Place, Since: "2027-01-01T12:00:00Z"}
-			if o.Place == "" {
-				s.status.Place = "gb-london"
-			}
-			if s.fails != "" {
-				s.status.State, s.status.Since, s.status.Reason, s.fails = computer.Failed, "", s.fails, ""
-			}
-		case "off":
-			s.status = computer.Status{State: computer.Off, Place: s.status.Place}
-		}
-		return json.Marshal(s.status)
-	}}
-}
-
-func (s *service) set(change func(*service)) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	change(s)
-}
-
-func (s *service) heard(line string) int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(slices.DeleteFunc(slices.Clone(s.lines), func(l string) bool { return l != line }))
-}
 
 // newBus is a bus of its own for one test, and gives connections to it.
 func newBus(t *testing.T) func() *dbus.Conn {
@@ -134,28 +84,6 @@ func newBar(t *testing.T, bus *dbus.Conn) bar {
 		}
 	}
 	return b
-}
-
-func next(t *testing.T, from chan string) string {
-	t.Helper()
-	select {
-	case s := <-from:
-		return s
-	case <-time.After(5 * time.Second):
-		t.Fatal("nothing comes")
-		return ""
-	}
-}
-
-func until(t *testing.T, what string, is func() bool) {
-	t.Helper()
-	for range 500 {
-		if is() {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("it never comes: ", what)
 }
 
 // lines is the menu as the bar sees it: the words, and the number of each.
@@ -336,6 +264,83 @@ func TestSignBesideTheClock(t *testing.T) {
 	}
 }
 
+// ioGrid's own program on this computer: what it does for others stands in the menu, and a change is said. With strangers on
+// the line of this home it must not say "nothing".
+func TestForOthers(t *testing.T) {
+	connect, s := newBus(t), &service{status: computer.Status{State: computer.Off}}
+	b := newBar(t, connect())
+	a := begun(t, s, connect(), make(chan string, 9))
+	var mu sync.Mutex
+	answer := ""
+	says := func(text string) {
+		mu.Lock()
+		answer = text
+		mu.Unlock()
+		a.others.poke <- struct{}{}
+	}
+	program := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if answer == "" {
+			w.WriteHeader(http.StatusNotFound)
+		}
+		_, _ = w.Write([]byte(answer))
+	}))
+	t.Cleanup(program.Close)
+	a.others.at, a.others.toRead = program.URL+"/does", 300*time.Millisecond
+	sign := next(t, b.signs)
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	go a.watchOthers(ctx)
+	lines := func(want ...string) {
+		t.Helper()
+		until(t, strings.Join(want, ", "), func() bool {
+			all, _ := b.lines(t, sign)
+			return slices.Equal(slices.DeleteFunc(all, func(l string) bool { return !strings.Contains(l, "others") && !strings.Contains(l, "Changed") }), want)
+		})
+	}
+
+	// An older program does not know the question. The first answer has nothing to be compared with.
+	lines()
+	says(`{"programs":true,"share_internet":false}`)
+	lines("(For others: voice and other AI)")
+	if len(b.notes) != 0 {
+		t.Error("it warns of what was always so: ", <-b.notes)
+	}
+
+	says(`{"programs":true,"share_internet":true,"own_devices":false}`)
+	const shares = "For others: your internet for people at our VPN, voice and other AI"
+	lines("(Changed since you last looked here:)", "("+shares+")")
+	if note := next(t, b.notes); note != "What this computer does for others has changed | "+shares+". Was it not you? Look at iogrid.org/macs" {
+		t.Error(note)
+	}
+	// The same once more is nothing new, also when the program has started again.
+	says("")
+	lines()
+	says(`{"programs":true,"share_internet":true}`)
+	lines("(Changed since you last looked here:)", "("+shares+")")
+	// Who starts the sign again has still not looked.
+	if again := newAgent(s.computer(), a.memory); !slices.Equal(again.others.seen, []string{"programs"}) {
+		t.Error(again.others.seen)
+	}
+
+	// Somebody opens the menu, and has read it.
+	if err := b.bus.Object(sign, menuPath).Call(menuName+".AboutToShow", 0, int32(0)).Err; err != nil {
+		t.Fatal(err)
+	}
+	lines("(" + shares + ")")
+	if again := newAgent(s.computer(), a.memory); !slices.Equal(again.others.seen, []string{"programs", "share_internet"}) {
+		t.Error(again.others.seen)
+	}
+	if len(b.notes) != 0 {
+		t.Error("it says it twice: ", <-b.notes)
+	}
+
+	// A service that this sign has no word for yet is a change too.
+	says(`{"programs":true,"share_internet":true,"cinema":true}`)
+	lines("(Changed since you last looked here:)", "("+shares+", something new)")
+}
+
 // What goes wrong after a click in the menu would otherwise be seen by nobody.
 func TestMenuSaysWhatWentWrong(t *testing.T) {
 	connect, s := newBus(t), &service{status: computer.Status{State: computer.Off}, fails: computer.NobodyThere}
@@ -399,44 +404,6 @@ func TestOnlyOneRuns(t *testing.T) {
 	}
 	if address := next(t, shown); !strings.Contains(address, "/open/") || len(shown) != 0 {
 		t.Error(address, len(shown))
-	}
-}
-
-func TestAnswersInTheWrongOrder(t *testing.T) {
-	a := newAgent(pretend(), filepath.Join(t.TempDir(), "places"))
-	early, late := a.number(), a.number()
-	a.take(late, &computer.Status{State: computer.On, Place: "gb-london"}, "")
-	a.take(early, &computer.Status{State: computer.Off}, "")
-	if !a.isOn {
-		t.Error("an old answer has won")
-	}
-	a.take(a.number(), nil, Silent)
-	if !a.isOn || SignOf(a.status) != SignOf(nil) {
-		t.Error("nobody answers: it may still be on, and the sign must not say so")
-	}
-}
-
-func TestLastPlaces(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "state", "iogrid-vpn", "places")
-	a := newAgent(pretend(), file)
-	for _, p := range []string{"gb-london", "us-new-york", "gb-london", "de-berlin", "fr-paris", "../x", "it-rome", "es-madrid"} {
-		a.take(a.number(), &computer.Status{State: computer.On, Place: p}, "")
-	}
-	a.take(a.number(), &computer.Status{State: computer.Off, Place: "jp-tokyo"}, "")
-	want := []string{"es-madrid", "it-rome", "fr-paris", "de-berlin", "gb-london"}
-	if got := recall(file); !slices.Equal(got, want) || !slices.Equal(a.last, want) {
-		t.Error(got, a.last)
-	}
-	for path, mode := range map[string]os.FileMode{file: 0o600, filepath.Dir(file): 0o700} {
-		if i, err := os.Stat(path); err != nil || i.Mode().Perm() != mode {
-			t.Error(path, i.Mode(), err)
-		}
-	}
-	if err := os.WriteFile(file, []byte("gb-london <b>x</b>\n\x00\nA-B fr-paris"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := recall(file); !slices.Equal(got, []string{"gb-london", "fr-paris"}) {
-		t.Error(got)
 	}
 }
 

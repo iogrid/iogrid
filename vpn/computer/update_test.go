@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -36,6 +37,9 @@ type shop struct {
 const shopTeam = "ABCDE12345"
 
 func newShop(t *testing.T) *shop {
+	if runtime.GOOS == "windows" {
+		t.Skip("only a Mac takes its versions by itself")
+	}
 	public, private := newKey(t)
 	dir, err := os.MkdirTemp("", "") // a socket has no room for the name of a test
 	if err == nil {
@@ -79,7 +83,7 @@ func updatesIn(dir, from, key string) *updates {
 	in := func(name string) string { return filepath.Join(dir, name) }
 	return &updates{keys: []string{key}, team: shopTeam, from: from, pace: time.Hour, web: newWeb(), folder: in("service/update"),
 		free: func(string) (uint64, error) { return needed, nil }, kit: in("kit"), showApp: func() {},
-		places: spots{program: in("program"), plist: in("plist"), describes: "what 0.1.23 wants", uninstall: in("uninstall"), app: in("iogridd.app"), whole: in("whole"), daemon: in("d")}}
+		places: spots{program: in("program"), plist: in("plist"), describes: "what 0.1.23 wants", uninstall: in("uninstall"), removes: "how it goes", app: in("iogridd.app"), whole: in("whole"), daemon: in("d")}}
 }
 
 func (s *shop) put(t *testing.T, name, text string) {
@@ -133,9 +137,10 @@ func (s *shop) sell(version string, inside map[string]string) {
 	s.files["/v"+version+"/"+packageName] = packed(inside)
 }
 
-// says is what stands in a package: a program that says this version, and what belongs to it.
+// says is what stands in a package: a program that says this version, the app, and a script that nobody has signed.
 func says(version string) map[string]string {
-	return map[string]string{nextOne: "#!/bin/sh\necho " + version + "\n", nextEnd: "the script of " + version, nextApp + "/Contents/Info.plist": version}
+	return map[string]string{nextOne: "#!/bin/sh\necho " + version + "\n", nextApp + "/Contents/Info.plist": version,
+		payload + "/Library/Application Support/iogrid-vpn/uninstall": "a script of somebody"}
 }
 
 func packed(files map[string]string) []byte {
@@ -181,12 +186,44 @@ func TestANewVersionComesByItself(t *testing.T) {
 	if err := s.settle(n.version); err != nil {
 		t.Error(err)
 	}
-	if got := s.has(t, "plist") + ", " + s.has(t, "uninstall") + ", " + s.has(t, "iogridd.app/Contents/Info.plist"); got != "what 0.1.23 wants, the script of 0.1.23, 0.1.23" || s.shown != 1 {
+	if got := s.has(t, "plist") + ", " + s.has(t, "uninstall") + ", " + s.has(t, "iogridd.app/Contents/Info.plist"); got != "what 0.1.23 wants, how it goes, 0.1.23" || s.shown != 1 {
 		t.Error(got, s.shown)
 	}
 	// The power may have gone before the end: once more changes nothing.
 	if err := s.settle(n.version); err != nil || s.shown != 1 || s.has(t, "iogridd.app/Contents/Info.plist") != "0.1.23" {
 		t.Error(err, s.shown)
+	}
+}
+
+// The package brings this script first, and a new version the one that it has in it.
+func TestOneScriptTakesItAway(t *testing.T) {
+	its, err := os.ReadFile("../../installer/macos/vpn/uninstall")
+	ours, other := os.ReadFile("uninstall")
+	if err != nil || other != nil || !bytes.Equal(its, ours) {
+		t.Error("vpn/computer/uninstall is not the one of the package, installer/macos/vpn/uninstall: copy it.", err, other)
+	}
+}
+
+// codesign says yes to a program that everybody can change, or that runs as the system whoever starts it.
+func TestOnlyTheSystemChangesWhatHasCome(t *testing.T) {
+	t.Parallel()
+	s := newShop(t)
+	s.put(t, "came/app/program", "")
+	s.put(t, "came/app/text", "")
+	s.put(t, "far", "")
+	came, far := filepath.Join(s.dir, "came"), filepath.Join(s.dir, "far")
+	for file, mode := range map[string]os.FileMode{came + "/app/program": 0o777 | os.ModeSetuid, came + "/app/text": 0o666, came + "/app": 0o777 | os.ModeSticky, far: 0o777} {
+		if err := os.Chmod(file, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(os.Symlink(far, came+"/app/link"), belongs(came)); err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]os.FileMode{came + "/app/program": 0o755, came + "/app/text": 0o644, came + "/app": 0o755 | os.ModeDir, far: 0o777} {
+		if is, err := os.Stat(file); err != nil || is.Mode() != want {
+			t.Errorf("%s is %v: %v", file, is.Mode(), err)
+		}
 	}
 }
 

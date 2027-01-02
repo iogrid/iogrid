@@ -169,9 +169,9 @@ describe("many new numbers from one network", () => {
     };
     render(<Network />);
     expect((await screen.findAllByTestId("many-new")).map(cells)).toEqual([
-      ["All whose network nobody can tell", "10 hours ago", "just now", "6,000", "0"],
-      ["203.0.113.7", "25 hours ago", "6 minutes ago", "1,240", "3,417"],
-      ["The code of a month", "2 hours ago", "1 hour ago", "20", "1"],
+      ["All whose network nobody can tell", "10 hours ago", "just now", "6,000", "0", "–"],
+      ["203.0.113.7", "25 hours ago", "6 minutes ago", "1,240", "3,417", "–"],
+      ["The code of a month", "2 hours ago", "1 hour ago", "20", "1", "–"],
     ]);
     expect(screen.getByText("There are more. These have the most.")).toBeInTheDocument();
   });
@@ -191,6 +191,58 @@ describe("many new numbers from one network", () => {
     render(<Network />);
     expect(await screen.findByText(/^The networks could not be loaded/)).toHaveTextContent("vpn-svc does not answer");
     expect(screen.queryByText("No network has brought so many.")).toBeNull();
+  });
+
+  const many = (network: string) => ({ of: "network", network, came: 1_240, turned_away: 3, since: past(1_500), last: past(6) });
+  const stop = (network: string, more = {}) => ({ network, why: "many_new", stopped_at: past(3), until: null, ...more });
+
+  it("stops the new free numbers of one that stands there, and says so", async () => {
+    answers["/network/used-up"] = { networks: [many("203.0.113.7"), { ...many(""), of: "unknown", network: undefined }], more: false, stops: [] };
+    answers["/network/stops"] = { stopped: true };
+    render(<Network />);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop new free numbers from 203.0.113.7" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Stop new free numbers?" }));
+    expect(sheet.getByText(/Every number that exists goes on, and so does whoever has an account or a paid month/)).toBeInTheDocument();
+    expect(sheet.queryByLabelText("The address of the network")).toBeNull();
+    fireEvent.click(sheet.getByLabelText("A week"));
+    fireEvent.click(sheet.getByLabelText("Misuse was reported from it"));
+    answers["/network/used-up"] = { networks: [many("203.0.113.7")], more: false, stops: [stop("203.0.113.7", { why: "misuse" })] };
+    fireEvent.click(sheet.getByRole("button", { name: "Stop them" }));
+    expect(await screen.findByText("No new free numbers come from 203.0.113.7 now.")).toBeInTheDocument();
+    expect(put).toEqual([[expect.stringMatching(/\/network\/stops$/), { network: "203.0.113.7", stopped: true, for: "week", why: "misuse" }]]);
+    expect(cells(await screen.findByTestId("stopped-network"))).toEqual(["203.0.113.7", "3 minutes ago", "somebody lifts it", "Misuse was reported from it", "Let them come"]);
+    expect(cells(screen.getByTestId("many-new")).at(-1)).toBe("stopped");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("stops another one by its address, and asks for it first", async () => {
+    answers["/network/used-up"] = { networks: [], more: false, stops: [] };
+    render(<Network />);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop another network" }));
+    const sheet = within(screen.getByRole("dialog"));
+    fireEvent.click(sheet.getByLabelText("Until somebody lifts it"));
+    fireEvent.click(sheet.getByLabelText("A trial of our own"));
+    fireEvent.click(sheet.getByRole("button", { name: "Stop them" }));
+    expect(sheet.getByText("Write the address first.")).toBeInTheDocument();
+    expect(put).toEqual([]);
+    fireEvent.change(sheet.getByLabelText("The address of the network"), { target: { value: " 2001:db8:1:2::5 " } });
+    fireEvent.click(sheet.getByRole("button", { name: "Stop them" }));
+    await waitFor(() => expect(put.map(([, body]) => body)).toEqual([{ network: "2001:db8:1:2::5", stopped: true, for: "until_lifted", why: "trial" }]));
+    // vpn-svc did not do it, so the question stays.
+    await waitFor(() => expect(sheet.getByRole("button", { name: "Stop them" })).toBeEnabled());
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("lifts one, also when nothing is counted any more", async () => {
+    answers["/network/used-up"] = { networks: [], more: false, stops: [stop("2001:db8:1:2::/64", { until: "2027-01-09T08:00:00Z" })] };
+    answers["/network/stops"] = { stopped: false };
+    render(<Network />);
+    expect(cells(await screen.findByTestId("stopped-network"))[2]).toMatch(/Jan 2027/);
+    answers["/network/used-up"] = { networks: [], more: false, stops: [] };
+    fireEvent.click(screen.getByRole("button", { name: "Let new free numbers come from 2001:db8:1:2::/64 again" }));
+    expect(await screen.findByText("New free numbers can come from 2001:db8:1:2::/64 again.")).toBeInTheDocument();
+    expect(put.map(([, body]) => body)).toEqual([{ network: "2001:db8:1:2::/64", stopped: false }]);
+    await waitFor(() => expect(screen.queryByTestId("stopped-network")).toBeNull());
   });
 });
 
@@ -408,6 +460,14 @@ describe("the log", () => {
       "Looked at the network",
       "Looked at VPN connections",
       "Looked at the networks that bring many new numbers",
+    ]);
+  });
+
+  it("says that new free numbers of a network were stopped, for how long and why, and keeps no address", async () => {
+    answers["/acts"] = { acts: [{ id: 5, at: past(9), by: SAM, act: "PUT /network/stops", said: { network: "(not kept)", stopped: true, for: "until_lifted", why: "many_new" }, status: 200 }], more: false };
+    render(<Log />);
+    expect(cells(await screen.findByTestId("act")).slice(2, 5)).toEqual([
+      "Stopped new free numbers from a network, or let them come again", "–", "network: not kept here, stopped: yes, for: until lifted, why: many new",
     ]);
   });
 

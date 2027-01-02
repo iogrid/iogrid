@@ -59,6 +59,9 @@ func TestPostgresEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 		"stays: how often a place could not be given to somebody, and why; nothing says to whom": `
 			vpn_refusals.region vpn_refusals.why vpn_refusal_hours.why
 		`,
+		"goes: the address of a network that an administrator has stopped, which can be a home, and one of three reasons; ForgetEveryHour deletes it when the stop is over": `
+			vpn_network_stops.network vpn_network_stops.why
+		`,
 		"stays: an administrator wrote it to a number, with no name, and both stand there by their numbers only": `
 			vpn_stops.reason vpn_stops.stopped_by vpn_stops.ended_by
 		`,
@@ -81,6 +84,7 @@ func TestPostgresTheFileOfAPerson(t *testing.T) {
 		"vpn_way_offs":                "a computer that must still hear that its owner shares no more, under its number",
 		"vpn_refusals":                "how often a place could not be given to somebody; nothing says to whom",
 		"vpn_refusal_hours":           "the same by the hour",
+		"vpn_network_stops":           "the address of a network with many new numbers; nothing says who was there",
 	}, "")
 
 	zoe := kept.Person{ID: uuid.New(), Workspaces: []uuid.UUID{uuid.New()}}

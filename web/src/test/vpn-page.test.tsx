@@ -303,8 +303,9 @@ it("has the container only when its files are there, with the commands of the gu
   const [load, run] = [...guide.split("\n## The VPN as a container\n")[1].matchAll(/```bash\n([^]*?)\n```/g)].map((block) => block[1].replace(/ \\\n */g, " ").split("\n"));
   const codes = [...place.querySelectorAll(".codeb")].map((code) => code.textContent);
   expect(codes).toEqual([load.join(" && "), ...run]);
-  for (const words of ["--network container:vpn --cap-drop NET_RAW", "network_mode: service:vpn", "docker exec vpn iogrid-vpn off"]) expect(place).toHaveTextContent(words);
-  expect(guide).toContain("`--network container:vpn --cap-drop NET_RAW`");
+  for (const words of ["--network container:vpn --cap-drop NET_RAW", "network_mode: service:vpn", "docker exec vpn iogrid-vpn off", "docker exec vpn iogrid-vpn on gb"])
+    expect(place).toHaveTextContent(words);
+  for (const words of ["--network container:vpn --cap-drop NET_RAW", "docker exec vpn iogrid-vpn on gb"]) expect(guide).toContain(`\`${words}\``);
 });
 
 describe("the first button", () => {
@@ -425,6 +426,7 @@ describe("the page", () => {
     const page = await open();
     for (const fact of [
       "2 GB a month are free On each of your devices.",
+      "with a paid month or an account the VPN works there too.",
       "One paid month counts for five devices",
       "You buy it here or in the iPhone app, and use it on the iPhone and Linux with one code.",
       "Your VPN is already encrypted. This adds a second stop.",

@@ -1,0 +1,218 @@
+// Package earn is how the application of the VPN gets the parts with which a computer earns, and how it switches them
+// (docs/adr/0036). What is said stands in docs/contracts/earn-computer-v1.md.
+package earn
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"strings"
+	"time"
+)
+
+// Problem is what can go wrong, by its code in the contract.
+type Problem string
+
+const (
+	Coming      Problem = "coming"
+	Offline     Problem = "offline"
+	Busy        Problem = "busy"
+	NoRoom      Problem = "no_room"
+	NotHere     Problem = "not_here"
+	OtherIogrid Problem = "other_iogrid"
+	NotAllowed  Problem = "not_allowed"
+	NotSigned   Problem = "not_signed"
+	NoDialog    Problem = "no_dialog"
+	Broken      Problem = "broken"
+)
+
+var words = map[Problem]string{
+	Coming:      "Coming: customers cannot order this yet.",
+	Offline:     "ioGrid's list of programs cannot be reached. Look at your network, then try again.",
+	Busy:        "This computer is installing something else just now. Try again when that is done.",
+	NoRoom:      "There is not enough free space for this part. It needs about 500 MB.",
+	NotHere:     "This system cannot have this part.",
+	OtherIogrid: "ioGrid was set up on this computer in another way already. It stays as it is: switch it on your page on iogrid.org.",
+	NotAllowed:  "Only an administrator can do that.",
+	NotSigned:   "What came from the network does not carry our signature. Nothing was installed.",
+	NoDialog:    "This desktop cannot ask for the administrator. In a terminal: sudo iogrid-vpn earn programs on",
+	Broken:      "That did not work, and nothing was switched on.",
+}
+
+func (p Problem) Error() string {
+	if w, ok := words[p]; ok {
+		return w
+	}
+	return words[Broken]
+}
+
+// Of is the code for whatever has gone wrong.
+func Of(err error) Problem {
+	var p Problem
+	if errors.As(err, &p) {
+		return p
+	}
+	return Broken
+}
+
+// Step is how far it is: a line of "iogrid-vpn earn ... --lines".
+type Step struct {
+	Step string `json:"step,omitempty"`
+	// Percent is of the whole way.
+	Percent int     `json:"percent,omitempty"`
+	Error   Problem `json:"error,omitempty"`
+}
+
+// The steps, in their order. Waiting can come before each of those that change the system.
+const (
+	Waiting    = "wait" // for the end of another installation
+	Listing    = "list"
+	Fetching   = "fetch"
+	Installing = "install"
+	Starting   = "start"
+	Removing   = "remove"
+	Done       = "done"
+)
+
+// Programs of customers, each locked in. It is the only part that is added in this way today.
+const Programs = "programs"
+
+// Names are the parts in words for people.
+var Names = map[string]string{
+	"internet": "Share my internet",
+	Programs:   "Programs of customers",
+	"models":   "AI models",
+	"iphone":   "iPhone builds",
+	"android":  "Android phones",
+}
+
+// Modules is what this computer does for others, as iogridd says it.
+type Modules struct {
+	Version   string `json:"version"`
+	Mine      bool   `json:"mine"`
+	Connected bool   `json:"connected"`
+	Account   string `json:"account"`
+	Parts     []Part `json:"parts"`
+}
+
+// Part is one of them.
+type Part struct {
+	ID    string `json:"id"`
+	State string `json:"state"`
+	Words string `json:"words"`
+	Cards []Card `json:"cards,omitempty"`
+}
+
+// The states that decide something here.
+const (
+	StateOff          = "off"
+	StateStarting     = "starting"
+	StateNeedsAccount = "needs_account"
+)
+
+// Card is a graphics card.
+type Card struct {
+	Name   string `json:"name"`
+	Cannot string `json:"cannot"`
+}
+
+// Part is the one with this word, or one that is off.
+func (m Modules) Part(id string) Part {
+	for _, p := range m.Parts {
+		if p.ID == id {
+			return p
+		}
+	}
+	return Part{ID: id, State: StateOff}
+}
+
+var (
+	// ErrNotThere: no iogridd answers at the socket.
+	ErrNotThere = errors.New("nothing of ioGrid runs here that earns")
+	// ErrTooOld: it does not know the question.
+	ErrTooOld = errors.New("this iogridd is too old")
+)
+
+// Daemon asks iogridd over its socket.
+type Daemon struct{ Socket string }
+
+// Modules is how it is now.
+func (d Daemon) Modules(ctx context.Context) (Modules, error) {
+	return d.modules(ctx, map[string]any{"cmd": "modules"})
+}
+
+// Switch answers with how it is afterwards.
+func (d Daemon) Switch(ctx context.Context, part string, on bool) (Modules, error) {
+	return d.modules(ctx, map[string]any{"cmd": "switch", "module": part, "on": on})
+}
+
+// Connect is the address with which a browser of this computer connects it to an account. It counts once.
+func (d Daemon) Connect(ctx context.Context) (string, error) {
+	said, _, err := d.ask(ctx, map[string]any{"cmd": "connect"})
+	if err != nil {
+		return "", err
+	}
+	for _, line := range said {
+		if strings.HasPrefix(line, "https://") {
+			return line, nil
+		}
+	}
+	return "", Broken
+}
+
+func (d Daemon) modules(ctx context.Context, question any) (Modules, error) {
+	_, m, err := d.ask(ctx, question)
+	if err == nil && m == nil {
+		err = ErrTooOld
+	}
+	if err != nil {
+		return Modules{}, err
+	}
+	return *m, nil
+}
+
+const mostAnswer = 64 << 10
+
+func (d Daemon) ask(ctx context.Context, question any) (said []string, m *Modules, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	c, err := new(net.Dialer).DialContext(ctx, "unix", d.Socket)
+	if err != nil {
+		return nil, nil, ErrNotThere
+	}
+	defer func() { _ = c.Close() }()
+	defer context.AfterFunc(ctx, func() { _ = c.Close() })()
+	if err := json.NewEncoder(c).Encode(question); err != nil {
+		return nil, nil, ErrNotThere
+	}
+	lines := bufio.NewScanner(io.LimitReader(c, mostAnswer))
+	lines.Buffer(nil, mostAnswer)
+	for lines.Scan() {
+		var line struct {
+			Say     *string  `json:"say"`
+			OK      *bool    `json:"ok"`
+			Error   string   `json:"error"`
+			Why     Problem  `json:"why"`
+			Modules *Modules `json:"modules"`
+		}
+		if json.Unmarshal(lines.Bytes(), &line) != nil {
+			return nil, nil, Broken
+		}
+		switch {
+		case line.Say != nil:
+			said = append(said, *line.Say)
+		case line.OK != nil && *line.OK:
+			return said, line.Modules, nil
+		case line.Why != "":
+			return nil, nil, line.Why
+		case line.Error == "this iogridd does not know that":
+			return nil, nil, ErrTooOld
+		default:
+			return nil, nil, errors.New(line.Error)
+		}
+	}
+	return nil, nil, ErrNotThere // it ended in the middle, as it does when it starts again
+}

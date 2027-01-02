@@ -28,8 +28,11 @@ The second one has everything that a home needs. What is missing is that it know
    ends inside the program. The app at the other end uses the library that is there (`vpn/way`). *Pattern: rendezvous with a
    relay as graceful degradation, as in ADR 0024; one engine and two policies, no second engine.*
 2. **A yes of its own.** "Share my internet" is neither `share_connection`, which was given for other things and is on at our own
-   machines, nor the yes to one's own devices. It is a file at the computer. Only the owner at the computer writes yes: in the page
-   that opens there, or with `iogridd configure --share-my-internet yes`. An update never does, and a computer that gets a new owner begins with no.
+   machines, nor the yes to one's own devices. It is a file at the computer. Only the owner at the computer writes yes: with a click on the
+   page that the program shows itself (`127.0.0.1:7777/connect`), or with `iogridd configure --share-my-internet yes`. The website sends that
+   page the wish, in an address. The program does nothing then but show what sharing means, in its own words and with the numbers that
+   would count, and ask. Higher limits than before are a new yes. An update never says it, and a computer that gets a new owner begins with no.
+   *Pattern: the consent is given at the trust boundary, to the side that acts on it.*
 3. **Everybody who may say no can say it, and it counts at once.** The owner at the computer, the owner on the website, an administrator,
    and the computer itself when it waits. What is open ends with it. Our server can switch off and never on. *Pattern: fail closed.*
 4. **The guard is at the computer and has the last word.** `EgressGuard` gets a third kind, the guest, and it is the strictest one: see the
@@ -101,7 +104,7 @@ computer needs nobody.
 | Mail: 25, 465, 587, 2525 | 25 as today, the others new for guests. Ports for reading mail (110, 143, 993, 995) are not open either: whoever reads mail in the browser can |
 | Everything that no browser and no app needs | new: a short list of ports for TCP. For datagrams the ports below 1024 are closed but for time, QUIC, encrypted names and calls over Wi-Fi. Plain names (53) are asked of the home's program and of nobody else |
 | Remote control (SSH, Telnet, RDP, VNC), file shares, databases | not in that list |
-| Names and addresses on the lists of `antiabuse-svc` | the filter that is there, asked for each name, each connection and the first datagram to somebody. A name that an app asks encrypted passes the lists of names; addresses and ports hold then |
+| Hosts on the lists of `antiabuse-svc`: fraud (PhishTank, and Destroylist under its MIT License) and what we have closed ourselves (`BLOCK_DOMAINS`) | the filter of this computer, asked for each name, each connection and the first datagram to somebody. The computer has them whole, so nobody is asked where a guest goes: while sharing is on it asks `vpn-svc` every five minutes whether they are still the same. **Without them, or when they are older than two days, it lets in nobody, and those who are there are out.** Both lists of fraud count: when one is missing or nearly empty there is no new list, and the age is that of the older one. A host is on it or it is not: a fraud page on a host that many others share (a big cloud's storage, a place for everybody's pages) stays open, because closing it would close them all. A name that an app asks encrypted passes the lists of names; addresses and ports hold then |
 | A false sender, other protocols, `ping`, packets in pieces | there is no way for them: each connection goes on through a socket of the program |
 
 **How much**, so that a scan and an attack stay small:
@@ -111,6 +114,7 @@ computer needs nobody.
 | New connections | 120 at once, then 10 a second | 300, then 30 |
 | Those that nobody answers | 60, then one in 4 seconds | 120, then one in 2 seconds |
 | Questions for names | 300, then 20 a second | 600, then 60 |
+| Names that are looked up at the same time | 8, and fewer where more than 16 may come: the places of one are never taken by another | 128 |
 | Open at the same time | 200, and 64 to one address | 1,000, and 128 to one address |
 | Datagrams to somebody who has not answered | 32, then 1,024 for each answer | |
 
@@ -160,7 +164,7 @@ A letter about a line comes to its owner. Who was it?
 | A guest who means ill | visit what a browser can, with the home's address, until their number is stopped; use up what the owner has allowed | reach the home, scan, send mail, flood somebody, or take more than the owner allows |
 | An owner who means ill | see which addresses are visited, cut or slow the line, answer names falsely, as the owner of any Wi-Fi can | read or change https; learn who the guest is from us; open a connection to the guest's device, or send it a datagram that it has not asked for (13) |
 | An owner who wants the free month for nothing | let our visits out and not the guests, if they can tell them apart: a visit looks like any guest, but it always comes through us and is short. They win no more than an honest home at that line | count an hour twice, with more accounts or more computers; have a closed home counted |
-| Somebody who steals the owner's sign-in on the website | switch sharing off | switch it on: that needs somebody at the computer |
+| Somebody who steals the owner's sign-in on the website, or changes what the website shows | switch sharing off; bring the owner's browser to the question at the computer | switch it on, or raise the limits: that needs a click there, under the program's own words |
 | A false answer of our server | bring a guest whom we should not have brought | get past the guard: it asks nobody |
 | Somebody at the line to our server | nothing: the tunnel is between two keys that never leave the ends | |
 

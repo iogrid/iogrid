@@ -28,7 +28,6 @@
 #![deny(missing_docs)]
 
 pub mod identity;
-pub mod ruleset;
 pub mod same_computer;
 
 mod convert;
@@ -919,7 +918,7 @@ impl Service<Uri> for PinnedAddrConnector {
     fn call(&mut self, _uri: Uri) -> Self::Future {
         let addr = self.addr;
         Box::pin(async move {
-            let sock = TcpStream::connect(addr).await?;
+            let sock = iogrid_routing::beside_vpn::connect(addr).await?;
             // Match hyper-util's default — most h2 servers expect
             // TCP_NODELAY for low-latency PING/SETTINGS round-trips.
             let _ = sock.set_nodelay(true);

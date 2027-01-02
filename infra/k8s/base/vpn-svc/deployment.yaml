@@ -31,7 +31,7 @@ spec:
         # Bumped by .github/workflows/coordinator-ci.yml on every push to
         # main so the rolling update fires even when the image digest is
         # cache-identical.
-        kubectl.kubernetes.io/restartedAt: "2027-01-02T00:18:40Z"
+        kubectl.kubernetes.io/restartedAt: "2027-01-02T03:13:47Z"
     spec:
       # The 10 s of the hook below, and up to 25 s for the calls that are under way.
       terminationGracePeriodSeconds: 45
@@ -47,7 +47,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: vpn-svc
-          image: harbor.openova.io/iogrid/vpn-svc@sha256:a16e49220cff0f8d0bb85d7d357fc40ee8e9f5744af82127053e8f1d8fce536e
+          image: harbor.openova.io/iogrid/vpn-svc@sha256:88de95e51800ba69ea18a6ddbcb858ed73e276c7ecec3ba5b79e8cc1abb6a8de
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -85,6 +85,9 @@ spec:
             # daemon can connect.
             - name: PROVIDERS_SVC_URL
               value: "http://providers-svc.iogrid.svc.cluster.local:8080"
+            # The list of bad hosts that the computers ask for. Without it no home lets in a guest.
+            - name: ANTIABUSE_SVC_URL
+              value: "http://antiabuse-svc.iogrid.svc.cluster.local:8080"
             # DATABASE_URL points at the shared CNPG Postgres cluster
             # used by other coordinator services. The DB user is
             # provisioned by Atlas migration or, in dev, by the vpn-svc

@@ -1503,8 +1503,13 @@ put "$2" "$3" -xjf "$new/archive"
 put "$4" "$5" --strip-components=1 -xzf "$new/archive" bin/containerd bin/ctr
 rm -f "$new/containerd-shim-runsc-v1"
 printf "%s\n" "$6" >"$new/made-of"
-chown -R root:root "$new"
+[ "$(id -u)" != 0 ] || chown -R root:root "$new"
 chmod -R u=rwX,go=rX "$new"'
+
+fetch_place() {
+    download "https://storage.googleapis.com/gvisor/releases/release/$GVISOR/$cpu/gvisor.tar.bz2" "$WORK/gvisor" \
+        && download "https://github.com/containerd/containerd/releases/download/v$CONTAINERD/containerd-static-$CONTAINERD-linux-$ARCH.tar.gz" "$WORK/containerd"
+}
 
 # Before the old program stops: a download may need minutes. The tools that are there stay until then.
 get_place() {
@@ -1513,8 +1518,7 @@ get_place() {
     choose_place
     [ "$(cat "$PLACE_TOOLS/made-of" 2>/dev/null)" != "$(made_place)" ] || return 0
     say "Getting what locks the programs of customers in: gVisor and containerd, 120 MB"
-    if ! { download "https://storage.googleapis.com/gvisor/releases/release/$GVISOR/$cpu/gvisor.tar.bz2" "$WORK/gvisor" \
-        && download "https://github.com/containerd/containerd/releases/download/v$CONTAINERD/containerd-static-$CONTAINERD-linux-$ARCH.tar.gz" "$WORK/containerd"; }; then
+    if ! fetch_place; then
         die 2 "The download of gVisor or containerd failed. Nothing was changed."
     fi
     NEW_PLACE=1
@@ -1567,6 +1571,18 @@ place_tools() {
     trap 'rm -rf "$WORK"' EXIT
     get_place
     swap_place
+}
+
+# place-files <amd64|arm64> <new folder>: for the package iogrid-programs. It says the version of that package, and needs
+# no root: the package says whose the files are.
+place_files() {
+    ARCH=$1
+    WORK=$(mktemp -d)
+    trap 'rm -rf "$WORK"' EXIT
+    choose_place
+    fetch_place || die 2 "The download of gVisor or containerd failed."
+    sh -c "$PUT_PLACE" - "$2" "$WORK/gvisor" "$GVISOR_SUM" "$WORK/containerd" "$CONTAINERD_SUM" "$(made_place)" || die 2 "There is no $2 now."
+    echo "$GVISOR+$CONTAINERD"
 }
 
 start_place() {
@@ -2153,6 +2169,7 @@ WantedBy=default.target
 EOF
 }
 
+# systemd_unit [more lines for the service]
 systemd_unit() {
     cat <<EOF
 [Unit]
@@ -2187,6 +2204,7 @@ EOF
     else
         echo 'CapabilityBoundingSet='
     fi
+    [ -z "${1:-}" ] || printf '%s\n' "$1"
     cat <<EOF
 
 [Install]
@@ -3105,21 +3123,56 @@ show_icon() {
         || say "The ioGrid icon at the top of the screen appears at the next login."
 }
 
+# icon_file: its file for launchd, the same as in the package (macos/launchagents). A new version that
+# comes by itself takes this one: it came with the program, which our signature is on, and the files of
+# the package have none of their own.
+icon_file() {
+    cat <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The menu bar app, in the desktop session of the person. install.sh (show_icon) fills
+  in __USER_HOME__ and puts this in ~/Library/LaunchAgents: for the package, and for an
+  update of a Mac that has never had it.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>io.iogrid.statusbar</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Applications/iogridd.app/Contents/MacOS/iogridd-statusbar</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <!-- Again after a crash, but not after "Quit iogrid". -->
+  <key>KeepAlive</key>
+  <dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>WorkingDirectory</key><string>__USER_HOME__</string>
+  <key>StandardOutPath</key><string>__USER_HOME__/Library/Logs/iogrid/iogridd-statusbar.log</string>
+  <key>StandardErrorPath</key><string>__USER_HOME__/Library/Logs/iogrid/iogridd-statusbar.log</string>
+</dict>
+</plist>
+EOF
+}
+
 # put_app <folder of the new version>: the app of that icon. iogridd works without it. An
 # administrator can put anything into /Applications without a password, so root gets it ready where
 # it lies: in the folder that nobody else can open. A Mac that has never had the icon gets it now:
 # there its owner finds what this Mac can do, without the Terminal.
 put_app() {
-    app=/Applications/iogridd.app new=$1/Applications/iogridd.app file=$1/../Scripts/io.iogrid.statusbar.plist
+    app=/Applications/iogridd.app new=$1/Applications/iogridd.app file=$1/icon.plist
     [ -d "$new" ] || return 0
     first=0
     if [ ! -d "$app" ]; then
         first=1
         # Versions before this one have not noted it. Their file for launchd says it too.
         if as_person test -e "$PERSON_HOME/$ICON"; then touch "$PUBLIC/icon"; fi
-        if [ -e "$PUBLIC/icon" ] || [ "$PERSON" = root ] || [ ! -f "$file" ]; then return 0; fi
+        if [ -e "$PUBLIC/icon" ] || [ "$PERSON" = root ]; then return 0; fi
+        icon_file >"$file" || return 1
     fi
-    if ! { chown -R root:wheel "$new" && rm -rf "$app" && mv "$new" "$app" && [ ! -e "$app/iogridd.app" ]; }; then
+    # The signature says nothing of who may write to a file.
+    if ! { chown -R root:wheel "$new" && chmod -R ug-s,go-w "$new" && rm -rf "$app" && mv "$new" "$app" && [ ! -e "$app/iogridd.app" ]; }; then
         return 1
     fi
     if [ "$first" = 0 ]; then
@@ -3173,6 +3226,17 @@ main() {
         user_unit
         exit 0
     fi
+    if [ "${1:-}" = system-unit ]; then
+        # The packages carry this one too, and it is off: 'iogrid-vpn earn' switches it on
+        # (docs/adr/0036). The socket is how the application of the VPN asks it.
+        PROGRAM=/usr/local/bin/iogridd
+        STATE=/var/lib/iogrid
+        VPN=0
+        systemd_unit "StateDirectory=iogrid
+StateDirectoryMode=0700
+RuntimeDirectory=iogrid"
+        exit 0
+    fi
     if [ "${1:-}" = place-unit ]; then
         STATE=/var/lib/iogrid
         place_unit
@@ -3193,6 +3257,11 @@ main() {
     esac
     if [ "${1:-}" = place-tools ]; then
         place_tools
+        exit 0
+    fi
+    if [ "${1:-}" = place-files ]; then
+        umask 022
+        place_files "${2:-}" "${3:-}"
         exit 0
     fi
     if [ "${1:-}" = vm-tools ]; then

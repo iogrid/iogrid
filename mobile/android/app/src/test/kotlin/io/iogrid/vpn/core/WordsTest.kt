@@ -125,7 +125,9 @@ class WordsTest {
         assertEquals(Problem.SERVICE_DOWN, runCatching { Coordinator.month(Answer(503, "")) }.exceptionOrNull()?.let(Problem::of))
         assertEquals(Problem.SHARE_USED, problem("{}", 429))
         assertEquals(Problem.STOPPED, problem("""{"code":"vpn_stopped","error":"x"}""", 403))
+        assertEquals(Problem.NETWORK_STOPPED, problem("""{"code":"network_stopped","message":"x"}""", 403))
         assertEquals(Problem.SERVICE_DOWN, problem("""{"code":"forbidden"}""", 403))
+        assertEquals(setOf(Problem.SHARE_USED, Problem.NETWORK_STOPPED), Problem.entries.filter { it.endsWithAMonth }.toSet())
         assertEquals(Problem.SERVICE_DOWN, problem("", 500))
     }
 

@@ -188,7 +188,18 @@ func TestWhoHasAnAccountWaitsForNobody(t *testing.T) {
 //   - who is refused has had three,
 //   - a mailbox without an account gets six at a door, however it is spelled.
 func TestWhateverIsAskedFor(t *testing.T) {
-	seed := mathrand.Uint64()
+	var few string
+	for range 5 { // by chance an address is asked for so seldom that it says nothing
+		if few = whateverIsAskedFor(t, mathrand.Uint64()); few == "" {
+			return
+		}
+	}
+	t.Error(few)
+}
+
+// whateverIsAskedFor returns what makes these asks say nothing.
+func whateverIsAskedFor(t *testing.T, seed uint64) (few string) {
+	t.Helper()
 	t.Logf("seed %d", seed)
 	accounts := []string{"kate@example.org", "boss@bücher.example", "ann+news@example.org"}
 	with, without := asksByChance(t, seed, accounts...), asksByChance(t, seed)
@@ -217,9 +228,10 @@ func TestWhateverIsAskedFor(t *testing.T) {
 	}
 	for _, email := range accounts {
 		if n := boxes["website "+mailbox(email)]; n < 3 {
-			t.Errorf("%d mails to %s: these asks say nothing", n, email)
+			few = fmt.Sprintf("%d mails to %s: these asks say nothing", n, email)
 		}
 	}
+	return few
 }
 
 // chanceAsk is one ask: what was seen, how many mails left for it, and how many had

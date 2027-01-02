@@ -72,6 +72,7 @@ in `Authorization: Bearer <jwt>`.
 | POST   | `/admin/providers/{id}/removal`     | Takes a machine that is gone out of the list.        |
 | PUT    | `/admin/providers/{id}/stop`        | Gives a machine nothing new, or lets it go on.       |
 | GET, PUT | `/admin/vpn/customers/{id}/stop`  | Whether the VPN of a customer is stopped, by whom and why, and the stops before; stops it, or lets it go on. |
+| PUT    | `/admin/network/stops`              | No new free numbers of the VPN from a network for a time, or again. |
 | GET    | `/admin/requests`                   | Who wants to see or to erase their data.             |
 | GET, POST | `/admin/people/{id}/requests`    | The same of one person; a new one.                   |
 | GET, POST | `/admin/misuse`                  | Who has told us of a misuse, the open ones with `?open=yes`; a new report. |
@@ -171,6 +172,7 @@ bounded under churn.
 | `JWKS_URL`                | `http://identity-svc:8080/v1/.well-known/jwks.json`           | Identity-svc JWKS endpoint.                            |
 | `PROXY_ENDPOINT`          | `proxy.iogrid.org:443`                                        | Proxy address for a new customer. Empty: no proxy here. |
 | `BUILDS_OFF`              | `false`                                                       | `true` where no `build-gateway` runs and the public address for builds leads here: its paths then answer 403 `builds_off` |
+| `IOGRID_EARN_OPEN`        | (empty)                                                       | The parts with which a computer can earn today, such as `programs`. The application offers no other one |
 | `JWT_ISSUER`              | `https://api.iogrid.org/identity`                             | Expected `iss` claim.                                  |
 | `JWT_AUDIENCE`            | `gateway-bff`                                                 | Expected entry in `aud`.                               |
 | `JWKS_REFRESH_INTERVAL`   | `15m`                                                         | How often to re-poll the JWKS.                         |

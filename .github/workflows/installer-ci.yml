@@ -91,14 +91,18 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck installer/*.sh installer/linux/*.sh installer/linux/scripts/*.sh installer/linux/vpn/*.sh \
+            installer/linux/programs/*.sh \
             installer/macos/*.sh installer/macos/scripts/postinstall installer/test/*.sh \
             installer/macos/vpn/*.sh installer/macos/vpn/uninstall installer/macos/vpn/scripts/postinstall \
-            installer/container/*.sh
+            installer/windows/*.sh installer/windows/vpn/*.sh installer/container/*.sh
 
       - name: The VPN of the Mac has the places of the iPhone
         run: |
           cmp mobile/iphone/Shared/Place.swift installer/macos/statusbar/Sources/IogriddStatusbar/Place.swift
           cmp mobile/iphone/Common/land.bin installer/macos/statusbar/Sources/IogriddStatusbar/land.bin
+
+      - name: The program of the VPN has the script of its package
+        run: cmp installer/macos/vpn/uninstall vpn/computer/uninstall
 
       - name: The shell of macOS (bash 3.2) reads the scripts for a Mac
         run: installer/test/old-shell.sh
@@ -131,12 +135,12 @@ jobs:
       - name: PowerShell parses, and is plain ASCII
         shell: pwsh
         run: |
-          foreach ($file in 'installer/install.ps1', 'installer/test/e2e.ps1', 'installer/test/updates.ps1', 'installer/test/install-with.ps1', 'installer/test/own-windows.ps1', 'installer/windows/build.ps1') {
+          foreach ($file in @('installer/install.ps1', 'installer/test/e2e.ps1', 'installer/test/updates.ps1', 'installer/test/install-with.ps1', 'installer/test/own-windows.ps1', 'installer/windows/build.ps1', 'installer/windows/wix.ps1', 'installer/windows/vpn/build.ps1', 'installer/install-vpn.ps1', 'installer/test/msi.ps1', 'installer/test/vpn-msi.ps1') + (Get-ChildItem vpn/test/*.ps1).FullName) {
             $errors = $null
             [Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$null, [ref]$errors) | Out-Null
             if ($errors) { throw "${file}: $errors" }
           }
-          foreach ($file in 'installer/install.ps1', 'installer/test/own-windows.ps1') {
+          foreach ($file in @('installer/install.ps1', 'installer/install-vpn.ps1', 'installer/test/own-windows.ps1', 'installer/test/msi.ps1', 'installer/test/vpn-msi.ps1', 'installer/windows/wix.ps1', 'installer/windows/vpn/build.ps1') + (Get-ChildItem vpn/test/*.ps1).FullName) {
             if ((Get-Content -Raw $file) -cmatch '[^\x00-\x7F]') { throw "$file is not plain ASCII" }
           }
 
@@ -186,7 +190,7 @@ jobs:
 
   build:
     name: iogridd ${{ matrix.os }} ${{ matrix.arch }}
-    needs: phone
+    needs: [version, phone]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     strategy:
@@ -251,6 +255,16 @@ jobs:
           rustup target add ${{ matrix.target }}
           cargo build --release --locked --bin iogridd --target ${{ matrix.target }}
           cp target/${{ matrix.target }}/release/iogridd${{ matrix.os == 'windows' && '.exe' || '' }} "../$NAME"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        if: matrix.os == 'windows'
+        with:
+          go-version-file: vpn/go.mod
+          cache-dependency-path: vpn/go.sum
+          cache: ${{ github.ref_type != 'tag' }}
+      # By it the VPN of this computer knows that this program goes past it.
+      - name: Its version, where Windows shows it
+        if: matrix.os == 'windows'
+        run: bash installer/windows/resources.sh "${{ needs.version.outputs.version }}" "$NAME"
       - name: It needs no DLL that a new Windows does not have
         if: matrix.os == 'windows'
         shell: pwsh
@@ -270,7 +284,7 @@ jobs:
 
   build-mac:
     name: iogridd ${{ matrix.os }} ${{ matrix.arch }}
-    needs: phone
+    needs: [version, phone]
     if: ${{ vars.MAC_FILES_FROM != 'iogrid' || !(github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
     # Each half on a Mac of its own kind, and when the run is started again on one of the other kind:
     # GitHub drops a job that got no Mac within 15 minutes, and on 30 December a release stood for
@@ -481,7 +495,7 @@ jobs:
     name: .deb and .rpm
     needs: [version, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -508,6 +522,13 @@ jobs:
           go-version-file: vpn/go.mod
           cache-dependency-path: vpn/go.sum
           cache: ${{ github.ref_type != 'tag' }} # as above: a release takes no cache
+      # gVisor and containerd come from their makers, and install.sh knows their checksums.
+      - name: Build the package with what locks programs in
+        run: |
+          for arch in amd64 arm64; do
+            version=$(installer/install.sh place-files "$arch" "place-$arch")
+            installer/linux/build.sh "$version" "$arch" "place-$arch" dist programs
+          done
       # The programs themselves are for the systems that have no package of ours.
       - name: Build the VPN for a whole computer
         env:
@@ -568,6 +589,19 @@ jobs:
           installer/test/linux-repo.sh old new trial.asc debian:12 debian:13 ubuntu:22.04 ubuntu:24.04 \
             rockylinux/rockylinux:9 rockylinux/rockylinux:10 almalinux:9 fedora:latest \
             quay.io/centos/centos:stream10 amazonlinux:2023
+      # On this machine itself, because a container has no systemd; so with the real programs, and for its kind of system only.
+      - name: The application grows and gets small again
+        run: |
+          sudo dpkg --purge iogrid
+          export GNUPGHOME="$RUNNER_TEMP/trial" URL=http://releases.iogrid.org:18080 PUBLIC_KEY="$PWD/trial.asc"
+          for to in "earn-old 0.0.1" "earn-new $VERSION"; do
+            read -r folder version <<<"$to"
+            installer/linux/build.sh "$version" amd64 bin/iogridd-linux-amd64 "$folder"
+            installer/linux/build.sh "$version" amd64 dist/iogrid-vpn-linux-amd64 "$folder" vpn dist/iogrid-vpn-app-linux-amd64
+            cp dist/iogrid-programs-linux-{amd64.deb,x86_64.rpm} "$folder"
+            installer/linux/repo.sh "$folder" "$version" "$PUBLIC_KEY"
+          done
+          sudo installer/test/linux-earn.sh earn-old earn-new "$PUBLIC_KEY"
 
   # The key that signs what apt and dnf install as root on every machine is in an environment
   # that only a tag of a release reaches. This job runs nothing that a package brings.
@@ -760,11 +794,33 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Apart from the package, which only a Windows builds: the own Windows machine has no Go (installer/test/own-windows.ps1).
+  windows-vpn:
+    name: the VPN for Windows
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: vpn/go.mod
+          cache-dependency-path: vpn/go.sum
+          cache: ${{ github.ref_type != 'tag' }} # as above: a release takes no cache
+      - name: Build
+        run: installer/windows/vpn/programs.sh "${{ needs.version.outputs.version }}" vpn-windows
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vpn-windows
+          path: vpn-windows
+          if-no-files-found: error
+          retention-days: 14
+
   windows-package:
     name: .msi
-    needs: [version, build]
+    needs: [version, build, windows-vpn]
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     defaults:
       run:
         shell: pwsh
@@ -773,6 +829,10 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: iogridd-windows-amd64.exe
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: vpn-windows
+          path: vpn-windows
       - name: Install WiX 4 toolset
         run: |
           # WiX 5+ require accepting the Open Source Maintenance Fee
@@ -885,6 +945,19 @@ jobs:
           if ($other.HasExited) { throw "Windows Installer has ended the other program: $($other.ExitCode)" }
           $other.Kill()
           if ($code) { throw "msiexec /x: $code" }
+      - name: Build the VPN for a whole computer
+        run: ./installer/windows/vpn/build.ps1 -Programs vpn-windows -Version ${{ needs.version.outputs.version }} -OutDir dist
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+      - name: The VPN beside an older ioGrid, installed, updated, repaired, and taken away
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          Remove-Item (Join-Path $env:ProgramFiles 'iogrid') -Recurse -Force -ErrorAction SilentlyContinue
+          $parts = ($env:VERSION -replace '[-+].*$').Split('.')
+          ./installer/windows/vpn/build.ps1 -Programs vpn-windows -Version "$($parts[0]).$($parts[1]).$([int]$parts[2] + 1)" -OutDir next
+          ./installer/test/vpn-msi.ps1 -Package dist/iogrid-vpn-windows-x64.msi -Newer next/iogrid-vpn-windows-x64.msi -Iogridd iogridd-windows-amd64.exe
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: packages-windows
@@ -899,7 +972,7 @@ jobs:
       ${{ github.ref_type == 'tag' && !failure() && !cancelled() && !contains(needs.*.result, 'cancelled')
       && needs.linux-repositories.result == 'success'
       && (needs.mac.result == 'success' || (needs.macos-package.result == 'success' && needs.e2e-mac.result == 'success')) }}
-    needs: [version, lint, build, e2e, windows-updates, alpine, container, linux-packages, linux-repositories, mac, build-mac, e2e-mac, macos-package, windows-package]
+    needs: [version, lint, build, e2e, windows-updates, alpine, container, linux-packages, linux-repositories, mac, build-mac, e2e-mac, macos-package, windows-vpn, windows-package]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Two versions never write into provider-latest at the same time.

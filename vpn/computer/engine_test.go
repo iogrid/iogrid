@@ -18,6 +18,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -282,6 +283,7 @@ type ours struct {
 	askers  map[string]bool
 	months  map[string]*paid // by the secret
 	spent   bool             // the free amount is used up
+	closed  bool             // no new free share is open from this network
 	hotel   bool             // whatever somebody asks, the network answers with its own page
 	deaf    bool             // and only the page for which it is asked. Everything else gets no answer
 	asApple bool             // it answers in the place of Apple's page alone, and everything else gets through
@@ -343,6 +345,11 @@ func (o *ours) session(w http.ResponseWriter, r *http.Request) {
 	}
 	if o.spent && !o.hasPaid(in.Number) {
 		w.WriteHeader(429)
+		return
+	}
+	if o.closed && !o.hasPaid(in.Number) {
+		w.WriteHeader(403)
+		_, _ = io.WriteString(w, `{"code":"network_stopped"}`)
 		return
 	}
 	if h == nil {
@@ -425,7 +432,7 @@ func (w *world) start(t *testing.T) {
 	w.before = func() *way { return w.engine.way }
 	ctx, cancel := context.WithCancel(t.Context())
 	var both sync.WaitGroup
-	w.client = Client{filepath.Join(w.folder, "s")}
+	w.client = Client{socketIn(w.folder)}
 	both.Go(func() { w.engine.Run(ctx) })
 	both.Go(func() {
 		if err := w.engine.Serve(ctx, w.client.Socket); err != nil {
@@ -787,6 +794,9 @@ func (g *guarded) opens(string) error {
 
 // An account that may not ask cannot even knock. So it does not keep the service busy, and it still hears why.
 func TestTheSocketBelongsToWhoeverSits(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("here everybody may knock, and the service looks who it is")
+	}
 	t.Parallel()
 	w := newWorld(t)
 	w.end()
@@ -827,6 +837,9 @@ func (w *world) knock(t *testing.T, account, n int) net.Conn {
 
 // However many knock, and however long the system needs to say who they are: who may ask gets an answer.
 func TestManyKnock(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("here every knock has the same account; test/on-windows.ps1 has another one knock")
+	}
 	t.Parallel()
 	w := newWorld(t)
 	thinks := make(chan struct{})
@@ -906,11 +919,11 @@ func TestWhoGivesWay(t *testing.T) {
 // A service that is there and says nothing is another thing than none.
 func TestNobodyAnswers(t *testing.T) {
 	t.Parallel()
-	c := Client{filepath.Join(t.TempDir(), "s")}
+	c := Client{socketIn(t.TempDir())}
 	if _, err := c.Status(t.Context()); !errors.Is(err, ErrNoService) {
 		t.Error("none is there:", err)
 	}
-	l, err := net.Listen("unix", c.Socket)
+	l, err := listen(t.Context(), nil, c.Socket)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -933,14 +946,18 @@ func TestTheSocket(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	says := func(lines string) (answers []string) {
-		c, err := net.Dial("unix", w.client.Socket)
+		c, err := dial(t.Context(), w.client.Socket)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer func() { _ = c.Close() }()
 		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
 		_, _ = io.WriteString(c, lines)
-		_ = c.(*net.UnixConn).CloseWrite()
+		if half, ok := c.(interface{ CloseWrite() error }); ok {
+			_ = half.CloseWrite()
+		} else { // a pipe of Windows has no half
+			_ = c.SetDeadline(time.Now().Add(300 * time.Millisecond))
+		}
 		for l := bufio.NewScanner(c); l.Scan(); {
 			answers = append(answers, l.Text())
 		}
@@ -962,31 +979,52 @@ func TestTheSocket(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 	// Every field that the contract names is there, also an empty one.
-	text, err := os.ReadFile("../../docs/contracts/vpn-computer-v1.md")
+	t.Run("the contract", func(t *testing.T) {
+		text, err := os.ReadFile("../../docs/contracts/vpn-computer-v1.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, example, _ := strings.Cut(string(text), "```json\n")
+		example, _, _ = strings.Cut(example, "\n")
+		var want, is map[string]any
+		if json.Unmarshal([]byte(example), &want) != nil || json.Unmarshal([]byte(got[1]), &is) != nil || len(want) != len(is) {
+			t.Errorf("%v, not %v", is, want)
+		}
+		for name := range want {
+			if _, ok := is[name]; !ok {
+				t.Error("missing:", name)
+			}
+		}
+		for code, said := range words {
+			if row := fmt.Sprintf("| `%s` | %s |", string(code), said); code != NotAllowed && code != NotUnderstood && !strings.Contains(string(text), row) {
+				t.Error("the contract does not have", row)
+			}
+		}
+	})
+	// Those who say nothing keep nobody out.
+	for range mostAtOnce + 4 {
+		silent, err := dial(t.Context(), w.client.Socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = silent.Close() }()
+	}
+	_, err := w.client.Off(t.Context())
+	for range 50 { // as long as the service still looks who the last eight of them are, it takes no more
+		if !errors.Is(err, ErrNoAnswer) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+		_, err = w.client.Off(t.Context())
+	}
 	if err != nil {
-		t.Fatal(err)
-	}
-	_, example, _ := strings.Cut(string(text), "```json\n")
-	example, _, _ = strings.Cut(example, "\n")
-	var want, is map[string]any
-	if json.Unmarshal([]byte(example), &want) != nil || json.Unmarshal([]byte(got[1]), &is) != nil || len(want) != len(is) {
-		t.Errorf("%v, not %v", is, want)
-	}
-	for name := range want {
-		if _, ok := is[name]; !ok {
-			t.Error("missing:", name)
-		}
-	}
-	for code, said := range words {
-		if row := fmt.Sprintf("| `%s` | %s |", string(code), said); code != NotAllowed && code != NotUnderstood && !strings.Contains(string(text), row) {
-			t.Error("the contract does not have", row)
-		}
+		t.Error("so many say nothing that nobody can switch it off:", err)
 	}
 	// A program holds more connections than there is room for, and says nothing more. The VPN can be switched all the same, and
 	// whoever spoke last is still there.
 	var all []net.Conn
 	for range 2 * mostAtOnce {
-		c, err := net.Dial("unix", w.client.Socket)
+		c, err := dial(t.Context(), w.client.Socket)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1010,7 +1048,7 @@ func TestTheSocket(t *testing.T) {
 		t.Errorf("the last one is not there any more: %q %v", got, err)
 	}
 	// Somebody else sits down at the screen: the program of the one before may not go on.
-	before, err := net.Dial("unix", w.client.Socket)
+	before, err := dial(t.Context(), w.client.Socket)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1029,9 +1067,19 @@ func TestTheSocket(t *testing.T) {
 	w.end()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go func() { _ = w.engine.Serve(ctx, w.client.Socket) }()
-	time.Sleep(100 * time.Millisecond)
-	if _, err := w.client.Status(ctx); !errors.Is(err, NotAllowed) {
+	go func() {
+		for ctx.Err() == nil { // on Windows the name is free when the last connection of the one before has closed
+			if err := w.engine.Serve(ctx, w.client.Socket); err != nil {
+				w.engine.log.Print("not yet: ", err)
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+	}()
+	_, err = w.client.Status(ctx)
+	for end := time.Now().Add(5 * time.Second); errors.Is(err, ErrNoService) && time.Now().Before(end); _, err = w.client.Status(ctx) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !errors.Is(err, NotAllowed) {
 		t.Error("somebody else may ask:", err)
 	}
 	if _, err := w.client.On(ctx, "de-frankfurt"); !errors.Is(err, NotAllowed) {

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"testing"
 	"time"
 
@@ -116,7 +117,7 @@ func TestWho(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if is, err := os.Stat(file); err != nil || is.Mode().Perm() != 0o600 {
+	if is, err := os.Stat(file); err != nil || is.Mode().Perm() != 0o600 && runtime.GOOS != "windows" { // there its folder has the rights
 		t.Error("others can read it", err)
 	}
 	if again, err := remember(file); err != nil || again.Number != first.Number || !bytes.Equal(again.Key, first.Key) {
@@ -229,6 +230,7 @@ func TestAnswersOfOurServer(t *testing.T) {
 		{503, `<html>`, ServiceDown},
 		{429, ``, ShareUsed},
 		{403, `{"code":"vpn_stopped"}`, Stopped},
+		{403, `{"code":"network_stopped"}`, NetworkStopped},
 		{403, `{"code":"else"}`, ServiceDown},
 		{500, ``, ServiceDown},
 		{302, ``, ServiceDown},

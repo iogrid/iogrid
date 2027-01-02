@@ -14,12 +14,12 @@ use boringtun::noise::{Tunn, TunnResult};
 use boringtun::x25519::{PublicKey, StaticSecret};
 use bytes::Bytes;
 use serde_json::json;
-use tokio::sync::{mpsc, watch, Notify, Semaphore};
+use tokio::sync::{mpsc, watch, Notify};
 
 use crate::clock::{took, Step};
 use crate::gives_way::GivesWay;
 use crate::guests::{Bucket, Everybody, Limits, MEMORY};
-use crate::outside::{flow, Ports, Shared, NAMES_AT_ONCE};
+use crate::outside::{flow, Names, Ports, Shared, NAMES_AT_ONCE};
 use crate::paths::{is_outside, Do, Paths, Place, Way, LONG};
 use crate::seal::{is_sealed, question, End, Keys, Once, Question, Words, MOST_ADDRESSES};
 use crate::server::{self, Access, Event, FromServer, Line, Meet, MESSAGE};
@@ -214,6 +214,8 @@ pub async fn run(
                 "t": "home", "v": 1,
                 "key": BASE64_STANDARD.encode(public.as_bytes()),
                 "version": version,
+                // No guest goes where the lists of bad hosts say no: else our server brings none.
+                "lists": true,
             });
             let takes = open.get().takes();
             let nothing = (0, false, None);
@@ -560,24 +562,26 @@ impl Engine {
             let (stack, outside, names, limits) = if guest {
                 (
                     Stack::small(MEMORY),
-                    &self.config.outside_for_guests,
-                    self.everybody.names.clone(),
+                    (self.config.outside_for_guests)(&device),
+                    self.everybody
+                        .names(self.open.get().guests.map_or(1, |g| g.most)),
                     Some(Limits::new(&self.everybody)),
                 )
             } else {
-                let names = Rc::new(Semaphore::new(NAMES_AT_ONCE));
-                (Stack::default(), &self.config.outside, names, None)
+                let names = Names::new(NAMES_AT_ONCE);
+                (Stack::default(), self.config.outside.clone(), names, None)
             };
             Shared {
                 stack: Rc::new(RefCell::new(stack)),
                 wake: self.wake.clone(),
                 clock: self.clock,
-                outside: outside.clone(),
+                outside,
                 names,
                 limits,
             }
         };
-        let known = self.devices.entry(device).or_insert_with(|| Device {
+        let known = self.devices.entry(device.clone());
+        let known = known.or_insert_with(|| Device {
             name: String::new(),
             shared: shared(),
             ports: Ports::default(),
@@ -948,8 +952,10 @@ impl Engine {
                 ..
             } => {
                 if guest {
-                    let outside = &self.config.outside_for_guests;
-                    addresses.retain(|at| outside.may_be_at(at.ip()));
+                    let guest = self.devices.get(&conn.device);
+                    addresses.retain(|at| {
+                        guest.is_some_and(|guest| guest.shared.outside.may_be_at(at.ip()))
+                    });
                     addresses.truncate(MOST_GUEST_ADDRESSES);
                 }
                 conn.paths
@@ -979,7 +985,8 @@ impl Engine {
                 if self.by_place.values().filter(|c| **c == id).count() >= MOST_GUEST_PLACES {
                     self.by_place.retain(|_, c| *c != id);
                 }
-                self.config.outside_for_guests.may_be_at(from.at.ip())
+                let guest = self.devices.get(&conn.device);
+                guest.is_some_and(|guest| guest.shared.outside.may_be_at(from.at.ip()))
             }
             _ => true,
         }

@@ -1,0 +1,56 @@
+# The .deb and .rpm of what locks the programs of customers in: gVisor and containerd, as their makers have built them, held
+# against the checksums in ../../install.sh. The version is theirs, so a new version of ioGrid does not bring all of it again.
+# The service that starts it is in the package iogrid (docs/adr/0036). ../build.sh fills in the ${...} parts.
+
+name: iogrid-programs
+arch: ${IOGRID_ARCH}
+platform: linux
+version_schema: none
+version: ${IOGRID_VERSION}
+section: net
+priority: optional
+maintainer: iogrid <eng@iogrid.org>
+description: |
+  What locks the programs of ioGrid's customers in.
+  A computer that earns with ioGrid can run programs of customers. Each one runs
+  in a room of its own, made by gVisor and containerd, and sees nothing of the
+  computer's files and network. Without the package iogrid it does nothing.
+vendor: iogrid
+homepage: https://iogrid.org
+license: Apache-2.0
+
+overrides:
+  deb:
+    depends:
+      - iogrid
+      - iproute2
+  rpm:
+    depends:
+      - iogrid
+      - iproute
+
+contents:
+  - src: ${IOGRID_BIN}
+    dst: /usr/local/lib/iogrid-programs
+    type: tree
+  # iogridd itself, by another name: whoever looks for iogridd does not stop the place with it.
+  - src: /usr/local/bin/iogridd
+    dst: /usr/local/lib/iogrid-programs/iogrid-place
+    type: symlink
+
+  - src: programs/THIRD_PARTY.md
+    dst: /usr/share/doc/iogrid-programs/THIRD_PARTY.md
+    file_info:
+      mode: 0644
+  - src: ../../vpn/licenses/gvisor-Apache-2.0.txt
+    dst: /usr/share/doc/iogrid-programs/Apache-2.0.txt
+    file_info:
+      mode: 0644
+  - src: ${IOGRID_WORK}/licences.txt
+    dst: /usr/share/doc/iogrid-programs/licences.txt
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: programs/postinstall.sh
+  preremove: programs/preremove.sh

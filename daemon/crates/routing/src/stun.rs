@@ -57,9 +57,12 @@ pub(crate) async fn seen(servers: &[String], way: Ipv4Addr) -> io::Result<Vec<Ip
 async fn ask(server: String, way: Ipv4Addr) -> io::Result<Ipv4Addr> {
     let asked = timeout(LIMIT, async {
         let mut found = tokio::net::lookup_host(&server).await?;
-        let to = found.find(SocketAddr::is_ipv4);
+        let to = found.find_map(|to| match to {
+            SocketAddr::V4(to) => Some(to),
+            SocketAddr::V6(_) => None,
+        });
         let to = to.ok_or_else(|| io::Error::other("no IPv4 address"))?;
-        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
+        let socket = UdpSocket::bind((crate::beside_vpn::from(*to.ip()), 0)).await?;
         // From now on the socket takes packets of this server only.
         socket.connect(to).await?;
         if socket.local_addr()?.ip() != way {

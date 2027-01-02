@@ -1,5 +1,5 @@
 // Package filters defines the common Backend interface implemented by
-// every external feed (PhishTank, OpenPhish, Google Safe Browsing,
+// every external feed (PhishTank, Destroylist, Google Safe Browsing,
 // NCMEC PhotoDNA) and the result envelope they share.
 //
 // Each backend is independent and best-effort: failure of one backend
@@ -27,9 +27,8 @@ type Backend interface {
 	Enabled() bool
 	// CheckURL evaluates a full URL.
 	CheckURL(ctx context.Context, url string) Result
-	// CheckDomain evaluates a bare hostname. Some backends (PhishTank,
-	// OpenPhish) operate on URLs only; for them the implementation
-	// should return a no-match Result.
+	// CheckDomain evaluates a bare hostname. A backend that knows only
+	// whole URLs returns a no-match Result.
 	CheckDomain(ctx context.Context, domain string) Result
 }
 

@@ -226,7 +226,7 @@ func (h *Hub) homeTakes(ctx context.Context, l *line, n int, waits string) {
 }
 
 // reasons are the words for why a home waits that the owner's page knows.
-var reasons = []string{"battery", "elsewhere", "looks", "month", "paused"}
+var reasons = []string{"battery", "elsewhere", "lists", "looks", "month", "paused"}
 
 func why(waits string) string {
 	if waits == "" || slices.Contains(reasons, waits) {
@@ -252,8 +252,13 @@ func (h *Hub) settle(ctx context.Context, l *line) {
 	ours := ""
 	if n > 0 || waits {
 		may := h.mayTake(ctx, l)
+		switch {
+		case !may:
+		// A computer that was off for long comes back with the program of then.
+		case !l.hasLists:
+			may, ours = false, "program"
 		// People have asked for a home, and get none whose address says that it stands in a data center.
-		if may && h.inDataCenter(l.id) {
+		case h.inDataCenter(l.id):
 			may, ours = false, uplink.DataCenter
 		}
 		if !may {

@@ -220,8 +220,11 @@ func readSession(status int, body []byte, place string) (session, error) {
 	case status == http.StatusTooManyRequests:
 		return session{}, ShareUsed
 	case status == http.StatusForbidden:
-		if _ = json.Unmarshal(body, &no); no.Code == "vpn_stopped" {
+		switch _ = json.Unmarshal(body, &no); no.Code {
+		case "vpn_stopped":
 			return session{}, Stopped
+		case "network_stopped":
+			return session{}, NetworkStopped
 		}
 		return session{}, ServiceDown
 	case status == http.StatusServiceUnavailable:

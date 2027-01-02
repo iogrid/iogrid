@@ -26,6 +26,8 @@ export interface ThisMac {
   awake?: "on" | "off";
   /** Whether people at our VPN go out through it. Not there: a program of before, which knows nothing of it. */
   share?: "on" | "off";
+  /** They did until 0.1.24, where nobody read what it means. That counts no more, and the owner has not chosen since. */
+  shareAgain?: boolean;
   /** How fast they are at most, in Mbit/s, and how much they use in a month, in GB. */
   mbits?: number;
   gb?: number;
@@ -35,26 +37,55 @@ export interface ThisMac {
   machine: string | null;
 }
 
-/** Reads what stands behind the "#" of an address. null: it is not from the program. */
-export function readThisMac(hash: string): ThisMac | null {
+/**
+ * A computer with another system (docs/contracts/earn-computer-v1.md). The page only connects it: what it does for
+ * others is switched in the application on it.
+ */
+export interface ThisComputer {
+  secret: string;
+  name: string;
+  system: "linux" | "windows";
+  /** Whether its owner has switched on the programs of customers there. */
+  programs: boolean;
+  machine: string | null;
+}
+
+/** What stands behind the "#" of an address, and what all computers say there. null: it is not from the program. */
+function readPart(hash: string) {
   const part = new URLSearchParams(hash.replace(/^#/, ""));
   const text = (name: string) => part.get(name) ?? "";
-  const number = (name: string) => (/^\d{1,6}$/.test(text(name)) ? Number(text(name)) : null);
-  const one = <T extends string>(name: string, ...of: T[]) => of.find((v) => v === text(name));
+  if (text("v") !== "1" || !/^[0-9a-f]{64}$/.test(text("s"))) return null;
+  return {
+    text,
+    number: (name: string) => (/^\d{1,6}$/.test(text(name)) ? Number(text(name)) : null),
+    one: <T extends string>(name: string, ...of: T[]) => of.find((v) => v === text(name)),
+    secret: text("s"),
+    // Somebody else may have made the link: his words are never more than a name. A computer may have none.
+    name: text("name").replace(/[\p{C}\p{Z}\s]+/gu, " ").trim().slice(0, 64),
+    machine: /^[0-9a-f-]{36}$/.test(text("machine")) ? text("machine") : null,
+  };
+}
 
-  // Somebody else may have made the link: his words are never more than a name.
-  // A Mac may have none.
-  const name = text("name").replace(/[\p{C}\p{Z}\s]+/gu, " ").trim().slice(0, 64) || "Mac";
+export function readThisComputer(hash: string): ThisComputer | null {
+  const part = readPart(hash);
+  const system = part?.one("system", "linux", "windows");
+  if (!part || !system) return null;
+  return { secret: part.secret, name: part.name || "Computer", system, programs: part.text("programs") === "on", machine: part.machine };
+}
+
+export function readThisMac(hash: string): ThisMac | null {
+  const part = readPart(hash);
+  if (!part) return null;
+  const { text, number, one } = part;
   const macos = number("macos");
   const memory = number("memory");
   const processors = number("cpus");
   const iphone = one("iphone", "on", "off", "own");
   const android = one("android", "on", "off");
-  if (text("v") !== "1" || !/^[0-9a-f]{64}$/.test(text("s"))) return null;
   if (macos === null || memory === null || processors === null || !iphone || !android) return null;
   return {
-    secret: text("s"),
-    name,
+    secret: part.secret,
+    name: part.name || "Mac",
     appleChip: text("apple") === "1",
     macos,
     memory,
@@ -66,10 +97,11 @@ export function readThisMac(hash: string): ThisMac | null {
     own: one("own", "on", "off"),
     awake: one("awake", "on", "off"),
     share: one("share", "on", "off"),
+    shareAgain: text("again") === "share" || undefined,
     mbits: number("mbits") ?? undefined,
     gb: number("gb") ?? undefined,
     onlyPhones: text("only") === "phones",
-    machine: /^[0-9a-f-]{36}$/.test(text("machine")) ? text("machine") : null,
+    machine: part.machine,
   };
 }
 
@@ -79,6 +111,10 @@ export function readThisMac(hash: string): ThisMac | null {
  * screen.
  */
 export const onAMac = () => /^Mac/.test(navigator.platform) && !(navigator.maxTouchPoints > 1);
+
+/** The same for the others. An Android phone says "Linux" too, and a laptop with Linux can have a touch screen. */
+export const onA = (system: ThisComputer["system"]) =>
+  system === "windows" ? /^Win/.test(navigator.platform) : /^Linux/.test(navigator.platform) && !/Android/.test(navigator.userAgent);
 
 /** What this Mac lacks for all of it, or null. The program has the same limits. */
 export function whatItLacks(mac: ThisMac): string | null {
@@ -132,20 +168,34 @@ export function doorOf(mac: ThisMac, choice: Choice, token: string): string {
   return `${DOOR}#${part}`;
 }
 
+/** The same for a computer that only connects. */
+export const doorFor = ({ secret }: ThisComputer, token: string) => `${DOOR}#${new URLSearchParams({ s: secret, token })}`;
+
+/**
+ * He has pressed the button. `id` names the token, `deadline` says how long it is good, and
+ * `account` whose it is, by the mail address, or "" if there is none. The last is not there
+ * if the page could not find out.
+ */
+interface Sent {
+  id: string;
+  deadline: number;
+  account?: string;
+}
+
 /** What the page has to know again after the sign-in, and after the way over the Mac. */
 export interface Visit {
   mac: ThisMac;
   /** When it is over, on this browser's clock. */
   until: number;
-  /**
-   * He has pressed the button. `id` names the token, `deadline` says how long it is good, and
-   * `account` whose it is, by the mail address, or "" if there is none. The last is not there
-   * if the page could not find out.
-   */
-  sent?: { id: string; deadline: number; choice: Choice; account?: string };
+  sent?: Sent & { choice: Choice };
   /** The Mac has said yes. */
   done?: boolean;
 }
+export interface ComputerVisit extends Pick<Visit, "until" | "done"> {
+  computer: ThisComputer;
+  sent?: Sent;
+}
+export type AnyVisit = Visit | ComputerVisit;
 
 const KEY = "iogrid-this-mac";
 /** So long the program waits for its secret. */
@@ -155,7 +205,7 @@ export const VISIT_MS = 30 * 60_000;
  * Not the storage of the tab: a sign-in by mail goes on in another one. A browser that keeps
  * nothing works too, for somebody who is signed in.
  */
-export function keep(visit: Visit | null): void {
+export function keep(visit: AnyVisit | null): void {
   try {
     if (visit) localStorage.setItem(KEY, JSON.stringify(visit));
     else localStorage.removeItem(KEY);
@@ -164,9 +214,9 @@ export function keep(visit: Visit | null): void {
   }
 }
 
-export function kept(): Visit | null {
+export function kept(): AnyVisit | null {
   try {
-    const visit = JSON.parse(localStorage.getItem(KEY) ?? "null") as Visit | null;
+    const visit = JSON.parse(localStorage.getItem(KEY) ?? "null") as AnyVisit | null;
     if (visit && visit.until > Date.now()) return visit;
   } catch {
     // The same, or it is from another version of this page.

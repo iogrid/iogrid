@@ -124,7 +124,8 @@ counts down after Connect, with what the Mac says to the server once a minute.
 What is left:
 
 - Whoever controls our website could draw the switches wrongly while an owner has them open at
-  his Mac.
+  his Mac. Not the one of "Share my internet": the program asks for that again itself
+  ([ADR 0033](0033-a-home-is-a-place-of-the-vpn.md), decision 2).
 - A program that runs in the OWNER's account on his Mac is, for macOS, the owner. It can ask for
   the address too, and with it switch something on, or connect a Mac that is in no account yet to
   somebody else. Therefore the icon always shows the account and what is on, and says "Changed"

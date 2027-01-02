@@ -6,6 +6,7 @@ import { Button, CodeLine, Device, Name, Sheet, useSay } from "@/design";
 import type { HomeMac } from "@/lib/home/answer";
 import { boxOf, macSays, markOf, osOf, press } from "@/lib/home/macs";
 import { whyNot, type Pauses } from "@/lib/home/use-pauses";
+import { useAfter } from "@/lib/use-after";
 
 /** "Mac mini is earning.", "We look at Mac mini." */
 export function Headline({ mac }: { mac: HomeMac }) {
@@ -103,11 +104,12 @@ export function Question({
 export function CopyLine({ text, small, what = "Copy the line" }: { text: string; small?: boolean; what?: string }) {
   const say = useSay();
   const [copied, setCopied] = React.useState(false);
+  const after = useAfter();
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2_000);
+      after(2_000, () => setCopied(false));
     } catch {
       say("Copying did not work. Select the line and copy it yourself.");
     }

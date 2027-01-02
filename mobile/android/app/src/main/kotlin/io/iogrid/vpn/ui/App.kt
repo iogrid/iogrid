@@ -375,7 +375,7 @@ private fun Trouble(problem: Problem, reason: String?, next: Place?, isLasting: 
     val context = LocalContext.current
     Word(stringResource(shown.title), stringResource(shown.advice), if (isLasting) null else Vpn::forget, reason) {
         if (shown.elsewhere && next != null) Way(stringResource(R.string.go_instead, next.title(context))) { go(next) }
-        if (shown == Problem.SHARE_USED) Way(stringResource(R.string.month_elsewhere), openMonth)
+        if (shown.endsWithAMonth) Way(stringResource(R.string.month_elsewhere), openMonth)
     }
 }
 
