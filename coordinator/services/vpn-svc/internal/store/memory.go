@@ -584,13 +584,13 @@ func (m *Memory) BindCustomerWgKey(ctx context.Context, sessionID uuid.UUID, cus
 }
 
 // TerminateAllForCustomer implements Store.
-func (m *Memory) TerminateAllForCustomer(ctx context.Context, customerID uuid.UUID, exitReason string) (int, error) {
+func (m *Memory) TerminateAllForCustomer(ctx context.Context, customerID uuid.UUID, exitReason string, andDevices bool) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()
 	n := 0
 	for _, s := range m.sessions {
-		if s.CustomerID == customerID && s.TerminatedAt == nil {
+		if s.CustomerID == customerID && s.TerminatedAt == nil && (andDevices || !s.KeyID.Valid) {
 			t := now
 			s.TerminatedAt = &t
 			s.ExitReason = exitReason

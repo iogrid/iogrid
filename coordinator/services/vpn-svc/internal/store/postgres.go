@@ -845,12 +845,12 @@ func (p *Postgres) ListRegions(ctx context.Context) ([]*RegionSummary, error) {
 }
 
 // TerminateAllForCustomer implements Store.
-func (p *Postgres) TerminateAllForCustomer(ctx context.Context, customerID uuid.UUID, exitReason string) (int, error) {
+func (p *Postgres) TerminateAllForCustomer(ctx context.Context, customerID uuid.UUID, exitReason string, andDevices bool) (int, error) {
 	res, err := p.pool.Exec(ctx,
 		`UPDATE vpn_sessions
 		    SET terminated_at = NOW(), exit_reason = $1, state = 'TERMINATING', last_activity_at = NOW()
-		  WHERE customer_id = $2 AND terminated_at IS NULL`,
-		exitReason, customerID)
+		  WHERE customer_id = $2 AND terminated_at IS NULL AND ($3 OR key_id IS NULL)`,
+		exitReason, customerID, andDevices)
 	if err != nil {
 		return 0, fmt.Errorf("terminate all for customer: %w", err)
 	}

@@ -582,7 +582,7 @@ func (h *TerminateAllForCustomer) Handle(w http.ResponseWriter, r *http.Request)
 	if req.Reason == "" {
 		req.Reason = "user_logout"
 	}
-	n, err := h.st.TerminateAllForCustomer(r.Context(), customerID, req.Reason)
+	n, err := h.st.TerminateAllForCustomer(r.Context(), customerID, req.Reason, seesDevices(r))
 	if err != nil {
 		respondFault(w, r, fmt.Errorf("terminate all, %v: %w", someone(customerID), err))
 		return
@@ -1310,7 +1310,7 @@ func (h *ListSessionsByCustomer) Handle(w http.ResponseWriter, r *http.Request) 
 	// the web UI displays.
 	out := make([]map[string]interface{}, 0, len(sessions))
 	for _, s := range sessions {
-		if s.TerminatedAt != nil {
+		if s.TerminatedAt != nil || s.KeyID.Valid && !seesDevices(r) {
 			continue
 		}
 		computer := s.CurrentProvider.String()

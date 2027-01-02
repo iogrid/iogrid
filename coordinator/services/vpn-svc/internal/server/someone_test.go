@@ -28,11 +28,11 @@ func (s *goneStore) ListSessionsByCustomer(ctx context.Context, customer uuid.UU
 	return nil, errors.New("away")
 }
 
-func (s *goneStore) TerminateAllForCustomer(ctx context.Context, customer uuid.UUID, reason string) (int, error) {
+func (s *goneStore) TerminateAllForCustomer(ctx context.Context, customer uuid.UUID, reason string, andDevices bool) (int, error) {
 	if s.gone {
 		return 0, errors.New("away")
 	}
-	return s.Memory.TerminateAllForCustomer(ctx, customer, reason)
+	return s.Memory.TerminateAllForCustomer(ctx, customer, reason, andDevices)
 }
 
 func (s *goneStore) SumCustomerBytesThisMonth(ctx context.Context, customer uuid.UUID) (uint64, error) {

@@ -24,6 +24,7 @@ import (
 const (
 	keyPhone  = "iog_of_the_phone"
 	keyLaptop = "iog_of_the_laptop"
+	keyOfTeam = "iog_of_a_colleague"
 )
 
 // keysOf knows keys by their text.
@@ -69,7 +70,7 @@ func bootPerson(t *testing.T) person {
 	of := func(device uuid.UUID) Key {
 		return Key{Workspace: p.workspace.String(), Customer: p.workspace.String(), Maker: uuid.NewString(), Device: device.String()}
 	}
-	keys := keysOf{keyPhone: of(p.phone), keyLaptop: of(p.laptop), keyOne: {Workspace: uuid.NewString(), Customer: uuid.NewString()}}
+	keys := keysOf{keyPhone: of(p.phone), keyLaptop: of(p.laptop), keyOfTeam: {Workspace: p.workspace.String(), Customer: p.workspace.String(), Maker: uuid.NewString()}, keyOne: {Workspace: uuid.NewString(), Customer: uuid.NewString()}}
 	r := chi.NewRouter()
 	if err := MountGuarded(r, p.st, slog.New(slog.DiscardHandler), keys, nil,
 		Access{ServiceToken: svcToken, Customers: keys, IsExit: anyExit, Months: paidMonths{}, Balances: p.balance}); err != nil {
@@ -90,6 +91,7 @@ type answer struct {
 	PaidUntil *time.Time `json:"paid_until"`
 	Used      *uint64    `json:"used_bytes"`
 	Free      *uint64    `json:"free_bytes"`
+	Sessions  []answer   `json:"sessions"`
 	Balance   *struct {
 		Available string `json:"available"`
 		Price     string `json:"price_per_gb"`
@@ -103,6 +105,9 @@ func (p person) asks(t *testing.T, method, path, key, body string, want int) (ou
 		t.Fatal(err)
 	}
 	req.Header.Set("X-API-Key", key)
+	if key == svcToken {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -226,6 +231,51 @@ func TestBalance_ADeviceSeesOnlyItsOwn(t *testing.T) {
 	p.asks(t, "POST", of+"/sessions/terminate-all", keyLaptop, "", http.StatusForbidden)
 	p.asks(t, "GET", "/customers/"+uuid.NewString()+"/plan", keyLaptop, "", http.StatusForbidden)
 	p.asks(t, "POST", "/sessions", "", asksWith(keyLaptop), http.StatusConflict)
+}
+
+// Everybody in a workspace can make a key there. That one has its own connections, and learns nothing of the devices of
+// the person whose workspace it is.
+func TestBalance_AKeyOfTheTeamHasNothingOfADevice(t *testing.T) {
+	p := bootPerson(t)
+	phone, theirs := p.connects(t, keyPhone, http.StatusCreated).Session, p.connects(t, keyOfTeam, http.StatusCreated).Session
+	customer := "/customers/" + p.workspace.String()
+	lists := func(key string) (ids []string) {
+		t.Helper()
+		for _, s := range p.asks(t, "GET", customer+"/sessions", key, "", http.StatusOK).Sessions {
+			ids = append(ids, s.Session)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	both := []string{phone, theirs}
+	slices.Sort(both)
+	if got := lists(keyOfTeam); !slices.Equal(got, []string{theirs}) {
+		t.Errorf("the key of the team lists %v, its own is %s", got, theirs)
+	}
+	if got := lists(svcToken); !slices.Equal(got, both) {
+		t.Errorf("we list %v, want %v", got, both)
+	}
+
+	p.asks(t, "GET", "/sessions/"+phone, keyOfTeam, "", http.StatusNotFound)
+	for _, what := range []string{"terminate", "refresh", "failover", "confirm", "heartbeat", "settle", "bind-customer-wg-key"} {
+		p.asks(t, "POST", "/sessions/"+phone+"/"+what, keyOfTeam, "{}", http.StatusNotFound)
+	}
+	isOpen := func(id string) bool {
+		t.Helper()
+		s, err := p.st.GetSession(t.Context(), uuid.MustParse(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.TerminatedAt == nil
+	}
+	p.asks(t, "POST", customer+"/sessions/terminate-all", keyOfTeam, "{}", http.StatusOK)
+	if !isOpen(phone) || isOpen(theirs) {
+		t.Errorf("a key that ends all of its own: the phone is on: %v, its own: %v", isOpen(phone), isOpen(theirs))
+	}
+	p.asks(t, "POST", customer+"/sessions/terminate-all", svcToken, "{}", http.StatusOK)
+	if isOpen(phone) {
+		t.Error("we end all, and the phone is on")
+	}
 }
 
 func TestBalance_IsChargedWhileItRuns(t *testing.T) {

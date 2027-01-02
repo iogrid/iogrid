@@ -76,8 +76,9 @@ type Store interface {
 	// customer as terminated. Used by /logout to cascade key-revoke (#549)
 	// — without this a compromised key keeps serving traffic until the
 	// stale-cleanup tick fires (5 min). Returns the count of sessions
-	// terminated by this call (0 if none were active).
-	TerminateAllForCustomer(ctx context.Context, customerID uuid.UUID, exitReason string) (int, error)
+	// terminated by this call (0 if none were active). Those of signed-in
+	// devices go on unless andDevices.
+	TerminateAllForCustomer(ctx context.Context, customerID uuid.UUID, exitReason string, andDevices bool) (int, error)
 
 	// ToCharge and Charged are for the connections of signed-in devices: see charge.go.
 	ToCharge(ctx context.Context) ([]Use, error)
