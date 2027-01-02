@@ -4,7 +4,7 @@ import Link from "next/link";
 import { ASK_FOR_INVITATION as WRITE_TO_US } from "@/content/products";
 import { ButtonLink, Details, Head, Section } from "@/design";
 import { door, MY } from "@/lib/door";
-import { windowsVpnDownloadUrl } from "@/lib/hosts";
+import { linuxVpnHasSign, windowsVpnDownloadUrl } from "@/lib/hosts";
 import { Outside } from "@/outside/frame";
 
 export const metadata: Metadata = {
@@ -54,7 +54,8 @@ export default function HelpPage() {
               Open it once more. A phone that did not open costs nothing.
             </Details>
             <Details title="The VPN does not connect">
-              Go to another place: a light on the globe, or the list in the menu of a Mac{windowsVpnDownloadUrl() ? " or a Windows PC" : ""}. On Linux, “iogrid-vpn places” shows
+              Go to another place: a light on the globe, or the list in the menu of a Mac{windowsVpnDownloadUrl() ? " or a Windows PC" : ""}.{" "}
+              {linuxVpnHasSign() ? "On Linux, open “ioGrid VPN” from your programs. In a terminal there" : "On Linux"}, “iogrid-vpn places” shows
               them all, and “iogrid-vpn status” says what is on. If none connects, try it once without the WLAN: some networks let
               no VPN through.
               In a hotel with a login page, sign in there first, then switch the VPN on.{" "}
