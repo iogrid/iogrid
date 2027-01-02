@@ -172,6 +172,54 @@ func TestForget_RunsByItself(t *testing.T) {
 	}
 }
 
+// A stop that was lifted after its number had been deleted: nobody asks for that one again. An account reads its own.
+func TestForget_AStopThatHasEnded(t *testing.T) {
+	_, p, _, _ := traffic(t)
+	ctx, stops, admin := t.Context(), NewStops(p.pool), uuid.New()
+	number := func(of string) uuid.UUID { return uuid.NewSHA1(uuid.NameSpaceOID, []byte(of)) }
+	holds, old, fresh, account := number("holds"), number("old"), number("fresh"), uuid.New()
+	for customer, ago := range map[uuid.UUID]time.Duration{holds: 0, old: KnownFor + time.Hour, fresh: KnownFor - time.Hour, account: 9 * KnownFor} {
+		if _, err := stops.Stop(ctx, customer, admin, "spam"); err != nil {
+			t.Fatal(err)
+		}
+		if customer == holds {
+			continue
+		}
+		if found, _, err := NewEraser(p.pool).Erase(ctx, customer); err != nil || found {
+			t.Fatalf("a stop that holds was erased: %v, %v", found, err)
+		}
+		if _, err := stops.Lift(ctx, customer, admin); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.pool.Exec(ctx, `UPDATE vpn_stops SET ended_at = now() - $2::interval WHERE customer_id = $1`, customer, ago); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(customer uuid.UUID) int {
+		t.Helper()
+		all, err := stops.All(ctx, customer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(all)
+	}
+	running, stop := context.WithCancel(ctx)
+	defer stop()
+	go ForgetEveryHour(running, p.pool, slog.New(slog.DiscardHandler))
+	for end := time.Now().Add(10 * time.Second); count(old) != 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the stop still says whose it was")
+		}
+	}
+	if count(holds) != 1 || count(fresh) != 1 || count(account) != 1 {
+		t.Errorf("%d stops that hold, %d from this month, %d of an account; want 1 of each", count(holds), count(fresh), count(account))
+	}
+	var all int
+	if err := p.pool.QueryRow(ctx, `SELECT count(*) FROM vpn_stops WHERE reason = 'spam'`).Scan(&all); err != nil || all != 4 {
+		t.Errorf("%d stops, %v; want 4: only the number goes", all, err)
+	}
+}
+
 // Of a paid month that ended long ago only stays that its secret is used up.
 func TestForget_WhoHadAPaidMonth(t *testing.T) {
 	_, p, _, _ := traffic(t)

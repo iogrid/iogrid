@@ -516,14 +516,15 @@ describe("whoever has nothing yet", () => {
     const PHONES_STEP = ["See the phones", "/phones"];
 
     it.each([
-      ["a Mac", MAC_OS, { mac: true, windows: false }, VPN_STEP, FREE],
-      ["a Mac without a package for it", MAC_OS, { mac: false, windows: true }, PHONES_STEP, LOOK],
-      ["Linux", ["Mozilla/5.0 (X11; Linux x86_64)", "Linux x86_64"], { mac: false, windows: false }, VPN_STEP, FREE],
-      ["Windows", WINDOWS, { mac: false, windows: true }, VPN_STEP, FREE],
-      ["Windows without a package for it", WINDOWS, { mac: true, windows: false }, PHONES_STEP, LOOK],
-      ["an iPhone", ["Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)", "iPhone", 5], { mac: true, windows: true }, ["Get the VPN", "/ask?for=vpn"], FREE],
-      ["an iPad", [...MAC_OS, 5], { mac: true, windows: true }, PHONES_STEP, LOOK],
-      ["Android", ["Mozilla/5.0 (Linux; Android 16; Pixel 9)", "Linux armv81", 5], { mac: true, windows: true }, PHONES_STEP, LOOK],
+      ["a Mac", MAC_OS, { mac: true, windows: false, android: false }, VPN_STEP, FREE],
+      ["a Mac without a package for it", MAC_OS, { mac: false, windows: true, android: false }, PHONES_STEP, LOOK],
+      ["Linux", ["Mozilla/5.0 (X11; Linux x86_64)", "Linux x86_64"], { mac: false, windows: false, android: false }, VPN_STEP, FREE],
+      ["Windows", WINDOWS, { mac: false, windows: true, android: false }, VPN_STEP, FREE],
+      ["Windows without a package for it", WINDOWS, { mac: true, windows: false, android: false }, PHONES_STEP, LOOK],
+      ["an iPhone", ["Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)", "iPhone", 5], { mac: true, windows: true, android: false }, ["Get the VPN", "/ask?for=vpn"], FREE],
+      ["an iPad", [...MAC_OS, 5], { mac: true, windows: true, android: false }, PHONES_STEP, LOOK],
+      ["Android", ["Mozilla/5.0 (Linux; Android 16; Pixel 9)", "Linux armv81", 5], { mac: false, windows: false, android: true }, VPN_STEP, FREE],
+      ["Android without an app for it", ["Mozilla/5.0 (Linux; Android 16; Pixel 9)", "Linux armv81", 5], { mac: true, windows: true, android: false }, PHONES_STEP, LOOK],
     ] as [string, [string, string?, number?], HomeProps["packages"], string[], string][])("that works there without any GRID: %s", async (_, browser, packages, step, says) => {
       at(...browser);
       await open({ packages });
@@ -537,14 +538,14 @@ describe("whoever has nothing yet", () => {
     it("before the phones have answered, too", async () => {
       at(...MAC_OS);
       delete answers[PHONES];
-      await open({ packages: { mac: true, windows: false } });
+      await open({ packages: { mac: true, windows: false, android: false } });
       expect(bright()).toEqual([VPN_STEP]);
     });
 
     it("but not any more once something came in, also when all of it is used", async () => {
       at(...MAC_OS);
       answers[BALANCE] = books(0, { lines: [{ id: 1, at: "2026-12-26T12:51:00Z", kind: "topup", amount: grid(5), test: true }] });
-      await open({ packages: { mac: true, windows: false } });
+      await open({ packages: { mac: true, windows: false, android: false } });
       expect(within(plate()).getAllByRole("link").map(text)).toEqual(["0", "Buy"]);
       expect(within(plate()).getByRole("link", { name: "Buy" })).not.toHaveClass("line");
       expect(plate()).toHaveTextContent("Nothing left right now. It grows when I share, and I use it here.");
@@ -553,7 +554,7 @@ describe("whoever has nothing yet", () => {
     it("and nothing is offered where the account is stopped", async () => {
       at(...MAC_OS);
       answers[BALANCE] = books(0, { frozen: true });
-      await open({ packages: { mac: true, windows: false } });
+      await open({ packages: { mac: true, windows: false, android: false } });
       expect(bright()).toEqual([]);
       expect(plate()).toHaveTextContent("Your GRID cannot be used right now.");
     });

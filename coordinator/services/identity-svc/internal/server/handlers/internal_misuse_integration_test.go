@@ -185,6 +185,31 @@ func TestMisuse(t *testing.T) {
 		t.Error("the words of an open report are gone")
 	}
 
+	// After a year nothing says any more who was stopped, and before it nobody can take that out.
+	stopped := func() (n int) {
+		t.Helper()
+		if err := e.pool.QueryRow(t.Context(), `SELECT count(*) FROM misuse_steps WHERE workspace_id IS NOT NULL`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	young := stopped()
+	if _, err := e.pool.Exec(t.Context(), `UPDATE misuse_steps SET workspace_id = NULL WHERE workspace_id IS NOT NULL`); err == nil || young == 0 {
+		t.Errorf("who was stopped could be taken out: %v, of %d", err, young)
+	}
+	if _, err := e.pool.Exec(t.Context(), `INSERT INTO misuse_steps (report_id, at, by, what, note, workspace_id) VALUES ($1, now() - interval '366 days', $2, 'vpn', 'open for long', $2)`, second[1:], e.ann); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.PurgeMisuse(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := stopped(); n != young {
+		t.Errorf("%d steps say who was stopped, want the %d of this year", n, young)
+	}
+	if one := read(second); !slices.ContainsFunc(one.Steps, func(s store.MisuseStep) bool { return s.Note == "open for long" && s.Customer == nil }) {
+		t.Errorf("more is gone than who it was: %+v", one.Steps)
+	}
+
 	// Whoever told us and has no account can be forgotten at once, also after the end.
 	third := note(201, "id")
 	call("POST", third+"/end", why(`"how":"nothing",`), 204, "")

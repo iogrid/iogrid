@@ -5,17 +5,16 @@ import {
   OWNERS_ARE_PAID,
   PRODUCTS,
   SOON,
-  SOON_KEYS,
   TEST_NETWORK,
   VPN,
 } from "@/content/products";
-import { whatComes } from "@/lib/soon";
+import { notOpenYet, whatComes } from "@/lib/soon";
 
 /** Not when the image is built: what is open is a setting of the installation. */
 export const dynamic = "force-dynamic";
 
 const soon = () =>
-  SOON_KEYS.map((key) => `- [${SOON[key].name} (not open yet)](https://iogrid.org/soon/${key}): not open yet. ${whatComes(key)}`).join("\n");
+  notOpenYet().map((key) => `- [${SOON[key].name} (not open yet)](https://iogrid.org/soon/${key}): not open yet. ${whatComes(key)}`).join("\n");
 
 /** The summary of the site for AI assistants (llmstxt.org). */
 const text = () => `# ioGrid

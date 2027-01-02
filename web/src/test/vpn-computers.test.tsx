@@ -146,12 +146,12 @@ describe("who sees it", () => {
   it.each([
     ["Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0", "Linux"],
     ["Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 Chrome/141.0 Safari/537.36", "Linux"],
-    ["Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/141.0 Mobile Safari/537.36", null],
+    ["Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/141.0 Mobile Safari/537.36", "Android"],
     ["Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 Chrome/141.0 Safari/537.36", null],
     ["Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Windows"],
     ["Mozilla/5.0 (Windows Phone 10.0; Android 6.0.1) Mobile Safari/537.36", null],
     ["", null],
-  ])("knows a computer by its request: %j", (agent, device) => expect(deviceOf(agent)).toBe(device));
+  ])("knows a device by its request: %j", (agent, device) => expect(deviceOf(agent)).toBe(device));
 
   it("takes a laptop with Linux and a touch screen for what it is", () => {
     expect(whatIsHere({ userAgent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0", platform: "Linux x86_64", maxTouchPoints: 10 })).toBe("Linux");

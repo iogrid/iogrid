@@ -38,8 +38,13 @@ type Access struct {
 	Months Months
 	// Stops says whose VPN an administrator has stopped. nil: nobody's, and there are no such routes.
 	Stops Stops
+	// Numbers and Eraser delete the number of a device, one here and one where it is registered. nil: there is no such route.
+	Numbers Numbers
+	Eraser  Eraser
 	// Homes are the homes of others that somebody can go out through. nil: there is no such route.
 	Homes *Homes
+	// UsedUp are the networks that many new numbers came from. nil: there is no such route.
+	UsedUp func() []UsedUp
 	// Kept says what is kept about one person. nil: there is no database, and nothing stays.
 	Kept http.HandlerFunc
 }
@@ -51,6 +56,7 @@ type Access struct {
 //	POST sessions, sessions/mobile      API key in the body (checked there)
 //	POST sessions/home                  the same
 //	POST months, months/take-off        the same
+//	POST forget                         anybody, with the number that is to be deleted in the body: see erase.go
 //	*    sessions/{id}...               the customer the session belongs to
 //	POST sessions/{id}/bind-provider    the provider the session is assigned to
 //	*    providers/{id}/...             that provider
@@ -85,6 +91,12 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 		if access.Stops != nil {
 			MountStops(r, access.Stops)
 		}
+		if access.Numbers != nil && access.Eraser != nil {
+			MountForget(r, st, access.Numbers, access.Eraser, access.Stops, access.Homes)
+		}
+		if access.UsedUp != nil {
+			MountUsedUp(r, access.UsedUp)
+		}
 		if access.Kept != nil {
 			r.Post(kept.Path, access.Kept)
 		}
@@ -104,7 +116,7 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 	}
 	p := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/vpn/"), "/")
 	switch {
-	case len(p) == 1 && p[0] == "regions":
+	case len(p) == 1 && p[0] == "regions", r.URL.Path == pathForget:
 		return true
 
 	case len(p) == 3 && p[0] == "regions" && p[2] == "providers":
