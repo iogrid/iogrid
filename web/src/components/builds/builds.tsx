@@ -14,6 +14,7 @@ import { useLate } from "@/lib/use-late";
 import { useFresh } from "@/lib/use-while-seen";
 import { useWorkspace, useWorkspaceLink } from "@/lib/use-workspace";
 
+import { Guides } from "./guides";
 import { Keys } from "./keys";
 
 const LEAD = "ioGrid builds an app from its code, on a Mac. A tool orders it, with a key.";
@@ -72,6 +73,9 @@ function Mine({ workspace }: { workspace: string }) {
         ) : builds.length === 0 ? (
           <Rows>
             <Row title="None yet" more="A finished build stands here and goes on a phone with one press." />
+            <Row title="How you order one" more="Make a key below and give it to your tool. Its guide has every line that it needs.">
+              <Guides />
+            </Row>
           </Rows>
         ) : (
           <>

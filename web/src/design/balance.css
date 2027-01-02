@@ -14,6 +14,20 @@
   .decide {
     margin-top: 1.25rem;
   }
+  /* Two things that weigh the same stand beside each other. What is too long for its half of a phone gets more of it. */
+  .either {
+    display: flex;
+    gap: 0.625rem;
+  }
+  .either .btn {
+    flex: 1 1 auto;
+    padding-inline: 0.75rem;
+  }
+  @media (min-width: 861px) {
+    .either .btn {
+      flex-basis: 0;
+    }
+  }
   .dl {
     display: flex;
     flex-wrap: wrap;

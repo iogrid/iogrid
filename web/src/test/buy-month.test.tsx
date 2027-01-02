@@ -126,7 +126,9 @@ const press = async (name: string | RegExp) => fireEvent.click(await screen.find
 const heading = (name: string) => screen.findByRole("heading", { level: 1, name });
 const noPay = () => expect(screen.queryByRole("button", { name: /^Pay/ })).toBeNull();
 /** A button that has just come takes no press in its first moment. */
-const settled = () => waitFor(() => expect(screen.getByRole("button", { name: /^Pay/ }).closest("[aria-disabled]")).toBeNull(), { timeout: 2_000 });
+const settled = () => waitFor(() => expect(screen.getByRole("button", { name: /^Pay/ }).closest("[aria-disabled]")).toBeNull());
+/** The heading is there before the price, the balance and the count of months have come: what hangs on them is waited for. */
+const reads = (words: string) => waitFor(() => expect(screen.getByTestId("vpn-month")).toHaveTextContent(words));
 /** Where it says that a month works, in its order. */
 const places = () => within(screen.getByTestId("today")).getAllByRole("listitem").map((li) => li.querySelector("b")!.textContent);
 const keep = (month: object) => window.localStorage.setItem(PLACE, JSON.stringify(month));
@@ -135,9 +137,9 @@ describe("a month of the VPN on the website", () => {
   it("shows the code, pays only when it is kept, and says what to do with it", async () => {
     open(true);
     await heading("A month of the VPN");
-    expect(screen.getByTestId("vpn-month")).toHaveTextContent("Five devices at the same time");
-    expect(screen.getByTestId("vpn-month")).toHaveTextContent("It does not renew itself");
-    expect(await screen.findByText(/It comes from your balance/)).toHaveTextContent("Then you have 40 GRID.");
+    await reads("Five devices at the same time");
+    await reads("It does not renew itself");
+    await reads("It comes from your balance. Then you have 40 GRID.");
     await press("Get my code");
 
     await heading("Keep this code.");
@@ -199,6 +201,7 @@ describe("a month of the VPN on the website", () => {
     keep({ code: CODE, kept: true, paid: 1 });
     open();
     await heading("Your month is paid.");
+    expect(await screen.findByText("Linux")).toBeInTheDocument();
     expect(screen.queryByText("Mac")).toBeNull();
   });
 
@@ -285,8 +288,8 @@ describe("a month of the VPN on the website", () => {
     await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("We do not know yet whether this code is paid.")).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent(/GRID for 30 days|to your payment|not paid yet/);
-    await waitFor(() => screen.getByRole("heading", { level: 1, name: "Your month is paid." }), { timeout: 4_500 });
-    expect(screen.getByTestId("vpn-month")).toHaveTextContent("It costs 60 GRID, and you have 40 to use.");
+    await heading("Your month is paid.");
+    await reads("It costs 60 GRID, and you have 40 to use.");
     expect(bought()).toHaveLength(0);
   });
 
@@ -296,7 +299,7 @@ describe("a month of the VPN on the website", () => {
     const first = open();
     await heading("Your code is not paid yet.");
     expect(screen.getByTestId("month-code")).toHaveTextContent(grouped(CODE));
-    expect(screen.getByRole("link", { name: "Buy GRID" })).toHaveAttribute("href", "/balance/buy?units=20");
+    expect(await screen.findByRole("link", { name: "Buy GRID" })).toHaveAttribute("href", "/balance/buy?units=20");
     noPay();
     first.unmount();
     price = undefined;
@@ -342,7 +345,7 @@ describe("a month of the VPN on the website", () => {
     await heading("Your month is paid.");
     await press("Add a month");
     const sheet = screen.getByRole("dialog", { name: "Pay 60 GRID for one month more?" });
-    expect(sheet).toHaveTextContent("You have 200 GRID, and then 140.");
+    await waitFor(() => expect(sheet).toHaveTextContent("You have 200 GRID, and then 140."));
     const pay = within(sheet).getByRole("button", { name: "Pay 60 GRID" });
     fireEvent.click(pay); // the second press of "Add a month"
     expect(bought()).toHaveLength(0);
@@ -389,6 +392,11 @@ describe("a month of the VPN on the website", () => {
     expect(await screen.findByTestId("elsewhere")).toHaveTextContent(
       "A month is paid from your balance already. Its code is in the browser that paid it. Open this page there, or enter the code here.",
     );
+    const [holds, gets] = ["I have a code already", "Get my code"].map((name) => screen.queryByRole("button", { name }));
+    if (left >= 60n) {
+      expect(gets!.nextElementSibling, "beside each other").toBe(holds);
+      expect(holds!.className, "and with the same weight").toBe(gets!.className);
+    } else expect(gets).toBeNull();
     await press("I have a code already");
     await heading("Which code do you have?");
   });
@@ -476,7 +484,7 @@ describe("a month of the VPN on the website", () => {
     const sheet = screen.getByRole("dialog");
     expect(sheet).toHaveTextContent(grouped(CODE));
     const out = within(sheet).getByRole("button", { name: "Take it out" });
-    await waitFor(() => expect(out.closest("[aria-disabled]")).toBeNull(), { timeout: 2_000 });
+    await waitFor(() => expect(out.closest("[aria-disabled]")).toBeNull());
     fireEvent.click(out);
     await heading("A month of the VPN");
     expect(window.localStorage.getItem(PLACE)).toBeNull();
@@ -495,7 +503,6 @@ describe("a month of the VPN, when something goes wrong or somebody else is ther
     expect(screen.queryByRole("link", { name: "Buy GRID" })).toBeNull();
     expect(document.body).not.toHaveTextContent(/not paid yet/);
   };
-  const within30 = { timeout: 4_500 }; // it asks every 3 seconds
 
   it("asks by itself after a lost answer, and never says before it knows that the code is not paid", async () => {
     keep({ code: CODE, kept: true, paid: 0 });
@@ -508,10 +515,10 @@ describe("a month of the VPN, when something goes wrong or somebody else is ther
     expect(has).toBe(40n * GRID);
     expect(screen.getByTestId("month-code")).toHaveTextContent(grouped(CODE));
     nothingToPress();
-    await waitFor(() => screen.getByRole("heading", { level: 1, name: "Your month is paid." }), within30);
+    await heading("Your month is paid."); // it asks every 3 seconds
     expect(bought()).toHaveLength(1);
     expect(readMonth(PLACE)).toMatchObject({ code: CODE, paid: 1, sent: undefined });
-  }, 15_000);
+  });
 
   it("takes a no for an answer only when the payment cannot arrive any more, also after a reload", async () => {
     keep({ code: CODE, kept: true, paid: 0 });
@@ -526,13 +533,13 @@ describe("a month of the VPN, when something goes wrong or somebody else is ther
     nothingToPress();
 
     vi.setSystemTime(Date.now() + 31_000);
-    expect(await screen.findByText("The payment did not arrive, and nothing was taken. You can press again.", {}, within30)).toBeInTheDocument();
+    expect(await screen.findByText("The payment did not arrive, and nothing was taken. You can press again.")).toBeInTheDocument();
     await settled();
     await press("Pay 60 GRID");
     await heading("Your month is paid.");
     expect(new Set(bought().map((b) => b.paid))).toEqual(new Set([await paidWith(CODE, 1)]));
     expect(has).toBe(40n * GRID);
-  }, 15_000);
+  });
 
   it("says the same of one month more, and takes no other payment until it knows", async () => {
     keep({ code: CODE, kept: true, paid: 1 });
@@ -546,10 +553,10 @@ describe("a month of the VPN, when something goes wrong or somebody else is ther
     await comesBack();
     nothingToPress();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Your month is paid.");
-    expect(await screen.findByText("One month more is paid.", {}, within30)).toBeInTheDocument();
+    expect(await screen.findByText("One month more is paid.")).toBeInTheDocument();
     expect(screen.getByTestId("months")).toHaveTextContent("2 months are paid");
     expect(bought()).toHaveLength(1);
-  }, 15_000);
+  });
 
   it("does not take a refused question for a no", async () => {
     keep({ code: CODE, kept: true, paid: 0 });
@@ -660,7 +667,7 @@ describe("a month of the VPN, when something goes wrong or somebody else is ther
     await heading("Your month is paid.");
     expect(bought()[0].workspace_id).toBe(TEAM);
     await press("Add a month");
-    expect(screen.getByRole("dialog")).toHaveTextContent("It comes from the balance of Film club. It has 140 GRID, and then 80.");
+    await waitFor(() => expect(screen.getByRole("dialog")).toHaveTextContent("It comes from the balance of Film club. It has 140 GRID, and then 80."));
     few.unmount();
     has = 12n * GRID;
     open();

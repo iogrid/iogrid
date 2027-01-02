@@ -117,10 +117,11 @@ const closed = vi.fn();
 /** It is used with a finger. Else it is a computer: there the phone lies in its body, and what one can do stands above it. */
 const mobile = () => vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === "(pointer: coarse)" }));
 
-// Some of these press thirty buttons one after another, or wait through minutes: on a busy machine that is more than 5 seconds.
-vi.setConfig({ testTimeout: 20_000 });
+/** It is noon when a test begins, and time goes on from there. So no minute and no day turns on the way, however busy the machine is, and nobody waits for the moment after which a button takes a press. */
+const NOW = new Date(2026, 11, 28, 12).getTime();
 
 beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
   sessionStorage.clear();
   localStorage.clear();
   window.name = "";
@@ -259,7 +260,6 @@ describe("the page of a phone", () => {
     const number = () => document.querySelector(".rl:not(.up) .rn")?.textContent;
 
     it("counts the seconds, and the colour rises with them", async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
       begins();
       await show();
       expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("until For Ada opens");
@@ -281,7 +281,6 @@ describe("the page of a phone", () => {
     });
 
     it("makes no number up when it takes longer than usual", async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
       begins();
       await show();
       await say({ t: "demo", ...demo });
@@ -320,7 +319,6 @@ describe("the page of a phone", () => {
     });
 
     it("stops when he wants it, and not by the second of two quick presses", async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
       begins();
       await show();
       await act(async () => Socket.all[0]!.onopen!());
@@ -344,7 +342,7 @@ describe("the page of a phone", () => {
 
   it("shows in its menu what it has used and what is left", async () => {
     mobile();
-    picture_at = new Date(Date.now() - 11.5 * 60_000).toISOString();
+    picture_at = new Date(NOW - 11.5 * 60_000).toISOString();
     begins();
     await show();
     await picture();
@@ -476,7 +474,6 @@ describe("the page of a phone", () => {
   describe("that he has just paid for", () => {
     const topup = (state: string, more: object = {}) => ({ id: TOPUP, units: 25, amount: String(25 * GRID), price: 200, currency: "USD", state, added: state === "added" ? String(25 * GRID) : "0", taken_back: "0", created_at: "2026-12-26T00:00:00Z", ...more });
     beforeEach(() => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
       markPaid({ topup: TOPUP, phone: ID, workspace: WORKSPACE });
     });
     it("opens by itself as soon as the payment has arrived, and not before", async () => {
@@ -841,12 +838,12 @@ describe("the page of a phone", () => {
       expect(screen.getByText("The phone could not open the link. If it is locked, unlock it first. Then please try it again.")).toBeVisible();
     });
 
-    it("opens a web page too, when it says that it can", async () => {
-      begins();
-      await show();
-      await picture({ ...HERS, browser: true });
+    describe("opens a web page too, when it says that it can", () => {
       const links = () => Socket.all.at(-1)!.sent.flatMap((m) => (m.t === "link" ? [m.link] : []));
       const opens = async (typed: string) => {
+        begins();
+        await show();
+        await picture({ ...HERS, browser: true });
         await press("Menu");
         expect(screen.getByRole("button", { name: "Open link" })).toHaveAccessibleDescription("A web page, or a link of one of your apps.");
         await press("Open link");
@@ -855,7 +852,8 @@ describe("the page of a phone", () => {
         await press("Open the link");
         return field;
       };
-      for (const [typed, link] of [
+
+      it.each([
         ["https://example.org/a?b=c%20d#e", "https://example.org/a?b=c%20d#e"],
         [" example.org\n", "https://example.org/"],
         ["HTTP://Example.org:8080/a b", "http://example.org:8080/a%20b"],
@@ -863,22 +861,21 @@ describe("the page of a phone", () => {
         ["bücher.example/neu", "https://xn--bcher-kva.example/neu"],
         ["example://connect?to=example.org", "example://connect?to=example.org"],
         ["com.example.shop:/back?code=1", "com.example.shop:/back?code=1"],
-      ]) {
-        await opens(typed!);
-        expect(links().at(-1), typed).toBe(link);
-      }
-      const before = links().length;
-      for (const [typed, why] of [
+      ])("%j", async (typed, link) => {
+        await opens(typed);
+        expect(links()).toEqual([link]);
+      });
+
+      it.each([
         ["hello", /^This is no address and no link\. An address looks like example\.org/],
         ["ada@example.org", /^This is no address and no link\./],
         ["https://", /^This address is not complete\. It looks like this: https:\/\/example\.org$/],
         [`example.org/${"a".repeat(2048)}`, /^This link is too long\./],
-      ] as const) {
-        const field = await opens(typed);
-        expect(field).toHaveAccessibleDescription(why);
+      ])("and not %.30j, and says why", async (typed, why) => {
+        expect(await opens(typed)).toHaveAccessibleDescription(why);
         await press("Close without a link");
-      }
-      expect(links()).toHaveLength(before);
+        expect(links()).toEqual([]);
+      });
     });
 
     it("a phone of before refuses the address of a web page, in the words of before", async () => {
@@ -1094,7 +1091,7 @@ describe("the page of a phone", () => {
       await act(async () => Socket.all.at(-1)!.onopen!());
       await say({ t: "demo", ...demo, state: "running" });
     };
-    const cut = () => waitFor(() => expect(screen.getAllByText(CUT)[0]).toBeVisible(), { timeout: 2500 });
+    const cut = () => waitFor(() => expect(screen.getAllByText(CUT)[0]).toBeVisible());
     const tap = () => {
       const canvas = screen.getByRole("application");
       for (const what of ["down", "up"]) fireEvent(canvas, new MouseEvent(`pointer${what}`, { button: 0, clientX: 50, clientY: 100, bubbles: true }));
@@ -1131,18 +1128,18 @@ describe("the page of a phone", () => {
     it("does not speak about a moment", async () => {
       await network("offline");
       await back();
-      await new Promise((r) => setTimeout(r, 1200));
+      await later(1_200);
       expect(screen.queryByText(CUT)).toBeNull();
       expect(document.title).toMatch(/is ready/);
     });
 
-    it("keeps the wish to pause, says that it is not heard yet, and sends it when there is a line", { timeout: 15_000 }, async () => {
+    it("keeps the wish to pause, says that it is not heard yet, and sends it when there is a line", async () => {
       await network("offline");
       await cut();
       await press("Pause it");
       expect(screen.queryByText(CUT)).toBeNull();
       expect(screen.getAllByText(OWNER.ending.now)[0]).toBeVisible();
-      await waitFor(() => expect(screen.getAllByText(OWNER.ending.noService)[0]).toBeVisible(), { timeout: 4000 });
+      await waitFor(() => expect(screen.getAllByText(OWNER.ending.noService)[0]).toBeVisible());
       expect(screen.queryByRole("button", { name: "Pause it" })).toBeNull();
       await back();
       expect(Socket.all.at(-1)!.sent.at(-1)).toEqual({ t: "end" });
@@ -1250,11 +1247,10 @@ describe("the page of a phone", () => {
     expect(screen.queryAllByRole("button", { name: "Try again" })).toHaveLength(again ? 1 : 0);
   });
 
-  const data = { version: 7, saved_at: new Date(Date.now() - 1_000).toISOString() };
-  const before = { version: 6, saved_at: new Date(Date.now() - 86_400_000).toISOString() };
+  const data = { version: 7, saved_at: new Date(NOW - 1_000).toISOString() };
+  const before = { version: 6, saved_at: new Date(NOW - 86_400_000).toISOString() };
 
   it("waits until all is saved, and then opens by itself", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
     refused["POST /open"] = [409, "saving"];
     state = "saving";
     begins();
@@ -1272,7 +1268,6 @@ describe("the page of a phone", () => {
   });
 
   it("does not open an older version by itself when that save did not work", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
     refused["POST /open"] = [409, "saving"];
     state = "saving";
     begins();
@@ -1297,7 +1292,6 @@ describe("the page of a phone", () => {
     ["he has paused it, and its Mac had no line", { data, last: { at: data.saved_at, reason: "ended_by_visitor", away: true } }, 0, asSaved],
     ["nothing is saved yet", { last: { at: data.saved_at, reason: "device_lost" } }, 0, fresh],
   ])("lets him go on without the last save, and says what that costs: %s", async (_, part, ms, words) => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
     refused["POST /open"] = [409, "saving"];
     state = "saving";
     const until = new Date(Date.now() + 1_000).toISOString();
@@ -1343,7 +1337,6 @@ describe("the page of a phone", () => {
   });
 
   it("says after the end what is saved, as soon as that is known", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
     more = { keeps_data: true, data: before };
     begins();
     await show();
@@ -1365,7 +1358,6 @@ describe("the page of a phone", () => {
     const moves = () => screen.queryByRole("heading", { name: "For Ada moves to another Mac." });
     const ends = () => say({ t: "demo", ...demo, state: "ended", reason: "moving" });
     beforeEach(async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
       more = { keeps_data: true, data: before };
       begins();
     });
