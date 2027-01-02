@@ -426,7 +426,7 @@ func TestItCannotStayShut(t *testing.T) {
 		w.did, w.refuses = nil, true
 		w.pretend.mu.Unlock()
 	})
-	if s, err := w.client.Status(t.Context()); err != nil || s.Since != "" {
+	if s, err := w.client.Status(t.Context()); err != nil || s.State != Connecting || s.Since != "" || s.Reason != NoWayBeside {
 		t.Errorf("%+v %v", s, err)
 	}
 	w.soon(t, "the open internet")

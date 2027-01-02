@@ -278,7 +278,8 @@ func newHome(t *testing.T, name string, disguised bool) *home {
 type ours struct {
 	mu      sync.Mutex
 	homes   map[string]*home
-	status  int // of every answer, if it is not 0
+	status  int    // of every answer, if it is not 0
+	says    string // and its body
 	count   int
 	askers  map[string]bool
 	months  map[string]*paid // by the secret
@@ -314,6 +315,7 @@ func (o *ours) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "<HTML><HEAD><TITLE>Success</TITLE></HEAD><BODY>Success</BODY></HTML>")
 	case o.status != 0:
 		w.WriteHeader(o.status)
+		_, _ = io.WriteString(w, o.says)
 	case r.URL.Path == "/v1/vpn/regions":
 		_, _ = io.WriteString(w, `{"regions":[{"region":"xx-closed","healthy_providers":0}`)
 		for id := range o.homes {

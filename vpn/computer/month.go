@@ -78,6 +78,8 @@ func (s *server) month(ctx context.Context, me who, code string, back bool) (m m
 		return m, no
 	case isNotThere(status, answer), status == http.StatusConflict && no != "": // or somebody has used it alone
 		return m, NoMonth
+	case status == http.StatusServiceUnavailable && no == tooManyNew:
+		return m, ManyNew
 	}
 	return m, ServiceDown
 }

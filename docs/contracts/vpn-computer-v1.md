@@ -101,8 +101,8 @@ The words are those of the iPhone app; `iogrid-vpn` says the same.
 | `taken_off` | This computer was taken off the month. To bring it back, enter the code again. |
 | `broken` | That did not work. Try once more. If it stays so, restart the computer. |
 
-`many_new` is the 503 `too_many_new` of our server ([the contract of the month](./vpn-month-v1.md)). Until a service knows it, it says `service_down`.
+`many_new` is the 503 `too_many_new` of our server ([the contract of the month](./vpn-month-v1.md)). A service until 0.1.24 says `service_down` for it.
 
-As `error` come `not_allowed` and `not_understood`, after `places` also `offline`, `service_down` and `broken`, and after `month` and `month-off` these three and those of a month. A program that does not know a code treats it as `broken`.
+As `error` come `not_allowed` and `not_understood`, after `places` also `offline`, `service_down` and `broken`, and after `month` and `month-off` these three, `many_new` and those of a month. A program that does not know a code treats it as `broken`.
 
 A new field or a new code may come in this version. A field that is here keeps its name and its meaning.

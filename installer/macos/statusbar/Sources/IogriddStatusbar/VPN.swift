@@ -99,6 +99,8 @@ struct VPNTrouble: Equatable {
             (title, advice) = ("We have stopped your VPN", "Questions? Write to support@iogrid.org.")
         case "network_stopped":
             (title, advice) = ("No new free share is open from this network", "A paid month works here. Or try from another network.")
+        case "many_new":
+            (title, advice) = ("Many are joining right now", "Try again in a few minutes, or from another network.")
         case "offline":
             (title, advice) = ("You are offline", "Look at your network, then try again.")
         case "service_down":

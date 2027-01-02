@@ -82,6 +82,7 @@ type Engine struct {
 	before    *handover       // that this run is a part of
 	isOpen    bool            // this version has come, and something may still be left to do
 	shutUntil time.Time       // until then it does not let go: it was on under the version before
+	isBare    bool            // it was on under the version before, and the firewall has not taken the rules that keep it shut
 }
 
 // wish is what the person wants. Each has a number, so that a late answer to an earlier one is not taken for this one's.
@@ -106,7 +107,7 @@ func newEngine(s system, u *updates, server, folder, version string, out *log.Lo
 	self, _ := os.Executable()
 	mine, _ := os.Stat(self)
 	var before *handover
-	isOpen := false
+	isOpen, isBare := false, false
 	if u != nil {
 		before, isOpen = u.begin(version, s.boot(), self)
 	}
@@ -118,7 +119,7 @@ func newEngine(s system, u *updates, server, folder, version string, out *log.Lo
 	if err := tidy(); err != nil {
 		out.Print("cleaning up after the run before: ", err)
 		if before != nil {
-			before.On = false // everything is open now
+			isBare, before.On = before.On, false // everything is open now
 		}
 	}
 	m, err := remember(memoryOf(folder))
@@ -129,7 +130,7 @@ func newEngine(s system, u *updates, server, folder, version string, out *log.Lo
 		out.Print("the file with the number of this computer could not be read. It has a new number now, and the file is kept: ", m.aside)
 	}
 	return &Engine{sys: s, ours: newServer(server, dialer(s)), gate: newGate(s, dialer(s)), log: out, poke: make(chan struct{}, 1), memory: m, shown: map[string]string{},
-		updates: u, comes: make(chan *successor), mine: mine, before: before, isOpen: isOpen,
+		updates: u, comes: make(chan *successor), mine: mine, before: before, isOpen: isOpen, isBare: isBare,
 		status: Status{Version: version, State: Off, Place: m.Place, MonthReason: m.MonthReason}, stop: func() {}}, nil
 }
 
@@ -196,6 +197,9 @@ func (e *Engine) resume() {
 		}
 		e.want(true, m.Place)
 		e.wish.isKept = true
+		if e.isBare {
+			e.status.Reason = NoWayBeside // until it is on again, and the person sees it
+		}
 	case wall().Sub(m.Resumed) < 10*time.Minute:
 		m.On, e.status.State, e.status.Reason = false, Failed, Interrupted
 	default:

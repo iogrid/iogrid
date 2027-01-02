@@ -290,6 +290,8 @@ describe("the package for Windows", () => {
     expect(steps.scrollIntoView).toHaveBeenCalledTimes(2);
     expect([...steps.querySelectorAll("li b")].slice(0, 3).map((b) => b.textContent)).toEqual(["Open the file", "Press “Agree and install”", "Switch it on"]);
     expect(steps).toHaveTextContent(MSI.split("/").pop()!);
+    // What only a package without a signature needs. They go when it has one.
+    for (const words of ["choose “Keep”", "“Run anyway”", "“Unknown publisher”", "“Smart App Control”"]) expect(steps).toHaveTextContent(words);
   });
 });
 
