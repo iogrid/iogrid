@@ -83,6 +83,12 @@ class Trial: XCTestCase {
     /// As it is on the screen, with its frame.
     @MainActor
     func capture(_ window: NSWindow, _ file: String) throws {
+        if !window.isKeyWindow, window.canBecomeKey, window.styleMask.contains(.titled) {
+            NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+            window.makeKeyAndOrderFront(nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            if !window.isKeyWindow { print("behind: active \(NSApp.isActive), in front \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "nobody")") }
+        }
         let picture = try XCTUnwrap(CGWindowListCreateImage(.null, .optionIncludingWindow, CGWindowID(window.windowNumber), .boundsIgnoreFraming))
         try write(NSBitmapImageRep(cgImage: picture), file)
     }

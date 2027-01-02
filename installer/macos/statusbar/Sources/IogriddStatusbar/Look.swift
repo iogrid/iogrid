@@ -98,3 +98,13 @@ private struct Spinner: View {
             .onAppear { withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { turn = 360 } }
     }
 }
+
+/// A list that begins under the title bar. One that touches the bar gets a grey band of macOS behind it.
+struct UnderTitle: ViewModifier {
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: 1)
+            content
+        }
+    }
+}

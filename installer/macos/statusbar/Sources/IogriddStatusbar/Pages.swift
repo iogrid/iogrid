@@ -40,6 +40,7 @@ struct Sidebar: View {
             ForEach(Page.allCases.filter { $0 != .mac || !parts.shown.isEmpty }) { page in Label(page.title, systemImage: page.picture).tag(page) }
         }
         .listStyle(.sidebar)
+        .modifier(UnderTitle())
     }
 }
 
@@ -85,7 +86,7 @@ struct FirstPage: View {
             GlobeGround(vpn: vpn, look: look, stands: stands, pick: go)
             VStack(spacing: 0) {
                 Head(vpn: vpn, look: look, size: 30, stands: stands) { go(nil) }
-                if let trouble = vpn.trouble ?? account.trouble {
+                if let trouble = vpn.trouble ?? account.trouble, !vpn.isUsedUp {
                     TroubleCard(trouble: trouble, look: look, signIn: trouble == VPNTrouble(VPNTrouble.signIn) ? ways.signIn : nil)
                         .padding(.top, 20)
                 }
@@ -170,6 +171,7 @@ struct AccountPage: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .modifier(UnderTitle())
         .disabled(account.isAsking)
         .confirmationDialog("Sign out “\(leaving?.name ?? "")”?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), presenting: leaving) { device in
             Button("Sign out") {

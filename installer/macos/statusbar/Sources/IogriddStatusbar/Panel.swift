@@ -64,19 +64,21 @@ struct Panel: View {
         VStack(spacing: 0) {
             top
             VStack(spacing: 12) {
-                if let trouble = vpn.trouble ?? account.trouble, !hasToSignIn {
+                if let trouble = vpn.trouble ?? account.trouble, !hasToSignIn, !vpn.isUsedUp {
                     TroubleCard(trouble: trouble, look: look, signIn: trouble == VPNTrouble(VPNTrouble.signIn) ? ways.signIn : nil)
                 }
                 if !hasToSignIn { PlaceCard(vpn: vpn, look: look) { isChoosing = true } }
                 if !note.words.isEmpty { link(note.words, look.sun, note.press) }
-                HStack {
-                    if account.isSignedIn, let grid = account.grid {
-                        Text("\(grid) GRID").monospacedDigit().accessibilityLabel("\(grid) GRID left")
+                if !hasToSignIn {
+                    HStack {
+                        if account.isSignedIn, let grid = account.grid {
+                            Text("\(grid) GRID").monospacedDigit().accessibilityLabel("\(grid) GRID left")
+                        }
+                        Spacer()
+                        link("Open ioGrid", look.sun) { ways.open(nil) }
                     }
-                    Spacer()
-                    link("Open ioGrid", look.sun) { ways.open(nil) }
+                    .font(.system(size: 12, weight: .medium)).padding(.horizontal, 2)
                 }
-                .font(.system(size: 12, weight: .medium)).padding(.horizontal, 2)
             }
             .padding(.horizontal, 16).padding(.bottom, 14)
         }
@@ -169,6 +171,7 @@ struct Head: View {
 
     private var title: String {
         let name = vpn.place?.name ?? ""
+        if vpn.isUsedUp { return "Your GRID is used up" }
         switch vpn.status?.state {
         case nil: return vpn.trouble == nil ? "One moment" : "The VPN is off"
         case .off: return "Where to?"
@@ -181,6 +184,7 @@ struct Head: View {
 
     @ViewBuilder private var subtitle: some View {
         switch vpn.status?.state {
+        case _ where vpn.isUsedUp: Text("The VPN is off")
         case nil, .off: EmptyView()
         case .failed: Text("This Mac is on its own connection")
         case .connecting where vpn.status?.isBare == true: Text("This Mac is on its own connection")

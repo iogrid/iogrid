@@ -150,7 +150,11 @@ final class VPNTests: Trial {
         watched.append(vpn)
         vpn.isThere = true
         vpn.isOpen = true
-        done { _ = await vpn.signIn(device: "mine", customer: "customer", key: "iog_empty") }
+        until("the service answers") { vpn.status != nil }
+        done {
+            let why = await vpn.signIn(device: "mine", customer: "customer", key: "iog_empty")
+            XCTAssertEqual(why, "")
+        }
         vpn.go()
         until("it says why") { vpn.trouble == VPNTrouble(title: "Your GRID is used up") }
     }
@@ -265,15 +269,16 @@ final class VPNTests: Trial {
         row.scale = 4
         try write(NSBitmapImageRep(cgImage: XCTUnwrap(row.cgImage)), "\(folder)/panel-signs.png")
 
-        // As it comes out of the sign at the top of the screen, with its arrow, and its list.
+        // As it comes out of the sign at the top of the screen, with its arrow, and its list. Windows of the tests before
+        // this one have made an app with a Dock icon of it.
+        NSApp.windows.filter { $0.isVisible && $0.styleMask.contains(.titled) }.forEach { $0.orderOut(nil) }
+        NSApp.setActivationPolicy(.accessory)
         try bothSchemes { scheme in
             for isChoosing in [false, true] {
                 let sign = NSStatusBar.system.statusItem(withLength: 30)
                 let on = vpn(["state": "on", "since": now])
                 let host = PanelHost { Panel(vpn: on, account: person(on), note: Note(), ways: PanelWays(), stands: true, isChoosing: isChoosing) }
-                host.open(at: try XCTUnwrap(sign.button))
-                RunLoop.main.run(until: Date().addingTimeInterval(1))
-                let window = try popover()
+                let window = try open(host, at: try XCTUnwrap(sign.button))
                 XCTAssertGreaterThan(window.frame.height, 380)
                 XCTAssertEqual(window.contentView?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]), scheme == "light" ? .aqua : .darkAqua)
                 try capture(window, "\(folder)/panel-real-\(isChoosing ? "places-" : "")\(scheme).png")
@@ -281,6 +286,19 @@ final class VPNTests: Trial {
                 NSStatusBar.system.removeStatusItem(sign)
             }
         }
+    }
+
+    /// macOS decides when an app comes to the front, and a panel closes again when another one does.
+    @MainActor
+    private func open(_ host: PanelHost, at button: NSView) throws -> NSWindow {
+        for _ in 0..<3 {
+            host.open(at: button)
+            RunLoop.main.run(until: Date().addingTimeInterval(1))
+            if let window = try? popover() { return window }
+            print("no panel: active \(NSApp.isActive), policy \(NSApp.activationPolicy().rawValue), sign \(button.window?.frame ?? .zero), open \(NSApp.windows.filter(\.isVisible).map(\.className))")
+            host.close()
+        }
+        return try popover()
     }
 
     @MainActor

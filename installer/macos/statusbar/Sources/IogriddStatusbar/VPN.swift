@@ -198,7 +198,10 @@ final class VPN: ObservableObject {
         self.refused = refused
     }
 
-    var trouble: VPNTrouble? { VPNTrouble(refused.isEmpty ? status?.reason ?? "" : refused) }
+    var trouble: VPNTrouble? { VPNTrouble(reason) }
+    private var reason: String { refused.isEmpty ? status?.reason ?? "" : refused }
+    /// It is off because no GRID is left. That is said in large letters, and not a second time below.
+    var isUsedUp: Bool { reason == VPNTrouble.empty }
 
     /// What the service says, or for somebody who has not chosen yet the nearest of the large crossings. The service
     /// chooses in the same way.

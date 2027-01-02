@@ -70,6 +70,8 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
         (window.contentMinSize, window.contentMaxSize) = (NSSize(width: 700, height: 540), NSSize(width: 1120, height: 820))
         window.backgroundColor = NSColor(name: nil) { NSColor($0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? Look.dark.night : Look.light.night) }
         window.toolbarStyle = .unified
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
         window.center()
         if !stands { window.setFrameAutosaveName("ioGrid") }
         fill(window, isIn: account.isSignedIn)
@@ -115,7 +117,6 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     private func dress(_ window: NSWindow, _ page: Page) {
         window.title = page == .vpn ? "ioGrid" : page.title
         window.titleVisibility = page == .vpn ? .hidden : .visible
-        window.titlebarAppearsTransparent = page == .vpn
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.sidebarTrackingSeparator] }

@@ -13,6 +13,7 @@ struct MacPage: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+        .modifier(UnderTitle())
         .sheet(item: $parts.asked) { part in
             Agreement(part: part, size: size(part), look: look, no: { parts.asked = nil }, yes: { Task { await parts.switchOn(part, for: account) } })
         }

@@ -149,10 +149,10 @@ struct Wizard: View {
 
     private var confirm: some View {
         VStack(alignment: .leading, spacing: 20) {
-            title("Uninstall ioGrid from this Mac?")
+            title(removal.isWorking ? "Uninstalling ioGrid…" : "Uninstall ioGrid from this Mac?")
             VStack(alignment: .leading, spacing: 12) {
-                line("Goes", (["ioGrid and its VPN"] + removal.goes.map(\.name)).joined(separator: ", "))
-                if !removal.stays.isEmpty { line("Stays", removal.stays.map(\.name).joined(separator: ", ")) }
+                line("Goes", (["ioGrid and its VPN"] + removal.goes.map(\.name)).joined(separator: "\n"))
+                if !removal.stays.isEmpty { line("Stays", removal.stays.map(\.name).joined(separator: "\n")) }
                 if removal.freed > 0 { line("Frees", sizeText(removal.freed)) }
             }
             // The place is always there, so nothing jumps.
@@ -167,7 +167,7 @@ struct Wizard: View {
     private func line(_ name: String, _ text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
             Text(name).foregroundStyle(look.soft).frame(width: 46, alignment: .leading)
-            Text(text).fixedSize(horizontal: false, vertical: true)
+            Text(text).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
     }
