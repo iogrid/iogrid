@@ -25,7 +25,7 @@ Then `POST /v1/direct/passes`, with the customer's API key as today (`Authorizat
 | `kind` | `ai` with `model`; `program` with `program`; `build` with `build`; later `web` with `country` |
 | `key`, `signs` | public keys that the door made at its start and holds only in memory; base64url without padding, 32 bytes |
 | `reach`, `v6` | section 3 |
-| `not` | passes whose computer did not answer: choose another one. At most 8 |
+| `not` | passes whose computer the door does not want: it did not answer, or the door has it already and wants a second one. At most 8. Only passes of the same API key count, and being named here ends no pass |
 
 `201`:
 
@@ -35,15 +35,25 @@ Then `POST /v1/direct/passes`, with the customer's API key as today (`Authorizat
 
 | Answer | Reason in `error` | The door |
 |---|---|---|
-| `400` | `bad_request`; `door_too_old` | says it and stops |
+| `400` | `bad_request`, also without the header `Iogrid-Door` (section 8); `door_too_old` | says it and stops |
 | `401`, `402`, `403`, `429` | as the same call says today (`programs-v1.md` section 6) | passes it on |
+| `429` | `too_many_passes`: the limit below | passes it on |
 | `403` | `receipts_missing`: three passes in 24 hours ended without their receipts | passes it on |
 | `503` | `model_not_ready`, `model_busy`: as today | passes it on |
 | `503` | `no_direct_way`: computers are there, none can be reached from this network. `"through": true` says that the old way is still there | takes the old address while `through` is true, else passes it on |
 
 An error has the form of all of `/v1/ai`, so the door can hand it on as it is: `{"error": {"code": "no_direct_way", "message": "...", "type": "...", "param": null}, "through": true}`.
 
-At most 4 standing passes for one API key and one `kind`. Nothing of this answer names the computer or its owner.
+At most 4 ways for one API key and one `kind` at the same time. A way is one door (`signs`) to one `run`, and it ends with its last pass.
+So a renewal takes no second place, and two models on two computers each are four. Nothing of this answer names the computer or its owner.
+
+**Which computer.** One to which this door has a pass already, of several the one whose pass ends first: so a renewal keeps its computer,
+and the tunnel stays. Else one that can be reached directly before one over a computer that passes on. A computer with a pass is not
+taken from others: it does one call after the other, as today.
+
+**`most`** is 1,000 units, or what the customer's credit is still enough for, but never less than 20: then it is `402`.
+
+**While it is off**, `start`, `keys` and `passes` say `503` `programs_off`. Receipts are still taken, and passes from before are settled.
 
 ## 2. The pass
 
@@ -152,6 +162,12 @@ each pass with `ended`. Until it is taken it is tried again, up to 15 minutes af
 **program-gateway** opens one hold in the ledger for each pass (`jti`, `most`) before it signs the pass, and closes it with the highest amount
 that is signed by `signs`: at `ended`, or 15 minutes after `exp`. Without any receipt it closes with 0. Who gets how much
 of it is as today.
+
+- The sum is fixed first and told to the ledger after that, until the ledger has taken it. So it is the same sum each time, and it counts once.
+- `receipts_missing` counts a pass that is over, where the computer counted something and less than half of it is signed.
+- The ledger gives up a hold by itself after 30 minutes, for 0. When program-gateway is away for more than 5 minutes just then, that use is not paid.
+- Who closes the workspace, or leaves, ends its passes at once. What was signed until then counts. The computer hears nothing of it:
+  the pass still opens it until `exp`, free of charge.
 
 ## 7. How the door looks to the customer's program
 
