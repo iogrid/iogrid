@@ -201,6 +201,9 @@ final class VPN: ObservableObject {
         self.refused = refused
     }
 
+    /// The service is from before there were accounts, and its switch works without one.
+    var isOld: Bool { status.map { $0.signedIn == nil } ?? false }
+
     var trouble: VPNTrouble? { VPNTrouble(reason) }
     private var reason: String { refused.isEmpty ? status?.reason ?? "" : refused }
     /// It is off because no GRID is left. That is said in large letters, and not a second time below.

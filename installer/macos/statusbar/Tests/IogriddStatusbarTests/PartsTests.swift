@@ -73,6 +73,38 @@ final class PartsTests: Trial {
         }
     }
 
+    /// Each Mac with both packages, until the VPN has its next version too: the one of before knows no parts.
+    @MainActor
+    func testWhatIsOnBesideAnOlderVPN() throws {
+        guard let program = ProcessInfo.processInfo.environment["STAND_IN"] else { throw XCTSkip("no stand-in") }
+        // Without its folder it answers as that one does: with its usage, and 1.
+        let parts = Parts(helper: Helper(program: program))
+        func lines(_ machine: [String]?, isIn: Bool) -> [Note.Line] {
+            Note.lines(isIn: isIn, isOld: false, parts: parts, others: IogriddIPC.forOthers(machine), isChanged: false, update: nil)
+        }
+        XCTAssertEqual(lines(["an…@example.com", "iphone"], isIn: true), [], "it was not asked yet, and may know it better")
+        done { await parts.look() }
+        XCTAssertEqual(parts.all, [])
+        for isIn in [false, true] {
+            XCTAssertEqual(lines(["an…@example.com", "iphone"], isIn: isIn), [Note.Line(words: "This Mac works for others", way: .pages)])
+            XCTAssertEqual(lines(["an…@example.com", "help", "own_devices"], isIn: isIn), [], "only for himself")
+            XCTAssertEqual(lines(nil, isIn: isIn), [])
+        }
+    }
+
+    /// Signed out, with a part on: that line hides no other one.
+    @MainActor
+    func testTheLinesOfThePanel() throws {
+        let parts = Parts(helper: try begin(["open": ["models"], "on": ["models"], "whole": true]))
+        done { await parts.look() }
+        func lines(isIn: Bool) -> [Note.Line] {
+            Note.lines(isIn: isIn, isOld: true, parts: parts, others: ["programs"], isChanged: false, update: "0.1.26")
+        }
+        let more = [Note.Line(words: "Update to 0.1.26", way: .update), Note.Line(words: "Update the VPN", way: .vpn)]
+        XCTAssertEqual(lines(isIn: false), [Note.Line(words: "This Mac works for others", way: .mac)] + more)
+        XCTAssertEqual(lines(isIn: true), more, "the window has its page")
+    }
+
     // MARK: on and off
 
     /// On a Mac with the VPN alone: ioGrid comes over the network, then the person reads what the part means, and it goes

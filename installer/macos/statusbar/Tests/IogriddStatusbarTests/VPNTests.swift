@@ -159,6 +159,16 @@ final class VPNTests: Trial {
         until("it says why") { vpn.trouble == VPNTrouble(title: "Your GRID is used up") }
     }
 
+    /// This app can be newer than the service beside it.
+    @MainActor
+    func testAServiceFromBeforeAccountsKeepsItsSwitch() {
+        for (word, hasToSignIn) in [(NSNull(), false), (false, true)] as [(Any, Bool)] {
+            let vpn = VPN(here: athens, places: places, status: status(["signed_in": word]))
+            XCTAssertEqual(vpn.isOld, !hasToSignIn)
+            XCTAssertEqual(Panel(vpn: vpn, account: Account(vpn: vpn, name: "Mac", step: .address), note: Note(), ways: PanelWays()).hasToSignIn, hasToSignIn)
+        }
+    }
+
     /// The sign is there all day, and it must not say "on" once the service says no.
     func testWhoeverIsRefusedReadsNothingOld() throws {
         let socket = self.socket()
@@ -255,14 +265,19 @@ final class VPNTests: Trial {
         ]
         for (name, vpn, words) in scenes {
             let note = Note()
-            note.show(words)
+            note.show(words.isEmpty ? [] : [Note.Line(words: words, way: .window)])
             try draw(Panel(vpn: vpn, account: person(vpn, name == "used-up" ? "0" : "1600000000"), note: note, ways: PanelWays(), stands: true), "\(folder)/panel-\(name)")
         }
-        let out = vpn(["signed_in": false, "place": ""])
-        for (name, words) in [("signed-out", ""), ("signed-out-shared", "This Mac works for others")] {
+        let out = vpn(["signed_in": false, "place": ""]), older = vpn(["signed_in": NSNull()])
+        let strangers: [(String, VPN, [String])] = [
+            ("signed-out", out, []),
+            ("signed-out-shared", out, ["This Mac works for others", "Update to 0.1.26"]),
+            ("older", older, ["This Mac works for others", "Update the VPN"]),
+        ]
+        for (name, vpn, words) in strangers {
             let note = Note()
-            note.show(words)
-            try draw(Panel(vpn: out, account: Account(vpn: out, name: "MacBook Air", step: .address), note: note, ways: PanelWays(), stands: true), "\(folder)/panel-\(name)")
+            note.show(words.map { Note.Line(words: $0, way: .window) })
+            try draw(Panel(vpn: vpn, account: Account(vpn: vpn, name: "MacBook Air", step: .address), note: note, ways: PanelWays(), stands: true), "\(folder)/panel-\(name)")
         }
         let signs = HStack(spacing: 12) {
             ForEach([status(), status(["state": "connecting"]), status(["state": "connecting", "reason": "sign_in"]), status(["state": "on"])].map { VPNSign($0).picture }, id: \.self) {
