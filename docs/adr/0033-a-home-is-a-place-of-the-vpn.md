@@ -114,6 +114,7 @@ computer needs nobody.
 | New connections | 120 at once, then 10 a second | 300, then 30 |
 | Those that nobody answers | 60, then one in 4 seconds | 120, then one in 2 seconds |
 | Questions for names | 300, then 20 a second | 600, then 60 |
+| Names that are looked up at the same time | 8, and fewer where more than 16 may come: the places of one are never taken by another | 128 |
 | Open at the same time | 200, and 64 to one address | 1,000, and 128 to one address |
 | Datagrams to somebody who has not answered | 32, then 1,024 for each answer | |
 

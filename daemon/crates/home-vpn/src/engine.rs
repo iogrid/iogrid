@@ -563,7 +563,8 @@ impl Engine {
                 (
                     Stack::small(MEMORY),
                     (self.config.outside_for_guests)(&device),
-                    self.everybody.names(),
+                    self.everybody
+                        .names(self.open.get().guests.map_or(1, |g| g.most)),
                     Some(Limits::new(&self.everybody)),
                 )
             } else {

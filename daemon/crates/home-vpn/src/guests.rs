@@ -165,8 +165,8 @@ const ALL: Most = Most {
     sockets: 1000,
     to_one: 128,
 };
-/// How many names of guests are looked up at once, and how many of one: nobody else waits for his slow ones.
-const NAMES_AT_ONCE: usize = 64;
+/// How many names of guests are looked up at once, and how many of one at most ([`Everybody::names`]).
+const NAMES_AT_ONCE: usize = 128;
 const NAMES_OF_ONE: usize = 8;
 /// Connections of one guest wait here for a line that is slower.
 pub const MEMORY: usize = 8 << 20;
@@ -244,9 +244,11 @@ impl Everybody {
         })
     }
 
-    /// For one more guest.
-    pub fn names(&self) -> Names {
-        self.names.with(NAMES_OF_ONE)
+    /// For one more guest, where so many may be at the same time. Each of them has places that are there for him,
+    /// however slow the names of all the others are.
+    pub fn names(&self, guests: usize) -> Names {
+        let his = NAMES_AT_ONCE / guests.max(1);
+        self.names.with(his.clamp(1, NAMES_OF_ONE))
     }
 
     /// So many bytes a second from now on. What may go at once is little, so that it does not stand in the router.

@@ -859,6 +859,30 @@ mod tests {
         );
     }
 
+    /// However many guests the owner lets in, and all but one of them ask for names that nobody answers.
+    #[tokio::test(start_paused = true)]
+    async fn slow_names_of_all_others_hold_no_guest_up() {
+        for guests in [1, 5, 16, 17, 50] {
+            let all = crate::guests::Everybody::new(|most| most);
+            let (slow, asked) = (Arc::new(Slow::default()), question("slow.example", 1));
+            let home: Arc<dyn Outside> = slow.clone();
+            let others: Vec<_> = (1..guests).map(|_| all.names(guests)).collect();
+            let many = others
+                .iter()
+                .flat_map(|one| (0..20).map(|_| answer(&home, one, &asked)));
+            for a in futures::future::join_all(many).await {
+                assert_eq!(a.unwrap()[3], 0x80 | FAILED);
+            }
+            let busy = slow.now.load(std::sync::atomic::Ordering::SeqCst);
+            assert!(busy >= 2 * (guests - 1) && busy < 128, "{guests}: {busy}");
+            let knows: Arc<dyn Outside> = Arc::new(Knows(Default::default()));
+            let (asked, began) = (question("Two.Example.org", 1), Instant::now());
+            let a = answer(&knows, &all.names(guests), &asked).await;
+            assert_eq!(a.unwrap()[3], 0x80 | FINE, "one of {guests}");
+            assert_eq!(began.elapsed(), Duration::ZERO, "one of {guests}");
+        }
+    }
+
     /// Somebody who tries names at a stranger's home does not find out what is there.
     #[tokio::test(start_paused = true)]
     async fn a_name_inside_is_like_one_that_nobody_has() {
