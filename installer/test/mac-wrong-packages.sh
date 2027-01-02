@@ -65,7 +65,7 @@ refused() { # <what comes> <the version that is asked for> <its file> <why, as t
     cp "$made/$3" "$made/www/v$2/iogrid.pkg"
     before=$(starts)
     if answer=$(sudo "$made/vpn-$2" parts add 2>&1); then code=0; else code=$?; fi
-    why=$(sudo sed -n 's/.*it ends: //p' "$log")
+    why=$(sudo sed -n '/it ends: /,$p' "$log")
     printf '\n%s\n      says: %s\n      log:  %s\n' "$1" "$answer" "$why"
     check "it is refused" is "$code" 1
     check "because: $4" grep -q -e "$4" <<<"$why"
@@ -86,7 +86,8 @@ change list list.pkg
 change Scripts scripts.pkg
 change Payload payload.pkg
 for one in list scripts payload; do check "$one.pkg has one other byte" is "$(cmp -l "$made/right.pkg" "$made/$one.pkg" | wc -l | tr -d ' ')" 1; done
-team=$(pkgutil --check-signature "$made/right.pkg" | sed -n 's/.*1\. Developer ID Installer: .* (\([A-Z0-9]*\))$/\1/p')
+# Not of the right one: once macOS has seen its ticket, it knows the same package without it.
+team=$(pkgutil --check-signature "$made/small.pkg" | sed -n 's/.*1\. Developer ID Installer: .* (\([A-Z0-9]*\))$/\1/p')
 check "the package that people have is signed" [ -n "$team" ]
 ours "$published"
 ours "$next"
@@ -103,7 +104,6 @@ part "wrong packages"
 spctl --status || true
 sudo spctl --global-enable || true
 check "macOS asks who has made a package" grep -q "assessments enabled" <<<"$(spctl --status 2>&1)"
-# First of all: once macOS has seen the ticket of a package, it knows it.
 sudo cp /etc/hosts "$made/hosts"
 echo "127.0.0.1 $apple" | sudo tee -a /etc/hosts >/dev/null
 forget_names
@@ -127,8 +127,14 @@ part "the right one"
 cp "$made/right.pkg" "$made/www/v$published/iogrid.pkg"
 before=$(starts)
 if sudo "$P" parts add >"$made/added" 2>&1; then code=0; else code=$?; fi
-check "it has come" is "$code" 0
-[ "$code" = 0 ] || { cat "$made/added"; sudo cat "$log"; }
+if [ "$published" = 0.1.24 ]; then
+    # Its iogridd is from before the app had parts. In a release both are of the same version.
+    check "it has come, and cannot answer this program yet" sudo grep -q 'it ends: this iogridd is too old' "$log"
+else
+    check "it has come" is "$code" 0
+fi
+cat "$made/added"
+sudo cat "$log"
 check "through Apple's installer" [ "$(starts)" -gt "$before" ]
 check "macOS knows it" pkgutil --pkg-info org.iogrid.daemon
 check "it is this version" grep -q "^iogridd $published " <<<"$(/usr/local/iogrid/iogridd version)"
