@@ -28,7 +28,7 @@ import java.net.URL
 /**
  * To the app from our own page no store brings a newer version. So it looks there itself, once a day when somebody opens it, and
  * Android puts the newer one in after the person's yes. Where a package comes from proves nothing: only one that is signed by who has
- * signed this app is offered. Everything that fails means: nothing newer.
+ * signed this app, or by who he has named to come after him, is offered. Everything that fails means: nothing newer.
  */
 class Newer internal constructor(private val appContext: Context) {
     private val kept = appContext.getSharedPreferences("newer", Context.MODE_PRIVATE)
@@ -83,14 +83,21 @@ class Newer internal constructor(private val appContext: Context) {
 
     private fun me(): PackageInfo = appContext.packageManager.getPackageInfo(appContext.packageName, SIGNERS)
 
-    /** What is in this package, if it is this app in a newer version, signed by who has signed this one. */
+    /** What is in this package, if it is this app in a newer version, and one of ours. */
     private fun newer(file: File): PackageInfo? {
         val there = (if (file.exists()) appContext.packageManager.getPackageArchiveInfo(file.path, SIGNERS) else null) ?: return null
         val me = me()
-        return there.takeIf { it.packageName == me.packageName && it.longVersionCode > me.longVersionCode && it.signers.isNotEmpty() && it.signers == me.signers }
+        return there.takeIf { it.packageName == me.packageName && it.longVersionCode > me.longVersionCode && it.comesAfter(me) }
     }
 
-    private val PackageInfo.signers get() = signingInfo?.apkContentsSigners.orEmpty().toSet()
+    /**
+     * The history of a package has the key that signed it, and before that one the keys that have handed over to it. When our key was
+     * stolen and changed (RELEASE.md), what the thief signs has an app with the new one not in its history.
+     */
+    private fun PackageInfo.comesAfter(me: PackageInfo): Boolean {
+        val mine = me.signingInfo?.apkContentsSigners?.singleOrNull() ?: return false
+        return mine in signingInfo?.signingCertificateHistory.orEmpty()
+    }
 
     companion object {
         private const val PAGE = "https://releases.iogrid.org/latest/"
