@@ -3,7 +3,8 @@
  * Copyright (C) 2018-2019 Jason A. Donenfeld <Jason@zx2c4.com>. All Rights Reserved.
  */
 
-package main
+// iogrid: a package and not the program, so that the iPhone app can have it in one library with the way to a home.
+package api
 
 // #include <stdlib.h>
 // #include <sys/types.h>
@@ -220,5 +221,3 @@ func wgVersion() *C.char {
 	}
 	return C.CString("unknown")
 }
-
-func main() {}

@@ -22,6 +22,10 @@ final class World {
     func refresh() async {
         do {
             computers = try await Coordinator.places()
+            #if targetEnvironment(simulator)
+            // For pictures with homes, also while our server has none (scripts/build.sh).
+            for country in UserDefaults.standard.stringArray(forKey: "homes") ?? [] { computers[.home(in: country)] = 1 }
+            #endif
             places = computers.keys.sorted { ($0.countryName, $0.name) < ($1.countryName, $1.name) }
             UserDefaults.standard.set(places.map(\.id), forKey: "places")
             isLate = false
@@ -30,8 +34,11 @@ final class World {
         }
     }
 
+    /// Where a place is drawn. Of a home nobody knows more than the country, so that is its first city.
+    static func point(of place: Place) -> Point? { place.point ?? (place.isHome ? countries[place.country] : nil) }
+
     func distance(to place: Place) -> Double? {
-        guard let here, let there = place.point else { return nil }
+        guard let here, let there = Self.point(of: place) else { return nil }
         return here.distance(to: there)
     }
 
@@ -39,7 +46,8 @@ final class World {
     var suggested: Place? { suggested(besides: nil) }
 
     func suggested(besides one: Place?) -> Place? {
-        let places = self.places.filter { $0 != one }
+        // A home is somebody's own choice.
+        let places = self.places.filter { $0 != one && !$0.isHome }
         if here == nil { return Place.hubs.lazy.compactMap { id in places.first { $0.id == id } }.first ?? places.first }
         let near = places.sorted { (distance(to: $0) ?? .infinity) < (distance(to: $1) ?? .infinity) }
         return near.first(where: \.isHub) ?? near.first
