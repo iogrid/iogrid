@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,7 +21,7 @@ import (
 // version is set when it is built: -ldflags "-X main.version=...".
 var version = "dev"
 
-const computerUsage = `
+var computerUsage = `
   iogrid-vpn on [place] [--yes]
                                everything of this computer goes out at another one of ioGrid. A country is a
                                place too: iogrid-vpn on de. When somebody is here over ssh it asks first,
@@ -27,15 +29,23 @@ const computerUsage = `
   iogrid-vpn off
   iogrid-vpn status [--json]
   iogrid-vpn places [--json]
-  iogrid-vpn month             uses a month that another device has paid: it asks for the code
-  iogrid-vpn month-off [device]
-                               takes this computer off that month, or another device
-  iogrid-vpn version
+` + months() + `  iogrid-vpn version
 
 ` + installing + ` uninstall [--forget]
                                takes it away again. Only the number of this computer stays: a month that is
                                paid now goes on when the VPN is installed again. For a later one you enter its
                                code again; the device that paid shows it. --forget takes the number away too`
+
+// months: on a Mac a person signs in with the app instead.
+func months() string {
+	if runtime.GOOS == "darwin" {
+		return ""
+	}
+	return `  iogrid-vpn month             uses a month that another device has paid: it asks for the code
+  iogrid-vpn month-off [device]
+                               takes this computer off that month, or another device
+`
+}
 
 // orders are for the installer of a system, and no usage names them.
 var orders = map[string]func(args []string) error{}
@@ -333,6 +343,9 @@ func sentenceOf(s computer.Status) string {
 	}
 	if s.Free > 0 {
 		line += "\n" + paidOf(s)
+	}
+	if left, err := strconv.ParseInt(s.Available, 10, 64); err == nil {
+		line += fmt.Sprintf("\nYour balance: %.2f GRID.", float64(left)/1e9)
 	}
 	if s.MonthReason != "" {
 		line += "\n" + s.MonthReason.Error()

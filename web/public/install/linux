@@ -139,7 +139,7 @@ TOOLS=/usr/local/libexec/iogrid
 # person, as those of Homebrew do: what is in there would run in the account of the service.
 MAC_PATH=$TOOLS:/usr/bin:/bin:/usr/sbin:/sbin
 # All that iogridd may have in its state folder. The same names are in service.rs.
-STATE_NAMES='config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock program.sock update-wanted ios-image tart tart-incoming ai ai-marks sign-in-help.json Library .CFUserTextEncoding'
+STATE_NAMES='config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run ios-builds iogridd.log vm.sock program.sock update-wanted ios-image tart tart-incoming ai ai-marks share-internet-yes share-internet-limits.json share-internet-asks-again share-my-internet share-my-internet-limits.json share-my-internet-month.json kept.json sign-in-help.json Library .CFUserTextEncoding'
 
 # Nobody may be reading any more (ssh is gone, "| tee" was stopped): go on. In a shell
 # of its own, because the sh of macOS (bash 3.2) keeps a line that it could not write,
@@ -919,11 +919,11 @@ ask_about_ios() {
     can_answer || return 0
     if has_own_xcode; then
         needed=90
-        room="It takes 50 GB of the disk for good, 90 GB have to be free now, and about 36 GB
-    are downloaded once."
+        room="It takes 50 GB of the disk for good. 90 GB have to be free now, and about 36 GB are
+    downloaded once."
     else
         needed=125
-        room="It takes up to 85 GB of the disk for good, 125 GB have to be free now, and up to
+        room="It takes up to 85 GB of the disk for good. 125 GB have to be free now, and up to
     69 GB are downloaded once."
     fi
     free=$(df -Pk / 2>/dev/null | awk 'NR == 2 { print int($4 / 1048576) }')
@@ -936,18 +936,18 @@ This Mac can build iPhone apps for other people, and run phones that they use in
 browser. You get 85 % of what a customer pays for it, in GRID. GRID is on a test network
 and has no value today. Before you say yes:
 
-  - Programs of people whom you do not know run on this Mac. Each one runs in a
-    closed virtual machine that is deleted afterwards. It uses your internet line,
-    but it reaches neither this Mac nor the other devices in your home.
+  - Programs of strangers run on this Mac, each in a closed virtual machine that is
+    deleted afterwards. They use your internet, and reach neither this Mac nor your
+    other devices.
   - $room
   - While a build or a phone runs, it takes 8 GB of memory and most of the processors.
-  - First the Mac prepares itself, for an hour or more. It gets orders only while it is
-    awake. While it is plugged in it stays awake by itself, and its screen goes dark as
-    before. You can say no to that.
+  - Getting ready takes an hour or more. Orders come only while this Mac is awake. On
+    the charger it stays awake by itself, and its screen goes dark as before. You can
+    say no to that.
   - Private apps and phones come only after ioGrid has checked this Mac.
-  - ioGrid keeps itself up to date on this Mac. An update never switches anything on.
-  - Two tools are installed for it, Tart and Softnet. Softnet, which keeps the
-    builds away from your home network, gets administrator rights.
+  - ioGrid keeps itself up to date. An update never switches anything on.
+  - Two tools come with it, Tart and Softnet. Softnet gets administrator rights, to keep
+    the builds away from your home network.
 
 You can end it at any time with IOGRID_IOS_RUNNER=off, or pause it.
 Build iPhone apps for others on this Mac? [y/N] "
@@ -976,20 +976,20 @@ This Mac has $memory GB: it runs Android phones. Building apps and iPhones need 
 Other people use such a phone in their browser. You get 85 % of what a customer pays
 for it, in GRID. GRID is on a test network and has no value today. Before you say yes:
 
-  - Programs of people whom you do not know run on this Mac. Each one runs in a
-    closed virtual machine that is deleted afterwards. It uses your internet line,
-    but it reaches neither this Mac nor the other devices in your home.
-  - It takes 5 GB of the disk for good, and 45 GB have to be free now. Apple's Rosetta is
-    installed with it, under Apple's licence.$room
-  - While a phone runs, it takes 4 GB of memory and up to 4 processors. One runs at a time,
-    and no new one begins while macOS is short of memory.
-  - First the Mac prepares itself, for an hour or more. It gets orders only while it is
-    awake. While it is plugged in it stays awake by itself, and its screen goes dark as
-    before. You can say no to that.
+  - Programs of strangers run on this Mac, each in a closed virtual machine that is
+    deleted afterwards. They use your internet, and reach neither this Mac nor your
+    other devices.
+  - It takes 5 GB of the disk for good. 45 GB have to be free now. Apple's Rosetta comes
+    with it, under Apple's licence.$room
+  - A phone takes 4 GB of memory and up to 4 processors. One runs at a time, and none
+    begins while macOS is short of memory.
+  - Getting ready takes an hour or more. Orders come only while this Mac is awake. On
+    the charger it stays awake by itself, and its screen goes dark as before. You can
+    say no to that.
   - Phones come only after ioGrid has checked this Mac.
-  - ioGrid keeps itself up to date on this Mac. An update never switches anything on.
-  - Two tools are installed for it, Tart and Softnet. Softnet, which keeps the
-    phones away from your home network, gets administrator rights.
+  - ioGrid keeps itself up to date. An update never switches anything on.
+  - Two tools come with it, Tart and Softnet. Softnet gets administrator rights, to keep
+    the phones away from your home network.
 
 You can end it at any time with 'iogridd connect', or pause it.
 Run Android phones for others on this Mac? [y/N] "
@@ -1838,7 +1838,7 @@ save_state() {
         COPY=$(as_person mktemp -d) \
             || die 1 "The settings cannot be copied. Nothing was changed. Is the disk full?"
     fi
-    [ "$OS" = linux ] || STATE_FILES=$ALL_FILES
+    [ "$OS" = linux ] || STATE_FILES="$ALL_FILES kept.json"
     if ! is_empty "$STATE"; then
         STATE_OWNER=$(owner_of "$STATE")
         for file in $STATE_FILES; do
@@ -1934,6 +1934,32 @@ hand_over() {
 # sum_for <who reads> <file>
 # shellcheck disable=SC2016 # expanded by the shell that reads
 sum_for() { "$1" sh -c 'test -f "$1" && cksum <"$1"' - "$2"; }
+
+# sh -c "$TAKE_KEPT" - <state folder> <account> <names>: no link is followed, and a file with a second name stays
+# root's, because that could be one of the system.
+# shellcheck disable=SC2016 # expanded by the shell that runs it
+TAKE_KEPT='cd "$1" || exit 1
+who=$2
+shift 2
+for name; do
+    [ -e "$name" ] || [ -L "$name" ] || continue
+    find "./$name" -xdev \( -type d -o -links 1 \) -exec chown -h "$who" {} + || exit 1
+done
+chown "$who" .'
+
+# macOS: 'iogridd uninstall --keep' has left something here for this installation, and has given the folder to
+# root. The account of the service is a new one, maybe with another number.
+take_kept() {
+    [ "$OS" = darwin ] || return 0
+    see as_root -f "$STATE/kept.json" || return 0
+    mine=$(id -u "$SERVICE_USER"):$(id -g "$SERVICE_USER")
+    [ "$(owner_of "$STATE")" != "$mine" ] || return 0
+    TOOK=1
+    # shellcheck disable=SC2086 # one word for each name
+    as_root /bin/sh -c "$TAKE_KEPT" - "$STATE" "$mine" $STATE_NAMES \
+        || die 1 "What was kept in $STATE could not be given to the service. Nothing of it is lost. Run this again."
+    say "Found in $STATE what was kept of the installation before. Nothing of it is downloaded again."
+}
 
 # Everything below goes into the state folder of the service.
 take_identity() {
@@ -3043,6 +3069,8 @@ finish() {
         as_root systemctl start "$UPDATE_JOB.path" "$UPDATE_JOB.timer" \
             || by_yourself "sudo systemctl start $UPDATE_JOB.path $UPDATE_JOB.timer"
     fi
+    # As it was found: the number of that account may be given to somebody else.
+    [ "$DONE$TOOK" != 01 ] || as_root chown 0:0 "$STATE" || by_yourself "sudo chown 0:0 '$STATE'"
     [ "$DONE" = 1 ] || unmake_account
     [ "$FETCHED" = 0 ] || [ ! -f "$NEW" ] || at_program rm -f "$NEW"
     rm -rf "$WORK"
@@ -3169,7 +3197,8 @@ put_app() {
         # Versions before this one have not noted it. Their file for launchd says it too.
         if as_person test -e "$PERSON_HOME/$ICON"; then touch "$PUBLIC/icon"; fi
         if [ -e "$PUBLIC/icon" ] || [ "$PERSON" = root ]; then return 0; fi
-        icon_file >"$file" || return 1
+        # Whatever came in the package under this name: nothing is written through it.
+        rm -f "$file" && icon_file >"$file" || return 1
     fi
     # The signature says nothing of who may write to a file.
     if ! { chown -R root:wheel "$new" && chmod -R ug-s,go-w "$new" && rm -rf "$app" && mv "$new" "$app" && [ ! -e "$app/iogridd.app" ]; }; then
@@ -3325,6 +3354,7 @@ RuntimeDirectory=iogrid"
     COPY=         # the folder with what this puts back when it goes back
     KEPT=         # the files of the state folder that are in it
     HAD_STATE=0   # there was something in the state folder
+    TOOK=0        # it was root's, and had what somebody kept
     WORK=$(mktemp -d)
     trap 'finish $?' EXIT
     on_signals
@@ -3334,6 +3364,7 @@ RuntimeDirectory=iogrid"
     fetch
     wait_for_customers
     make_account
+    take_kept
     take_identity
     check_code
     configure

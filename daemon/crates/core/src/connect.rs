@@ -11,6 +11,8 @@
 //! The same way changes what a connected Mac does for others. Only what comes through here
 //! can switch something on: no server of ours can. "Share my internet" needs one click more, on the page that
 //! this program shows itself: the website has no say in what stands there.
+//!
+//! The application on a Mac has the sign-in of the person itself and needs no browser, see [`Connector::join`].
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
@@ -23,12 +25,13 @@ use iogrid_line::own_devices;
 use iogrid_transport::identity::write_private;
 use iogrid_ui_bridge::door::{Answer, Door, Order};
 use iogrid_ui_bridge::{constant_time_eq, BridgeState};
-use iogrid_workload_ios::{Changes, Looks, RunnerChoice, SwitchOff};
+use iogrid_workload_ios::{Changes, Looks, Platform, RunnerChoice, SwitchOff};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::awake::Awake;
+use crate::kept::{self, What};
 use crate::pair::run_pair;
 use crate::renewal::Renewal;
 use crate::sharing::{self, Limits, Wish};
@@ -220,11 +223,24 @@ impl Connector {
             own_devices::choose(&self.state_dir, yes)
                 .map_err(|e| format!("{THIS} could not store what you have chosen: {e}"))?;
         }
-        let wish = wish_of(order);
-        let state_dir = self.state_dir.clone();
-        tokio::task::spawn_blocking(move || wish.does(&state_dir, &sharing::System))
+        self.share(wish_of(order)).await
+    }
+
+    /// Into the account of which this is a pairing token, for the application on this Mac (docs/adr/0036). The kernel
+    /// has said who asks there, and no link of somebody else gets this far: so a Mac of another account moves too. The
+    /// error is for the person, and its word for the application if there is one.
+    #[cfg(unix)]
+    pub(crate) async fn join(&self, token: &str) -> Result<(), (String, Option<&'static str>)> {
+        use iogrid_transport::identity::IdentityError::NoAnswer;
+        let _one = self.one.lock().await;
+        run_pair(&self.state_dir, token, None, true, false)
             .await
-            .unwrap_or_else(|e| Err(format!("{THIS} could not look at its network: {e}")))
+            .map_err(|e| {
+                let silent = matches!(e.downcast_ref(), Some(NoAnswer(_)));
+                (refusal(&e), silent.then_some(crate::control::OFFLINE))
+            })?;
+        self.start_again();
+        Ok(())
     }
 
     /// ioGrid's AI models on this Mac, for the page on it ([`crate::services`]), and customers' programs on
@@ -270,6 +286,50 @@ impl Connector {
             self.start_again();
         }
         Ok(())
+    }
+
+    /// Builds and phones, for the window of the application on this Mac ([`crate::services`]); `None`: as it is.
+    #[cfg(unix)]
+    pub(crate) async fn switch_builds(
+        &self,
+        iphone: Option<bool>,
+        android: Option<bool>,
+    ) -> Result<(), String> {
+        let _one = self.one.lock().await;
+        let mut config = DaemonConfig::read(&self.state_dir)
+            .map_err(|e| format!("{THIS} cannot read its settings: {e:#}"))?;
+        if iphone == Some(false) && config.ios_runner == RunnerChoice::Native {
+            return Err(
+                "This Mac builds iPhone apps straight on macOS. It was set up so with IOGRID_IOS_RUNNER=native, and \
+                 the same command with IOGRID_IOS_RUNNER=off ends it."
+                    .into(),
+            );
+        }
+        if !choose(&mut config, iphone, android)? {
+            return Ok(());
+        }
+        config
+            .save()
+            .map_err(|e| format!("{THIS} could not store what you have chosen: {e:#}"))?;
+        tracing::info!(
+            ?iphone,
+            ?android,
+            "the owner has chosen about builds at this Mac"
+        );
+        self.awake.says(config.stays_awake());
+        if status::is_paired(&config) {
+            self.start_again();
+        }
+        Ok(())
+    }
+
+    /// The owner's wish about people of the VPN. It counts at once. Whoever hands in a yes has shown him what it
+    /// means ([`sharing::means`]).
+    pub(crate) async fn share(&self, wish: Wish) -> Result<(), String> {
+        let state_dir = self.state_dir.clone();
+        tokio::task::spawn_blocking(move || wish.does(&state_dir, &sharing::System))
+            .await
+            .unwrap_or_else(|e| Err(format!("{THIS} could not look at its network: {e}")))
     }
 
     /// Whether this Mac stays awake on its charger. It counts at once: nothing has to start again for that.
@@ -356,7 +416,12 @@ impl Connector {
             // A yes that comes now waits, else its tools could go with those of before.
             let _one = self.one.lock().await;
             let config = DaemonConfig::read(&self.state_dir)?;
-            iogrid_workload_ios::give_space_back(config.ios_runner, &config.ios_settings())
+            let stays = |platform| match platform {
+                Platform::Ios => kept::spares(&self.state_dir, What::Iphone),
+                Platform::Android => kept::spares(&self.state_dir, What::Android),
+            };
+            let settings = config.ios_settings();
+            iogrid_workload_ios::give_space_back(config.ios_runner, &settings, stays)
                 .await
                 .map_err(anyhow::Error::msg)?;
             let mut now = DaemonConfig::read(&self.state_dir)?;
@@ -615,6 +680,7 @@ fn of_a_mac(config: &DaemonConfig, looks: &Looks) -> Vec<(&'static str, String)>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
     use iogrid_transport::identity::{IdentityBundle, IdentityError};
 
     impl Connector {
@@ -1130,6 +1196,35 @@ mod tests {
         });
         connector.give_space_back().await;
         assert!(!DaemonConfig::read(dir.path()).unwrap().give_space_back);
+    }
+
+    #[tokio::test]
+    async fn the_application_moves_a_mac_of_another_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let (connector, renewal) = connector(&DaemonConfig {
+            coordinator_url: crate::pair::tests::service().await,
+            provider_id: "of-before".into(),
+            account: "be…@example.com".into(),
+            ..config(&dir)
+        });
+        own_devices::choose(dir.path(), true).unwrap();
+        // What is refused changes nothing.
+        let (words, why) = connector.join("bad").await.unwrap_err();
+        assert!(words.contains("not valid") && why.is_none(), "{words}");
+        let read = || DaemonConfig::read(dir.path()).unwrap();
+        assert_eq!(read().provider_id, "of-before");
+        assert!(own_devices::chosen(dir.path()));
+        let token = format!("good.{}", URL_SAFE_NO_PAD.encode("ne…@example.com"));
+        connector.join(&token).await.unwrap();
+        assert_eq!(read().account, "ne…@example.com");
+        // The one before has said yes to that, for devices of his own.
+        assert!(!own_devices::chosen(dir.path()));
+        // A yes of the new one stays when he signs in once more.
+        own_devices::choose(dir.path(), true).unwrap();
+        connector.join(&token).await.unwrap();
+        assert!(own_devices::chosen(dir.path()));
+        tokio::time::sleep(LAST_WORDS * 2).await;
+        assert!(renewal.is_due(), "it starts again as this machine");
     }
 
     #[test]

@@ -225,8 +225,18 @@ func TestAMonthOfAnotherDevice(t *testing.T) {
 			t.Fatalf("%d: the code is gone", status)
 		}
 	}
+	// Too many others from this network have begun just now. That is not its fault.
 	w.ours.mu.Lock()
-	w.status = 0
+	w.status, w.says = 503, `{"code":"too_many_new","message":"x"}`
+	w.ours.mu.Unlock()
+	if _, err := w.client.Month(t.Context(), codeTwo); !errors.Is(err, ManyNew) {
+		t.Error(err)
+	}
+	if code, _ := w.kept(t); code != codeOne {
+		t.Fatal("many are new: the code is gone")
+	}
+	w.ours.mu.Lock()
+	w.status, w.says = 0, ""
 	w.ours.mu.Unlock()
 	// The service starts again, as after an update.
 	w.end()

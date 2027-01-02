@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 
 import { NO_VALUE_TODAY } from "@/content/owner-yes";
-import { MAC_USES_MONTH, VPN, VPN_MONTH } from "@/content/products";
+import { VPN, VPN_PRICE } from "@/content/products";
 import { ButtonLink, Device, Row, Rows, type Os } from "@/design";
 import { ask } from "@/lib/door";
 import { androidVpnDownloadUrl, apiUrl, homesArePlaces, linuxVpnHasSign, macVpnDownloadUrl, vpnContainerFolderUrl, windowsVpnDownloadUrl } from "@/lib/hosts";
@@ -173,17 +173,13 @@ export default async function VpnPage({ searchParams }: { searchParams: Promise<
           <h2 className="h1">Good to know.</h2>
           <Rows>
             <Row
-              title={`${VPN.freeGB} GB a month are free`}
-              more="On each of your devices. When far too many new ones come from one network, we can hold new free shares back there for a time. Your device goes on if it had one before, and with a paid month or an account the VPN works there too."
+              title={VPN_PRICE}
+              more={`You sign in on your Mac, and get ${VPN.start} GRID once. They are yours for everything in ioGrid, and you may have as many devices as you like. ${NO_VALUE_TODAY}`}
             />
             <Row
-              title="One paid month counts for five devices"
-              more={`${VPN_MONTH} from your balance, and it does not renew itself. You buy it here or in the iPhone app, and use it on ${all(["the iPhone", mac && MAC_USES_MONTH && "the Mac", windows && "Windows", android && "Android", "Linux"])} with one code. ${mac && !MAC_USES_MONTH ? "A Mac cannot use it yet. " : ""}${NO_VALUE_TODAY}`}
-            >
-              <ButtonLink plain look="line" small href="/balance/vpn">
-                Buy a month
-              </ButtonLink>
-            </Row>
+              title={`Without a sign-in: ${VPN.freeGB} GB a month`}
+              more="On every other device, until it has the sign-in too. When far too many new ones come from one network, we can hold these back there for a time. Your device goes on if it had them before."
+            />
             <Row title="In a hotel with a login page" more="Sign in there first, then switch the VPN on." />
           </Rows>
         </div>
