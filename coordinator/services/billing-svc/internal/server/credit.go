@@ -258,7 +258,7 @@ func (d *CreditDeps) answer(w http.ResponseWriter, r *http.Request, body any, er
 		writeJSON(w, http.StatusOK, body)
 	case errors.As(err, &no):
 		out := refusalJSON{Code: no.Code, Message: no.Message, Reason: no.Reason, Needed: no.Needed}
-		if no.Code == ledger.InsufficientCredit {
+		if no.Code == ledger.InsufficientCredit || no.Available > 0 {
 			out.Available = &no.Available
 		}
 		if no.Code == ledger.TryAgainLater {

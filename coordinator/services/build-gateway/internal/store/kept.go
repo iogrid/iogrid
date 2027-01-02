@@ -52,6 +52,8 @@ var Kept = []kept.Table{
 		Instead: kept.OnlyTheirs("user_id")},
 	{Name: "program_runs", What: "Where and when they ran, and what ran on your own computers", Whose: `x.program_id IN (` + programs + `) OR x.owner_id` + byThem,
 		Without: "provider_id workload_id owner_id program_id reason refused", Newest: "created_at"},
+	{Name: "build_gateway_direct_passes", What: "The ways that your programs had straight to a computer, and how much was used there", Whose: inTheirs + ` OR x.ordered_by` + byThem,
+		Without: "run_id provider_id owner_id signs", Newest: "issued_at", Instead: kept.OnlyTheirs("ordered_by")},
 	{Name: "vpn_devices", What: "Your devices that go out through a computer of your own", Whose: `x.owner_id` + byThem, Without: "pass_hash"},
 	{Name: "vpn_amounts", What: "How much went through on a day", Whose: `x.owner_id` + byThem},
 }

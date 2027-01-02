@@ -100,6 +100,27 @@ A model without a copy answers `503 model_not_ready`; when all copies are busy i
 
 **When a computer has no calls**, although it is switched on: `providers-svc ai` says that the yes of its owner to the terms is missing, or that a model breaks there again and again and rests, up to a day. That the Mac runs on its battery, or needs its memory for itself, stands only in `iogridd status` there.
 
+## Straight to the computer
+
+A customer's program can ask for a pass and then go to the computer itself ([ADR 0038](../adr/0038-every-service-goes-directly.md), [the contract](../contracts/direct-v1.md)).
+`PROGRAM_GATEWAY_DIRECT` is off, and stays so until vpn-svc and the computers know passes, and the billing-svc runs that came with this: an older one
+refuses the question for a pass, and nobody gets one. Then, in this order:
+
+1. The key that signs the passes, made where nobody sees it. It needs no copy: when it is lost, a new one costs nobody more than 10 minutes.
+
+   ```bash
+   (umask 077; openssl genpkey -algorithm ed25519 -out /dev/shm/current.pem)
+   kubectl -n iogrid create secret generic iogrid-direct-keys --from-file=current.pem=/dev/shm/current.pem
+   shred -u /dev/shm/current.pem
+   ```
+
+2. `PROGRAM_GATEWAY_DIRECT=on`. Without the key, or without anything else that it needs, the new pod does not start and says what is missing, and the old one goes on.
+   Proof: `curl -sS https://build.iogrid.org/v1/direct/keys` names one key.
+3. **Another key:** put it into the Secret as `next.pem` beside `current.pem`. A day later, when everybody has it, make it `current.pem`, and the old one `previous.pem` for an hour. No restart.
+
+Off again at any time: no new pass is given out, and the receipts of those from before still count. Each pass is a row of `build_gateway_direct_passes`:
+`signed` is what is paid, `counted` is what the computer says, `closed_at` is when the ledger took it. Kept for 30 days.
+
 ## When the AI misses its goal
 
 `program-gateway` counts how each call ended and how long it took, in sums for each hour and kind of call (table `ai_hours`, kept for 31 days): no customer, no computer, no model, and no word of a question or an answer. The page `How the service does` of the console, below `Network`, shows them against the goals. These stand in one place, `Goals` in `coordinator/services/build-gateway/internal/ai/tally.go`:

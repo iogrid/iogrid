@@ -26,35 +26,37 @@ import (
 //	PROGRAM_GATEWAY_AI_WORKSPACE    ioGrid's own workspace, which the programs with the models belong to
 //	PROGRAM_GATEWAY_AI_MODELS       which model is which program: gpt-oss-20b=<id> piper=<id>
 //	PROGRAM_GATEWAY_AI_ONLY_ON      <workspace>=<computer>,<computer>: the only workspaces that get answers, each from its computers
-func buildAI(ctx context.Context, p parts, lines line.Lines) (func(chi.Router), error) {
+//
+// The door itself is for the passes to a computer (direct.go); nil while it is off.
+func buildAI(ctx context.Context, p parts, lines line.Lines) (func(chi.Router), *ai.Door, error) {
 	switch on, err := isOn("PROGRAM_GATEWAY_AI"); {
 	case err != nil:
-		return nil, err
+		return nil, nil, err
 	case !on:
-		return off("/v1/ai/models", "/v1/ai/chat/completions", "/v1/ai/audio/transcriptions", "/v1/ai/audio/speech"), nil
+		return off("/v1/ai/models", "/v1/ai/chat/completions", "/v1/ai/audio/transcriptions", "/v1/ai/audio/speech"), nil, nil
 	case lines == nil:
-		return nil, errors.New("PROGRAM_GATEWAY_AI needs PROGRAM_GATEWAY_LINE: the models are on people's computers")
+		return nil, nil, errors.New("PROGRAM_GATEWAY_AI needs PROGRAM_GATEWAY_LINE: the models are on people's computers")
 	}
 	token, billing := os.Getenv(svcauth.EnvVar), os.Getenv("BILLING_SVC_URL")
 	customers, err := p.customers("ai")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ledger, err := ai.NewBilling(billing, toBilling(billing))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	workspace := os.Getenv("PROGRAM_GATEWAY_AI_WORKSPACE")
 	if err := credit.Workspace(workspace); err != nil {
-		return nil, fmt.Errorf("PROGRAM_GATEWAY_AI_WORKSPACE: %w", err)
+		return nil, nil, fmt.Errorf("PROGRAM_GATEWAY_AI_WORKSPACE: %w", err)
 	}
 	models, err := ai.Programs(os.Getenv("PROGRAM_GATEWAY_AI_MODELS"))
 	if err != nil {
-		return nil, fmt.Errorf("PROGRAM_GATEWAY_AI_MODELS: %w", err)
+		return nil, nil, fmt.Errorf("PROGRAM_GATEWAY_AI_MODELS: %w", err)
 	}
 	only, err := ai.OnlyOn(os.Getenv("PROGRAM_GATEWAY_AI_ONLY_ON"))
 	if err != nil {
-		return nil, fmt.Errorf("PROGRAM_GATEWAY_AI_ONLY_ON: %w", err)
+		return nil, nil, fmt.Errorf("PROGRAM_GATEWAY_AI_ONLY_ON: %w", err)
 	}
 	if len(only) == 0 {
 		p.logger.ErrorContext(ctx, "nobody gets answers for AI: PROGRAM_GATEWAY_AI_ONLY_ON names no workspace")
@@ -62,10 +64,11 @@ func buildAI(ctx context.Context, p parts, lines line.Lines) (func(chi.Router), 
 	for workspace, computers := range only {
 		p.logger.InfoContext(ctx, "the calls of a workspace go to named computers only", "workspace_id", workspace, "computers", len(computers))
 	}
-	return ai.New(ai.Options{
+	door := ai.New(ai.Options{
 		Logger: p.logger, Customers: customers, Directory: p.tables, Lines: lines, Ledger: ledger,
 		Computer: askForComputers(os.Getenv("PROVIDERS_SVC_URL"), token), Workspace: workspace, Programs: models, OnlyOn: only, Tally: p.tally,
-	}).Mount, nil
+	})
+	return door.Mount, door, nil
 }
 
 // askForComputers asks providers-svc whose computer it is, and whether a customer's words may go there: ioGrid has

@@ -9,10 +9,13 @@ use std::io::BufRead;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::prelude::{Engine as _, BASE64_URL_SAFE_NO_PAD};
 use iogrid_anti_abuse::{InMemoryFilter, RulesetSnapshot};
-use iogrid_home_vpn::{Clock, Config, Dial, ForGuests, Found, Guests, Open, Outside, Pretend};
+use iogrid_home_vpn::{
+    Clock, Config, Customer, Customers, Dial, ForGuests, Found, Guests, Open, Outside, Pretend,
+};
 use iogrid_routing::egress::fake::{self, FakeNetwork};
 use tokio::net::TcpStream;
 
@@ -31,6 +34,11 @@ struct Settings {
     key: Option<u8>,
     #[serde(default)]
     guests: usize,
+    /// It works for customers.
+    #[serde(default)]
+    customers: bool,
+    /// Seconds that it goes on without our server.
+    alone: u64,
 }
 
 /// A word on the standard input: for whom the home is open from now on.
@@ -40,6 +48,8 @@ struct Word {
     guests: usize,
     /// Bytes a second.
     rate: u64,
+    #[serde(default)]
+    customers: bool,
 }
 
 impl From<Word> for Open {
@@ -52,6 +62,7 @@ impl From<Word> for Open {
             own: word.own,
             guests: (word.guests > 0).then_some(guests),
             waits: None,
+            customers: word.customers,
         }
     }
 }
@@ -120,6 +131,64 @@ impl Outside for InTheTests {
     }
 }
 
+/// Doors whose pass is for this computer and still good. Who has signed it is not looked at here: that is the real desk's
+/// to do, and our server has looked before.
+struct Doors {
+    own_key: [u8; 32],
+    desk: Arc<dyn Outside>,
+}
+
+struct Door {
+    desk: Arc<dyn Outside>,
+    own: bool,
+    until: u64,
+}
+
+fn seconds() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.expect("it is after 1970").as_secs()
+}
+
+impl Customers for Doors {
+    fn admit(&self, pass: &str, from: &[u8; 32]) -> Option<Arc<dyn Customer>> {
+        #[derive(serde::Deserialize)]
+        struct Pass {
+            from: String,
+            to: String,
+            exp: u64,
+            #[serde(default)]
+            own: bool,
+        }
+        let body = BASE64_URL_SAFE_NO_PAD
+            .decode(pass.split('.').nth(1)?)
+            .ok()?;
+        let pass: Pass = serde_json::from_slice(&body).ok()?;
+        let is = |key: &[u8; 32], text: &str| BASE64_URL_SAFE_NO_PAD.encode(key) == text;
+        if !is(from, &pass.from) || !is(&self.own_key, &pass.to) || pass.exp <= seconds() {
+            return None;
+        }
+        Some(Arc::new(Door {
+            desk: self.desk.clone(),
+            own: pass.own,
+            until: pass.exp,
+        }))
+    }
+}
+
+impl Customer for Door {
+    fn outside(&self) -> Arc<dyn Outside> {
+        self.desk.clone()
+    }
+
+    fn goes_on(&self) -> bool {
+        seconds() < self.until
+    }
+
+    fn is_own(&self) -> bool {
+        self.own
+    }
+}
+
 fn for_guests(internet: SocketAddr) -> InTheTests {
     let mut network = FakeNetwork::default();
     let there = |last| IpAddr::from(Ipv4Addr::new(93, 184, 216, last));
@@ -171,6 +240,7 @@ async fn main() {
         own: true,
         guests: s.guests,
         rate: 10_000_000,
+        customers: s.customers,
     };
     let guests = for_guests(s.internet);
     let guard = guests.0.guard.clone();
@@ -184,19 +254,28 @@ async fn main() {
             true
         }
     };
+    let key = [s.key.unwrap_or(7); 32];
+    let own_key = boringtun::x25519::StaticSecret::from(key);
+    let doors = Doors {
+        own_key: boringtun::x25519::PublicKey::from(&own_key).to_bytes(),
+        // It lets everybody everywhere: that they come to the desk and no further is not its work.
+        desk: Arc::new(MadeUp(s.internet)),
+    };
     let config = Config {
         server: s.server,
         credential: Arc::new(move || Some(credential.clone())),
-        key: [s.key.unwrap_or(7); 32],
+        key,
         version: "0.0.0".into(),
         state: s.state,
         outside: Arc::new(MadeUp(s.internet)),
         outside_for_guests: Arc::new(move |_| Arc::new(guests.clone())),
+        customers: Some(Arc::new(doors)),
         stop: Arc::new(no),
         clock: Clock::default(),
         pretend: (!s.through.is_empty()).then_some(Pretend {
             through: s.through,
             addresses,
+            alone: Duration::from_secs(s.alone),
         }),
     };
     let status = iogrid_home_vpn::start(config, open, || async {});

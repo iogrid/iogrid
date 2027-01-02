@@ -12,14 +12,19 @@
 //! is the exit. They reach less, and only so much (`guests.rs`), and less than that while the home needs its line
 //! (`gives_way.rs`).
 //!
+//! Where the computer works for others, their doors come in the same way as well, and reach one desk in this program and
+//! nothing else (`customers.rs`).
+//!
 //! - `engine.rs`: the loop that brings all of it together
 //! - `paths.rs`: which way the packets go; `seal.rs`: what the two ends say about that
 //! - `server.rs`: the line to our server; `stun.rs`, `socket.rs`: the direct way
 //! - `packet.rs`, `stack.rs`, `tcp.rs`, `bbr.rs`, `buffer.rs`: the inside of the tunnel
 
 mod bbr;
+mod budget;
 mod buffer;
 mod clock;
+mod customers;
 mod engine;
 mod gives_way;
 mod guests;
@@ -44,6 +49,7 @@ use iogrid_routing::beside_vpn;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+pub use customers::{Customer, Customers, DESK};
 pub use guests::{for_guests, ForGuests};
 pub use outside::{Dial, Found, Outside};
 use socket::{Sender, Socket};
@@ -86,6 +92,8 @@ pub struct Config {
     pub outside: Arc<dyn Outside>,
     /// The same for the guest with this id.
     pub outside_for_guests: ForEach,
+    /// Who knows the customers of the work that this computer does; None: it does none.
+    pub customers: Option<Arc<dyn Customers>>,
     /// The owner has said no to guests on our website. It writes that down here, and says whether it is written.
     pub stop: Arc<dyn Fn() -> bool + Send + Sync>,
     pub clock: Clock,
@@ -95,7 +103,15 @@ pub struct Config {
 
 pub type ForEach = Arc<dyn Fn(&str) -> Arc<dyn Outside> + Send + Sync>;
 
-type Takes = (usize, bool, Option<&'static str>);
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Takes {
+    /// So many guests.
+    guests: usize,
+    only_guests: bool,
+    /// Why none come, although the owner has said yes.
+    waits: Option<&'static str>,
+    customers: bool,
+}
 
 /// For whom the home is open.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -106,6 +122,8 @@ pub struct Open {
     /// The owner has said yes to guests, and none may come now: why, in one word for our server. The line stays, so
     /// that the owner sees it on our website and can say no there.
     pub waits: Option<&'static str>,
+    /// The doors of customers, whom [`Config::customers`] knows.
+    pub customers: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,12 +142,17 @@ impl Open {
 
     /// Whether anybody may come.
     fn lets_in(&self) -> bool {
-        self.own || self.guests.is_some()
+        self.own || self.guests.is_some() || self.customers
     }
 
-    /// What our server hears: how many guests, whether only they, and why none although the owner has said yes.
+    /// What our server hears.
     fn takes(&self) -> Takes {
-        (self.guests.map_or(0, |g| g.most), !self.own, self.waits)
+        Takes {
+            guests: self.guests.map_or(0, |g| g.most),
+            only_guests: !self.own,
+            waits: self.waits,
+            customers: self.customers,
+        }
     }
 }
 
@@ -141,6 +164,8 @@ pub struct Pretend {
     pub through: Vec<SocketAddr>,
     /// The addresses that this computer seems to have; the first one of each kind is the one that packets leave from.
     pub addresses: watch::Receiver<Vec<IpAddr>>,
+    /// How long the home goes on without our server, so that a test need not wait for 15 minutes.
+    pub alone: Duration,
 }
 
 /// Networks inside one computer, of containers and of virtual machines, and other tunnels: nobody outside reaches it
@@ -176,6 +201,15 @@ impl Config {
         // Many homes have IPv6, and with it there is mostly no router that hides anything.
         all.extend(Socket::open(true, port));
         Ok(all)
+    }
+
+    /// Without our server the direct way goes on for so long; then a device that has been removed is out as well.
+    fn alone(&self) -> Duration {
+        #[cfg(feature = "pretend")]
+        if let Some(pretend) = &self.pretend {
+            return pretend.alone;
+        }
+        Duration::from_secs(15 * 60)
     }
 
     /// One more, for behind a router that gives each other end a new port.
@@ -278,6 +312,8 @@ pub struct Status {
     pub devices: Vec<DeviceStatus>,
     /// Nobody is shown these: how many they are is all that the owner learns. Our server counts by them.
     pub guests: Vec<GuestStatus>,
+    /// The doors of customers, each with a name that this computer has made of its key.
+    pub customers: Vec<GuestStatus>,
     /// All bytes of guests in both directions since the program started.
     pub guest_bytes: u64,
     pub brings: Brings,
@@ -312,7 +348,7 @@ pub struct GuestStatus {
 pub struct DeviceStatus {
     pub id: String,
     pub name: String,
-    /// Straight to the device, or through our server; None while it is not there.
+    /// Whether a direct way to the device is open; None while it is not there.
     pub direct: Option<bool>,
     pub rtt_us: Option<u64>,
     /// All bytes in both directions since the program started.

@@ -122,6 +122,8 @@ connections:
   - {from: vpn-svc, to: providers-svc, port: 8080, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go"}
   - {from: vpn-svc, to: billing-svc, port: 8080, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go"}
   - {from: vpn-svc, to: nats, port: 4222, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go"}
+  # The keys that sign the passes with which a customer's program goes straight to a computer.
+  - {from: vpn-svc, to: program-gateway, port: 8080, at: "coordinator/services/vpn-svc/cmd/vpn-svc/direct.go"}
   # The hosts that nobody reaches through somebody's home.
   - {from: vpn-svc, to: antiabuse-svc, port: 8080, at: "coordinator/services/vpn-svc/cmd/vpn-svc/main.go"}
 
@@ -153,6 +155,8 @@ connections:
   - {from: program-gateway, to: iogrid-pg, port: 5432, at: "coordinator/services/build-gateway/cmd/program-gateway/main.go"}
   # What a call for AI costs, before it goes to a computer.
   - {from: program-gateway, to: billing-svc, port: 8080, token: shown, at: "coordinator/services/build-gateway/cmd/program-gateway/ai.go"}
+  # Which computers can be reached directly, before a customer's program gets a pass to one.
+  - {from: program-gateway, to: vpn-svc, port: 8080, at: "coordinator/services/build-gateway/internal/direct/ways.go"}
 
   - {from: demo-gateway, to: build-gateway, port: 8080, at: "coordinator/services/demo-gateway/internal/control/control.go"}
   # The pod that got a socket passes it on to the one that holds the demo.

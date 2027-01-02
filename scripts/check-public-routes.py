@@ -151,7 +151,9 @@ PUBLISHED = {
         "/v1/sign-in-help/find", # of one that has none: for a Mac it needs a ticket
         # with a customer's key (ADR 0014)
         "/v1/programs/{id}/http", "/v1/programs/{id}/http/{...}",
-        "/v1/ai/models", "/v1/ai/chat/completions", "/v1/ai/audio/transcriptions", "/v1/ai/audio/speech"],
+        "/v1/ai/models", "/v1/ai/chat/completions", "/v1/ai/audio/transcriptions", "/v1/ai/audio/speech",
+        # a pass straight to a computer for a customer's key, and its receipts from the computer (ADR 0038)
+        "/v1/direct/start", "/v1/direct/keys", "/v1/direct/passes", "/v1/direct/receipts"],
 }
 
 # Only HTTPRoutes have this host. Its paths are those that the service sees.
@@ -357,9 +359,9 @@ def too_open(rule, service):
 
 
 def of_a_customer(rule):
-    """What a Traefik rule lets through of what is a customer's own: to his program, to his Mac, about his month of the VPN and the end of his number. An example of each for each host."""
+    """What a Traefik rule lets through of what is a customer's own: to his program, to his Mac, about his month of the VPN, the end of his number and his way home. An example of each for each host."""
     named = {h.lower() for name, given in read(rule)[0] if name == "Host" for h in given}
-    for theirs in ("^/v1/programs/[^/]+/http", "^/v1/sign-in-help/", "^/v1/vpn/months", "^/v1/vpn/customers/[^/]+/plan", "^/v1/vpn/forget"):
+    for theirs in ("^/v1/programs/[^/]+/http", "^/v1/sign-in-help/", "^/v1/vpn/months", "^/v1/vpn/customers/[^/]+/plan", "^/v1/vpn/forget", "^/v1/vpn/way", "^/v1/vpn/devices"):
         for h in sorted(named | {"any.other.host"}):
             if path := beyond(lambda takes: takes(theirs) and matches(rule, h, takes), [*paths_in(rule), theirs], []):
                 yield h + path

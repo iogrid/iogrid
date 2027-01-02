@@ -218,12 +218,17 @@ spec:
     services:
     - name: vpn-svc
       port: 8080
-  # The direct way of the VPN (ADR 0024): a device joins with a code, and each end keeps one WebSocket open. No
-  # web page calls them, so no CORS. Both are 404 while VPN_DIRECT is off.
+  # The direct way of the VPN (ADR 0024) and of a customer's program (ADR 0038): a device joins with a code, and each
+  # end keeps one WebSocket open. No web page calls them, so no CORS. Both are 404 while VPN_DIRECT is off; the WebSocket
+  # is there for customers' programs and computers once VPN_WAY_PASS_KEYS is set. Nothing is written down: a line here would say
+  # from where somebody uses their home, and when.
   - kind: Rule
     match: Host(`api.iogrid.org`) && (Path(`/v1/vpn/way`) || Path(`/v1/vpn/devices`))
     middlewares:
     - name: from-outside
+    observability:
+      accessLogs: false
+      tracing: false
     priority: 110
     services:
     - name: vpn-svc
@@ -518,6 +523,16 @@ spec:
     observability:
       accessLogs: false
       tracing: false
+    priority: 100
+    services:
+    - name: program-gateway
+      port: 8080
+  # The passes straight to a computer (docs/contracts/direct-v1.md). No path says anything of a customer. The pass is in
+  # the answer, and the receipts are in the body.
+  - kind: Rule
+    match: Host(`build.iogrid.org`) && PathRegexp(`^/v1/direct/(start|keys|passes|receipts)$`)
+    middlewares:
+    - name: from-outside
     priority: 100
     services:
     - name: program-gateway

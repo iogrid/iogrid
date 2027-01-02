@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/builds"
 	"github.com/iogrid/iogrid/coordinator/shared/kept"
@@ -71,6 +72,37 @@ func TestClose_WhileOrdersArrive(t *testing.T) {
 	}
 	if err := order(name, 41); !errors.Is(err, builds.ErrWorkspaceClosed) {
 		t.Errorf("an order afterwards: %v", err)
+	}
+	// A key that is a setting may write the same workspace in capitals.
+	capitals := strings.ToUpper(name)
+	if err := order(capitals, 42); !errors.Is(err, builds.ErrWorkspaceClosed) {
+		t.Errorf("an order afterwards, in capitals: %v", err)
+	}
+	if over, err := s.Closed(ctx, capitals); !over || err != nil {
+		t.Errorf("it is closed in capitals: %t, %v", over, err)
+	}
+	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return KeepOpen(ctx, tx, capitals) }); !errors.Is(err, builds.ErrWorkspaceClosed) {
+		t.Errorf("something that begins there in capitals: %v", err)
+	}
+	// What begins there holds the same lock, or Close would not wait for it.
+	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := KeepOpen(ctx, tx, strings.ToUpper(name+"-other")); err != nil {
+			return err
+		}
+		var free bool
+		err := s.pool.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('build-open:' || $1::text, 0))`, name+"-other").Scan(&free)
+		if err == nil && free {
+			t.Error("a workspace is closed beside something that begins there in capitals")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(ctx, strings.ToUpper(name+"-other")); err != nil {
+		t.Fatal(err)
+	}
+	if err := order(name+"-other", 2); !errors.Is(err, builds.ErrWorkspaceClosed) {
+		t.Errorf("an order in a workspace that was closed in capitals: %v", err)
 	}
 }
 

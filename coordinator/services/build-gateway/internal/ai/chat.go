@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/iogrid/iogrid/coordinator/shared/direct"
 )
 
 // question is a body of POST /v1/ai/chat/completions.
@@ -160,7 +162,7 @@ func (d *Door) chat(w http.ResponseWriter, r *http.Request) {
 		q.most = m.UsualOut
 	}
 	a, no := d.ask(r.Context(), call{
-		who: who, model: m, units: ChatUnits(min(q.letters+ofItsForm, m.Context), q.most),
+		who: who, model: m, units: direct.ChatUnits(min(q.letters+ofItsForm, m.Context), q.most),
 		path: "/v1/chat/completions", contentType: "application/json", body: q.forModel(m), within: 5 * time.Minute,
 	})
 	if no != nil {
@@ -177,7 +179,7 @@ func (d *Door) chat(w http.ResponseWriter, r *http.Request) {
 
 // left is what a customer pays who goes away before the end: what was read for him, by a usual length of a
 // token, and the pieces that he got.
-func (q *question) left(pieces int) int { return ChatUnits(q.letters/4, pieces) }
+func (q *question) left(pieces int) int { return direct.ChatUnits(q.letters/4, pieces) }
 
 // whole passes on an answer in one piece, and returns how it ended and what it costs.
 func (q *question) whole(r *http.Request, w writer, a *answer) (string, int) {
@@ -198,7 +200,7 @@ func (q *question) whole(r *http.Request, w writer, a *answer) (string, int) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	_, _ = w.Write(body)
-	return answered, ChatUnits(said.Usage.In, said.Usage.Out)
+	return answered, direct.ChatUnits(said.Usage.In, said.Usage.Out)
 }
 
 // pass passes on a stream, event by event, and returns how it ended and what it costs. The last event of a whole stream is
@@ -228,7 +230,7 @@ func (q *question) pass(r *http.Request, w writer, a *answer) (string, int) {
 			if used == nil {
 				return answered, q.left(got)
 			}
-			return answered, ChatUnits(used.In, used.Out)
+			return answered, direct.ChatUnits(used.In, used.Out)
 		}
 		var piece struct {
 			Choices []json.RawMessage `json:"choices"`

@@ -180,7 +180,7 @@ Rows of the table `price`, so another price is no new version. In nanoGRID:
 - **When other orders of its workspace hold the credit**, a copy that needs it to go on waits for what they give back, with its `reason`, and asks every 30 seconds. It is `stopped` only when also they have none. A new order gets its `402` at once.
 - A program that ends holds the whole of its time at the order, as a build does, and gets back what it did not use.
 - **85 % go to the owner** of the computer, for each slice that is closed. **On your own computer it is free.**
-- **AI:** a key and a run have one open hold while there are calls; each slice of it is charged by its units. It closes after 10 minutes without a call, and after 24 hours. What the ended calls cost is off the customer's balance at once. Our own programs behind the door cost us nothing by the minute; their owners earn from the units.
+- **AI:** a key and a run have one open hold while there are calls; each slice of it is charged by its units. It closes after 10 minutes without a call, and after 24 hours. What the ended calls cost is off the customer's balance at once. Our own programs behind the door cost us nothing by the minute; their owners earn from the units. A call that goes directly is held for 6 hours instead of 30 minutes at most (`hold_minutes`), and only while so much stays free beside it (`leave_units`): [`direct-v1`](direct-v1.md) section 6.
 - A hold says what it is for (`kind`). Open programs and AI do not count as open builds, and builds do not count as open programs.
 
 ## 8. The place, on the computer

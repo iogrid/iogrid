@@ -70,6 +70,8 @@ The same four requests below `/internal/v1/workspaces/{workspace}/builds/{id}/in
 So are `/internal/v1/workspaces/{workspace}/apple-key` and `…/builds/{id}/testflight`, the same as above for people; `…/builds/{id}` and `…/builds/{id}/shown/{name}`, one build with its film and pictures;
 `GET /internal/v1/workspaces/{workspace}/builds`, the newest builds without anything of their orders that could hold a secret, and
 `/internal/v1/workspaces/{workspace}/links`, the links that show an app to others (`internal/phones/links.go`).
+`/v1/direct/start`, `…/keys`, `…/passes` and `…/receipts` of `program-gateway` are the passes with which a customer's program goes straight
+to a computer, and the receipts of it ([the contract](../../../docs/contracts/direct-v1.md), `internal/direct`; settings in `cmd/program-gateway/direct.go`).
 `GET /internal/v1/ai/health` of `program-gateway`, with the same token, says how many AI calls got their answer and how fast, for each hour and day (`internal/ai/tally.go`).
 `DELETE /internal/v1/workspaces/{workspace}` closes a workspace for good, with all that lies in it, and `DELETE /internal/v1/people/{person}` ends
 what somebody whose account goes has begun in the workspaces of others ([ADR 0016](../../../docs/adr/0016-a-team-and-leaving.md), `internal/server/close_workspace.go`).

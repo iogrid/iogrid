@@ -53,6 +53,10 @@ impl ForGuests {
 impl Outside for ForGuests {
     fn connect(&self, to: SocketAddrV4) -> Dial<'_> {
         Box::pin(async move {
+            // This end answers questions for names, and those never need TCP.
+            if *to.ip() == HOME {
+                return Err(io::ErrorKind::ConnectionRefused.into());
+            }
             if self.lists_have(to.ip().to_string(), Some(to.port())).await {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
@@ -134,7 +138,7 @@ impl Bucket {
     }
 
     /// When there is something again.
-    fn when(&self) -> Time {
+    pub fn when(&self) -> Time {
         self.at + ((1.0 - self.left).max(0.0) / self.a_second * S).ceil() as Time
     }
 }
@@ -423,6 +427,11 @@ mod tests {
                 "{to:?}"
             );
         }
+        let home_itself = home.connect(SocketAddrV4::new(HOME, 80)).await;
+        assert_eq!(
+            home_itself.unwrap_err().kind(),
+            io::ErrorKind::ConnectionRefused
+        );
         *network.lookups.lock().unwrap() = 0;
         for name in [
             "phish.example",

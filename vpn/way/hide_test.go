@@ -53,7 +53,7 @@ func TestALineThatHangsIsLeftSoon(t *testing.T) {
 	}))
 	defer srv.Close()
 	up := make(chan struct{}, 10)
-	l := newLine(srv.URL, "x", "h", true, ourClient(nil), events{up: func() { up <- struct{}{} }, down: func(error) {}})
+	l := newLine(srv.URL, func() string { return "x" }, "h", true, ourClient(nil), events{up: func() { up <- struct{}{} }, down: func(error) {}})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go func() { _ = l.keep(ctx) }()

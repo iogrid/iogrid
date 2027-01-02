@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -27,9 +28,16 @@ const (
 const (
 	aiSlice = 10 * time.Minute // so often its owner earns what was used, and so long it stays open without a call
 	aiHold  = 24 * time.Hour   // the oldest hold that takes another call
-	// aiLost is far more than any call takes: whoever made an older one is gone and will not end it. It is free.
+	// aiLost is far more than any call takes that does not say more itself: whoever made an older one is gone and will not
+	// end it. It is free.
 	aiLost = 30 * time.Minute
 	aiKeep = 30 * 24 * time.Hour // the calls of a closed hold
+)
+
+// What a caller may ask for instead of aiLost.
+const (
+	LeastAILost = aiLost
+	MostAILost  = 6 * time.Hour
 )
 
 // UnknownCall is the code of a Refusal.
@@ -45,6 +53,10 @@ type AICall struct {
 	Owner     uuid.UUID  // of that computer
 	OrderedBy *uuid.UUID // nil when nobody knows whose key it is
 	Units     int        // the most that it can use
+	// Leave is how many units more have to be free, for other calls of the caller. They are not held.
+	Leave int
+	// LostAfter is when it is given up if nobody ends it; 0: after aiLost.
+	LostAfter time.Duration
 }
 
 // BeginAI holds the units of a call. On the caller's own computer it is free: then nothing is written, and
@@ -53,12 +65,13 @@ func (l *Ledger) BeginAI(ctx context.Context, c AICall) (free bool, err error) {
 	if c.OrderedBy != nil && *c.OrderedBy == c.Owner {
 		return true, nil
 	}
+	c.LostAfter = cmp.Or(c.LostAfter, aiLost)
 	return false, l.locked(ctx, c.Workspace, func(tx pgx.Tx, a account) (*Refusal, error) {
 		var same bool
 		err := tx.QueryRow(ctx, `
-			SELECT h.workspace_id = $2 AND h.api_key = $3 AND h.run_id = $4 AND c.held = $5
+			SELECT h.workspace_id = $2 AND h.api_key = $3 AND h.run_id = $4 AND c.held = $5 AND c.lost_after = $6::interval
 			  FROM ai_call c JOIN ai_hold h USING (build_id) WHERE c.call_id = $1`,
-			c.ID, c.Workspace, c.APIKey, c.Run, c.Units).Scan(&same)
+			c.ID, c.Workspace, c.APIKey, c.Run, c.Units, c.LostAfter).Scan(&same)
 		switch {
 		case err == nil && !same:
 			return &Refusal{Code: OtherContent, Message: "this call was begun with other content"}, nil
@@ -94,18 +107,20 @@ func (l *Ledger) BeginAI(ctx context.Context, c AICall) (free bool, err error) {
 			return &Refusal{Code: DailyLimitReached, Needed: l.limits.AIPerDay,
 				Message: "the calls for AI of this workspace may cost " + GridText(l.limits.AIPerDay) + " in 24 hours"}, nil
 		}
-		if a.available < needed {
+		if a.available < needed+price*int64(c.Leave) {
 			if a.available+a.reserved < needed {
 				return refuse(InsufficientCredit, needed, a.available), nil
 			}
-			return refuse("credit", needed, a.available), nil
+			no := refuse("credit", needed, a.available)
+			no.Needed, no.Available = needed, a.available // who can do with less asks for that
+			return no, nil
 		}
 		if h == nil {
 			if h, err = newAI(ctx, tx, c, price); err != nil {
 				return nil, err
 			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO ai_call (call_id, build_id, held) VALUES ($1, $2, $3)`, c.ID, h.BuildID, c.Units); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO ai_call (call_id, build_id, held, lost_after) VALUES ($1, $2, $3, $4)`, c.ID, h.BuildID, c.Units, c.LostAfter); err != nil {
 			return nil, err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE ai_hold SET last_call_at = clock_timestamp() WHERE build_id = $1`, h.BuildID); err != nil {
@@ -259,13 +274,16 @@ func (l *Ledger) WatchAI(ctx context.Context, log *slog.Logger) {
 }
 
 // closeAI ends the calls that were lost, then closes the holds without an open call that had none for a
-// while or are old, and forgets the calls of those that were closed long ago.
+// while or are old, and forgets the calls of those that were closed long ago. A hold that only waits for its open calls is
+// left out: many of them would take the places of those that can be closed.
 func (l *Ledger) closeAI(ctx context.Context) error {
 	rows, err := l.pool.Query(ctx, `
 		SELECT a.build_id, a.workspace_id FROM ai_hold a JOIN credit_hold h USING (build_id)
-		 WHERE h.closed_at IS NULL AND (a.last_call_at < clock_timestamp() - $1::interval OR h.created_at < clock_timestamp() - $2::interval
-		       OR EXISTS (SELECT FROM ai_call c WHERE c.build_id = a.build_id AND c.used IS NULL AND c.began_at < clock_timestamp() - $3::interval))
-		 ORDER BY a.last_call_at LIMIT 500`, aiSlice, aiHold, aiLost)
+		 WHERE h.closed_at IS NULL AND (
+		       EXISTS (SELECT FROM ai_call c WHERE c.build_id = a.build_id AND c.used IS NULL AND c.began_at + c.lost_after < clock_timestamp())
+		       OR (a.last_call_at < clock_timestamp() - $1::interval OR h.created_at < clock_timestamp() - $2::interval)
+		          AND NOT EXISTS (SELECT FROM ai_call c WHERE c.build_id = a.build_id AND c.used IS NULL))
+		 ORDER BY a.last_call_at LIMIT 500`, aiSlice, aiHold)
 	if err != nil {
 		return err
 	}
@@ -290,8 +308,8 @@ func (l *Ledger) closeAI(ctx context.Context) error {
 
 func (l *Ledger) closeIdleAI(ctx context.Context, tx pgx.Tx, build string) error {
 	if _, err := tx.Exec(ctx, `
-		UPDATE ai_call SET used = 0 WHERE build_id = $1 AND used IS NULL AND began_at < clock_timestamp() - $2::interval`,
-		build, aiLost); err != nil {
+		UPDATE ai_call SET used = 0 WHERE build_id = $1 AND used IS NULL AND began_at + lost_after < clock_timestamp()`,
+		build); err != nil {
 		return err
 	}
 	if h, err := find(ctx, tx, build); err != nil || h.ClosedAt != nil {

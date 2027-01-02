@@ -169,3 +169,42 @@ func TestTheEndOfADevice(t *testing.T) {
 		})
 	}
 }
+
+// homeAlone is how long the home of these tests goes on without our server; everybody else's does for 15 minutes.
+const homeAlone = 10 * time.Second
+
+// Our server is away for good, and a phone that was taken out meanwhile hears nothing of it: the home ends it by itself.
+func TestOurServerIsAwayForGood(t *testing.T) {
+	_, s, p := pair(t, 50, 0, 0, 0)
+	d := s.device(p.phone)
+	s.until(5*time.Second, "a direct way", func() bool { return d.Status().Direct && s.isDirect() })
+	c := s.ask(d, "echo")
+	defer func() { _ = c.Close() }()
+	answers := func() bool {
+		_, _ = c.Write([]byte("x"))
+		_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+		_, err := c.Read(make([]byte, 10))
+		return err == nil
+	}
+	s.toDevice.away(true)
+	s.toHome.away(true)
+	began, last := time.Now(), time.Time{}
+	s.call("DELETE", "/internal/v1/vpn/accounts/ann", nil)
+	for answers() {
+		last = time.Now()
+		if last.Sub(began) > homeAlone+time.Minute {
+			t.Fatal("it still goes through the home")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	// The direct way does not need us all the time.
+	if last.Sub(began) < homeAlone-time.Second {
+		t.Fatal("it was over after", last.Sub(began))
+	}
+	for range 5 {
+		if answers() {
+			t.Fatal("it goes through the home again")
+		}
+	}
+	t.Logf("over after %v", round(last.Sub(began)))
+}

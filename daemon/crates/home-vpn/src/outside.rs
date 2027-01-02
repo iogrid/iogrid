@@ -52,10 +52,14 @@ pub trait Outside: Send + Sync {
     }
 }
 
-/// The one guard of this computer, with the owner's yes to their own devices. The way through our server asks it the same.
+/// The one guard of this computer, with the owner's yes to their own devices.
 impl Outside for EgressGuard {
     fn connect(&self, to: SocketAddrV4) -> Dial<'_> {
         Box::pin(async move {
+            // This end answers questions for names, and those never need TCP.
+            if *to.ip() == HOME {
+                return Err(io::ErrorKind::ConnectionRefused.into());
+            }
             self.connect_own_device(&to.to_string(), true)
                 .await
                 .map_err(io::Error::other)
@@ -136,28 +140,24 @@ const DIAL: Duration = Duration::from_secs(20);
 /// A connection of the device, from its first packet to its end.
 pub async fn flow(s: Shared, id: FlowId, to: SocketAddrV4) {
     let mut taken = None;
-    // This end answers questions for names, and those never need TCP.
-    let stream = if *to.ip() == HOME {
-        Ok(Err(io::ErrorKind::ConnectionRefused.into()))
-    } else {
-        if let Some(limits) = &s.limits {
-            taken = limits.socket(Some(*to.ip()));
-            if taken.is_none() || !limits.somebody_new(s.clock.now()) {
-                // The guest's system asks again in a second.
-                return s.stack.borrow_mut().forget(id);
-            }
+    // This end itself is nobody whom a guest has tried.
+    let limits = s.limits.as_ref().filter(|_| *to.ip() != HOME);
+    if let Some(limits) = limits {
+        taken = limits.socket(Some(*to.ip()));
+        if taken.is_none() || !limits.somebody_new(s.clock.now()) {
+            // The guest's system asks again in a second.
+            return s.stack.borrow_mut().forget(id);
         }
-        let stream = tokio::time::timeout(DIAL, s.outside.connect(to)).await;
-        let silent = match &stream {
-            Ok(Ok(_)) => false,
-            Ok(Err(why)) => why.kind() != io::ErrorKind::PermissionDenied,
-            Err(_) => true,
-        };
-        if let Some(limits) = s.limits.as_ref().filter(|_| !silent) {
-            limits.answered();
-        }
-        stream
+    }
+    let stream = tokio::time::timeout(DIAL, s.outside.connect(to)).await;
+    let silent = match &stream {
+        Ok(Ok(_)) => false,
+        Ok(Err(why)) => why.kind() != io::ErrorKind::PermissionDenied,
+        Err(_) => true,
     };
+    if let Some(limits) = limits.filter(|_| !silent) {
+        limits.answered();
+    }
     let stream = match stream {
         Ok(Ok(stream)) if s.stack.borrow_mut().accept(id, s.clock.now()) => stream,
         _ => {
@@ -719,6 +719,9 @@ mod tests {
             guard.let_own_devices(own);
             let why = Outside::connect(&guard, to).await.unwrap_err().to_string();
             assert_eq!(why.contains("not_for_own_devices"), !own, "{why}");
+            // The desk in here is for customers alone.
+            let desk = Outside::connect(&guard, crate::DESK).await.unwrap_err();
+            assert_eq!(desk.kind(), io::ErrorKind::ConnectionRefused);
         }
     }
 

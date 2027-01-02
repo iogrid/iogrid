@@ -314,9 +314,22 @@ func (d *Door) reach(ctx context.Context, c call) (*answer, *failure) {
 }
 
 func (d *Door) pick(ctx context.Context, c call, tried map[string]bool) (programs.Run, string, *failure) {
+	runs, owners, no := d.fit(ctx, c, tried)
+	if no != nil {
+		return programs.Run{}, "", no
+	}
+	best, ok := d.sit(c.who.WorkspaceID, c.model.AtOnce, runs)
+	if !ok {
+		return best, "", full
+	}
+	return best, owners[best.ID], nil
+}
+
+// fit returns the copies that a call may go to, with the owner of the computer of each, in no order.
+func (d *Door) fit(ctx context.Context, c call, tried map[string]bool) ([]programs.Run, map[string]string, *failure) {
 	m := c.model
 	if no := d.nobodyFor(ctx, c.who); no != nil {
-		return programs.Run{}, "", no
+		return nil, nil, no
 	}
 	runs := d.readyRuns(ctx, c.who.WorkspaceID, m)
 	var left []string
@@ -348,16 +361,11 @@ func (d *Door) pick(ctx context.Context, c call, tried map[string]bool) (program
 	}
 	if len(owners) == 0 {
 		if longest > 0 {
-			return programs.Run{}, "", tooLong(longest)
+			return nil, nil, tooLong(longest)
 		}
-		return programs.Run{}, "", nobody
+		return nil, nil, nobody
 	}
-	runs = slices.DeleteFunc(runs, func(r programs.Run) bool { return owners[r.ID] == "" })
-	best, ok := d.sit(c.who.WorkspaceID, m.AtOnce, runs)
-	if !ok {
-		return best, "", full
-	}
-	return best, owners[best.ID], nil
+	return slices.DeleteFunc(runs, func(r programs.Run) bool { return owners[r.ID] == "" }), owners, nil
 }
 
 // says keeps what a computer says about the longest sound that it takes, and returns it. A computer that takes

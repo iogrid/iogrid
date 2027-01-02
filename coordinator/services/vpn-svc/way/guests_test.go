@@ -430,23 +430,41 @@ func TestAHomeGetsNoMoreGuestsThanItTakes(t *testing.T) {
 	}
 }
 
-func TestAHomeThatIsReachedOnlyThroughUsComesLast(t *testing.T) {
+func TestAHomeToWhichFewFindAWayComesLast(t *testing.T) {
 	w, guests := guestWorld(t, nil)
 	w.shares("pc-1", "ann", 9, 50).next("welcome")
 	w.shares("pc-2", "bob", 8, 50).next("welcome")
 	w.hub.mu.Lock()
-	w.hub.homes["pc-1"].byUs = true
+	w.hub.homes["pc-1"].isFar = true
 	w.hub.mu.Unlock()
 	for range 20 {
 		if _, _, at := w.guest(guests, 1); at.Computer != "pc-2" {
-			t.Fatal("somebody is brought to the one that is reached only through us")
+			t.Fatal("somebody is brought to the one that the last ones have not reached")
 		}
+	}
+	// One whose router gives each other end another port comes last as well, and one without UDP never has a place.
+	w.hub.mu.Lock()
+	w.hub.homes["pc-1"].isFar = false
+	w.hub.homes["pc-1"].look = look{"hard", false}
+	w.hub.mu.Unlock()
+	for range 20 {
+		if _, _, at := w.guest(guests, 1); at.Computer != "pc-2" {
+			t.Fatal("somebody is brought to the one that only some reach")
+		}
+	}
+	w.hub.mu.Lock()
+	for _, home := range w.hub.homes {
+		home.look = look{"none", false}
+	}
+	w.hub.mu.Unlock()
+	if at, err := w.hub.Pick(t.Context(), uuid.NewString(), ""); !errors.Is(err, ErrNoHome) || len(w.hub.Countries()) != 0 {
+		t.Errorf("somebody is brought to a home without UDP: %+v %v", at, err)
 	}
 }
 
-// A guest who hides his address never comes straight to the home. That says nothing about it, and what goes through us is
-// counted apart from the rest.
-func TestAGuestWhoHidesSaysNothingAboutTheHome(t *testing.T) {
+// Who hides his address goes no direct way, so nobody is brought together. That says nothing about the home. Of all others
+// it is counted what goes through us.
+func TestWhoHidesFindsNoDirectWay(t *testing.T) {
 	w, guests := guestWorld(t, nil)
 	home := w.shares("pc-1", "ann", 9, 5)
 	home.next("welcome")
@@ -470,25 +488,39 @@ func TestAGuestWhoHidesSaysNothingAboutTheHome(t *testing.T) {
 		}
 		return e
 	}
-	byUs := func() bool {
+	isFar := func() bool {
 		time.Sleep(300 * time.Millisecond) // it is looked at ten times a second
 		w.hub.mu.Lock()
 		defer w.hub.mu.Unlock()
-		return w.hub.homes["pc-1"].byUs
+		return w.hub.homes["pc-1"].isFar
 	}
 	_, hidden, _ := w.guest(guests, 1)
-	met(hidden, `{"t":"device","v":1,"hide":true}`)
-	if byUs() {
-		t.Error("the home counts as one that is reached only through us")
+	for who, credential := range map[string]string{"guest": hidden, "own": own} {
+		e := w.end(credential, `{"t":"device","v":1,"hide":true}`)
+		e.say(`{"t":"connect"}`)
+		if no := e.next("no"); no.Why != noDirectWay {
+			t.Errorf("%s: %+v", who, no)
+		}
+		if n := testutil.ToFloat64(w.hub.opens.WithLabelValues(who, noDirectWay)); n != 1 {
+			t.Errorf("%s: %v", who, n)
+		}
+	}
+	w.hub.mu.Lock()
+	if n := len(w.hub.meetings); n != 0 {
+		t.Errorf("%d introductions", n)
+	}
+	w.hub.mu.Unlock()
+	if isFar() {
+		t.Error("the home counts as one that nobody reaches")
 	}
 	_, open, _ := w.guest(guests, 3)
 	met(open, asDevice)
-	if !byUs() {
+	if !isFar() {
 		t.Error("one who tries the direct way for so long counts")
 	}
 	_ = met(own, asDevice)
-	for _, who := range []string{"hidden", "guest", "own"} {
-		if out, back := testutil.ToFloat64(w.hub.relayed.WithLabelValues("device", who)), testutil.ToFloat64(w.hub.relayed.WithLabelValues("home", who)); out != 7 || back != 12 {
+	for _, who := range []string{"guest", "own"} {
+		if out, back := testutil.ToFloat64(w.hub.relayed.WithLabelValues("device", who)), testutil.ToFloat64(w.hub.relayed.WithLabelValues("home", who)); out != 13 || back != 18 {
 			t.Errorf("%s: %v there, %v back", who, out, back)
 		}
 	}

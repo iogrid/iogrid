@@ -19,6 +19,7 @@ spec:
       ports: [{protocol: TCP, port: 8080}, {protocol: TCP, port: 8443}]
     - from:
         - podSelector: {matchLabels: {app.kubernetes.io/name: gateway-bff}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: vpn-svc}}
       ports: [{protocol: TCP, port: 8080}]
   egress:
     - to:
@@ -28,6 +29,7 @@ spec:
     - to:
         - podSelector: {matchLabels: {app.kubernetes.io/name: providers-svc}}
         - podSelector: {matchLabels: {app.kubernetes.io/name: billing-svc}}
+        - podSelector: {matchLabels: {app.kubernetes.io/name: vpn-svc}}
       ports: [{protocol: TCP, port: 8080}]
     - to:
         - podSelector: {matchLabels: {cnpg.io/cluster: iogrid-pg}}

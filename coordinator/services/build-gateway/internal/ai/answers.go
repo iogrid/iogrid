@@ -16,6 +16,7 @@ type failure struct {
 	code, message string
 	again         time.Duration // when it is worth to come back; 0: that is not said
 	longest       time.Duration // the sound was longer than this, which is what the computer takes; 0: that is not it
+	through       bool          // only for a pass: the same call can still be made over our server
 }
 
 // The words that OpenAI's libraries know for a kind of error.
@@ -40,7 +41,10 @@ func (f *failure) body() []byte {
 		Param   *string `json:"param"`
 		Code    string  `json:"code"`
 	}
-	b, _ := json.Marshal(map[string]inner{"error": {Message: f.message, Type: f.kind(), Code: f.code}})
+	b, _ := json.Marshal(struct {
+		Error   inner `json:"error"`
+		Through bool  `json:"through,omitempty"`
+	}{inner{Message: f.message, Type: f.kind(), Code: f.code}, f.through})
 	return b
 }
 

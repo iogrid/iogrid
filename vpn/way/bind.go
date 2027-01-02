@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -75,8 +76,7 @@ func (b *bind) open(port uint16) {
 		receive, actual, err = b.t.inner.Open(0) // somebody else has it now
 	}
 	if err != nil {
-		// The way through our server is still there.
-		b.t.cfg.Log.Warn("no socket for the direct way", "error", err)
+		b.t.cfg.Log.Warn("no socket", "error", err)
 		receive = nil
 	}
 	b.t.port.Store(uint32(actual))
@@ -153,7 +153,7 @@ func (b *bind) sort(packets [][]byte, sizes []int, eps []conn.Endpoint) {
 	b.t.traffic(most)
 }
 
-// others receives what came through our server or by a socket that helps.
+// others receives what came by a socket that helps.
 func (b *bind) others(closed <-chan struct{}) conn.ReceiveFunc {
 	return func(packets [][]byte, sizes []int, eps []conn.Endpoint) (int, error) {
 		n, most := 0, 0
@@ -190,40 +190,31 @@ func (b *bind) Send(packets [][]byte, _ conn.Endpoint) error {
 	}
 	t.traffic(most)
 	if len(packets) == 1 && packets[0][0] == device.MessageInitiationType {
-		b.greet(packets)
+		b.greet(packets[0])
 		return nil
 	}
 	for until := time.Now().Add(waits); ; {
 		r := t.route.Load()
-		now := t.now()
-		sent := false
-		var err error
+		err := net.ErrClosed
 		switch {
 		case r.fan != nil:
 			for _, p := range packets {
 				_, err = r.fan.WriteTo(p, r.fanTo)
 			}
-			sent = err == nil
 		case r.direct != nil:
 			err = t.inner.Send(packets, r.direct)
 			var retried conn.ErrUDPGSODisabled
 			if errors.As(err, &retried) {
 				err = retried.RetryErr
 			}
-			sent = err == nil
 		}
-		if err != nil && isNoWay(err) {
+		if err == nil {
+			return nil
+		}
+		if isNoWay(err) {
 			b.failed(r)
 			go t.look()
 			continue
-		}
-		var room <-chan struct{}
-		if r.conn != 0 && t.line.isUp.Load() && (!sent || now > r.doubtAt) {
-			room = t.line.put(r.conn, packets)
-			sent = sent || room == nil
-		}
-		if sent {
-			return nil
 		}
 		// No way at the moment. What comes out of the tunnel waits, and nothing is lost for it.
 		left := time.Until(until)
@@ -232,7 +223,6 @@ func (b *bind) Send(packets [][]byte, _ conn.Endpoint) error {
 		}
 		select {
 		case <-r.changed:
-		case <-room:
 		case <-time.After(min(left, 20*time.Millisecond)):
 		case <-t.ctx.Done():
 			return net.ErrClosed
@@ -253,27 +243,19 @@ func (b *bind) failed(r *routes) {
 	}
 }
 
-// greet sends a greeting by all ways that the newest introduction has.
-func (b *bind) greet(packets [][]byte) {
+// greet sends a greeting of WireGuard as soon as the newest introduction has a way.
+func (b *bind) greet(packet []byte) {
 	t := b.t
-	r := t.route.Load()
-	if r.newest == nil {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	in := t.newest()
+	if in == nil {
 		return
 	}
-	if t.line.isUp.Load() && t.line.put(r.newest.conn, packets) == nil {
-		r.newest.greeted.Store(true)
-	}
-	if r.older {
-		return // the home would take it for one of the introduction before
-	}
-	switch {
-	case r.fan != nil:
-		_, _ = r.fan.WriteTo(packets[0], r.fanTo)
-		r.newest.greeted.Store(true)
-	case r.direct != nil:
-		_ = t.inner.Send(packets, r.direct)
-		r.newest.greeted.Store(true)
-	}
+	now := t.now()
+	in.greeting, in.greetAt, in.greets = slices.Clone(packet), now, 0
+	t.sendGreeting(now)
+	t.wake()
 }
 
 func isNoWay(err error) bool {

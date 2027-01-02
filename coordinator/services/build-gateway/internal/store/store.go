@@ -105,7 +105,7 @@ func (s *InMemory) Create(_ context.Context, b *builds.Build, maxOpen int) error
 	if _, exists := s.items[b.ID]; exists {
 		return errors.New("build: id collision")
 	}
-	if s.closed[b.WorkspaceID] {
+	if s.closed[strings.ToLower(b.WorkspaceID)] {
 		return builds.ErrWorkspaceClosed
 	}
 	if b.Order != nil {
@@ -372,7 +372,7 @@ func (s *InMemory) ListExpired(_ context.Context, before time.Time, limit int) (
 func (s *InMemory) Close(_ context.Context, workspaceID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.closed[workspaceID] = true
+	s.closed[strings.ToLower(workspaceID)] = true
 	maps.DeleteFunc(s.orders, func(k orderKey, _ order) bool { return k.workspaceID == workspaceID })
 	return nil
 }
@@ -381,7 +381,7 @@ func (s *InMemory) Close(_ context.Context, workspaceID string) error {
 func (s *InMemory) Closed(_ context.Context, workspaceID string) (bool, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.closed[workspaceID], nil
+	return s.closed[strings.ToLower(workspaceID)], nil
 }
 
 // ListUnclosed implements Store.

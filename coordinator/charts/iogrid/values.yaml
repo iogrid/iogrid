@@ -189,8 +189,8 @@ services:
       tag: latest
     command: ["/usr/local/bin/program-gateway"]
     # 8443: a person's own devices, with TLS that ends in the pod (docs/contracts/vpn-v1.md).
-    allowFrom: [ingress, "ingress:8443", gateway-bff]
-    allowTo: [postgres, providers-svc, billing-svc]
+    allowFrom: [ingress, "ingress:8443", gateway-bff, vpn-svc]
+    allowTo: [postgres, providers-svc, billing-svc, vpn-svc]
     showsItselfTo: [billing-svc]
     replicaCount: 0
     terminationGracePeriodSeconds: 45
@@ -201,6 +201,9 @@ services:
         value: http://iogrid-providers-svc:8080
       - name: BILLING_SVC_URL
         value: http://iogrid-billing-svc:8080
+      # Passes straight to a computer (docs/contracts/direct-v1.md) need vpn-svc, which is not in this chart.
+      - name: PROGRAM_GATEWAY_DIRECT
+        value: "off"
   # payout-svc is not here: this chart gives each service a Service and more than one pod at a
   # time, and that one may have neither (infra/k8s/base/payout-svc, docs/adr/0009-providers-earn.md).
 

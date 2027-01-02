@@ -87,6 +87,7 @@ pub(crate) async fn direct_way(
             version: env!("CARGO_PKG_VERSION").into(),
             outside: guard.clone(),
             outside_for_guests: for_guests(guard, lists),
+            customers: None,
             stop: Arc::new(move || stops.stop()),
             clock: iogrid_home_vpn::Clock::default(),
         },

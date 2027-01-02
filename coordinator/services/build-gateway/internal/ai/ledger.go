@@ -27,6 +27,10 @@ type Charge struct {
 	Provider  string
 	Owner     string // of the computer
 	Units     int    // the most that it can use
+	// Leave is how many units more have to be free, for the customer's other calls. They are not held.
+	Leave int
+	// Hold is when billing-svc gives the call up if nobody ends it; 0: as long as it does for every call.
+	Hold time.Duration
 }
 
 // Ledger holds the most that a call can cost and then takes what it has used.
@@ -71,6 +75,13 @@ func (b *Billing) Begin(ctx context.Context, c Charge) (bool, error) {
 	// A user of the settings may have no UUID: then nobody is named.
 	if u, err := uuid.Parse(c.OrderedBy); err == nil && u != uuid.Nil {
 		in["ordered_by"] = u
+	}
+	// Only who needs them sends them: a billing-svc of before refuses a word that it does not know.
+	if c.Leave > 0 {
+		in["leave_units"] = c.Leave
+	}
+	if c.Hold > 0 {
+		in["hold_minutes"] = int(c.Hold.Minutes())
 	}
 	var out struct {
 		Free bool `json:"free"`

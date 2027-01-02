@@ -28,6 +28,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/credit"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/line"
 	"github.com/iogrid/iogrid/coordinator/services/build-gateway/internal/programs"
+	"github.com/iogrid/iogrid/coordinator/shared/direct"
 )
 
 const (
@@ -746,6 +747,30 @@ func TestWhatBillingSays(t *testing.T) {
 	}
 }
 
+// An older billing-svc refuses a word that it does not know, so only a pass says how long it is held and what it leaves.
+func TestHowLongAndWhatIsLeft(t *testing.T) {
+	var got map[string]any
+	far := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = nil
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_, _ = io.WriteString(w, `{"free":false}`)
+	}))
+	defer far.Close()
+	b, err := NewBilling(far.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		charge      Charge
+		hold, leave any
+	}{{Charge{Units: 7}, nil, nil}, {Charge{Units: 7, Hold: 6 * time.Hour, Leave: 21}, 360.0, 21.0}} {
+		c.charge.Call = strings.Repeat("a", 32)
+		if _, err := b.Begin(t.Context(), c.charge); err != nil || got["units"] != 7.0 || got["hold_minutes"] != c.hold || got["leave_units"] != c.leave {
+			t.Errorf("%v: %v", err, got)
+		}
+	}
+}
+
 func TestWhatBillingSaysSomebodyHas(t *testing.T) {
 	const somebody = "33333333-3333-4333-8333-333333333333"
 	far := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1242,18 +1267,6 @@ func TestSpeech(t *testing.T) {
 	w.costs()
 }
 
-func TestUnits(t *testing.T) {
-	for _, c := range [][2]int{
-		{ChatUnits(0, 0), 1}, {ChatUnits(1, 1), 3}, {ChatUnits(1000, 1000), 3}, {ChatUnits(1001, 1000), 4}, {ChatUnits(1_000_000, 0), 1000}, {ChatUnits(0, 1_000_000), 2000},
-		{TranscriptUnits(time.Millisecond), 5}, {TranscriptUnits(time.Minute), 5}, {TranscriptUnits(61 * time.Second), 10},
-		{SpeechUnits(1), 10}, {SpeechUnits(1000), 10}, {SpeechUnits(1001), 20},
-	} {
-		if c[0] != c[1] {
-			t.Errorf("%d units, want %d", c[0], c[1])
-		}
-	}
-}
-
 func TestTheSettingOfThePrograms(t *testing.T) {
 	id := strings.Repeat("0a", 16)
 	other := strings.Repeat("1b", 16)
@@ -1281,11 +1294,11 @@ func TestTheTableForPeople(t *testing.T) {
 		}
 		switch m.Kind {
 		case Chat:
-			price = fmt.Sprintf("%s in, %s out", UnitPrice*credit.Amount(ChatUnits(1_000_000, 0)), UnitPrice*credit.Amount(ChatUnits(0, 1_000_000)))
+			price = fmt.Sprintf("%s in, %s out", UnitPrice*credit.Amount(direct.ChatUnits(1_000_000, 0)), UnitPrice*credit.Amount(direct.ChatUnits(0, 1_000_000)))
 		case Transcript:
-			price = (UnitPrice * credit.Amount(TranscriptUnits(time.Minute))).String()
+			price = (UnitPrice * credit.Amount(direct.TranscriptUnits(time.Minute))).String()
 		case Speech:
-			price = (UnitPrice * credit.Amount(SpeechUnits(1000))).String()
+			price = (UnitPrice * credit.Amount(direct.SpeechUnits(1000))).String()
 		}
 		if row := fmt.Sprintf("| `%s` | %s | %s | %s | %s |", m.Name, m.Kind, m.Licence, card, price); !strings.Contains(string(doc), row) {
 			t.Errorf("docs/operator/ai-models.md does not have the row\n%s", row)

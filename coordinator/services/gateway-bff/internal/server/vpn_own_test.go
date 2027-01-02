@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -30,7 +31,7 @@ func TestAPhoneStraightToOnesOwnHome(t *testing.T) {
 	}))
 	defer vpn.Close()
 	jwt := anyJWT{}
-	jwt.claims.Subject = vpnOwner
+	jwt.claims.Subject, jwt.claims.SignedInAt = vpnOwner, time.Now()
 	ask := func(base, method, path, login string) *httptest.ResponseRecorder {
 		calls = nil
 		t.Setenv("VPN_SVC_URL", base)
@@ -82,6 +83,11 @@ func TestAPhoneStraightToOnesOwnHome(t *testing.T) {
 		!slices.Equal(calls, []string{"POST " + internal + "/device-codes"}) {
 		t.Errorf("a code: %d %v %s, %q", w.Code, w.Header(), w.Body, calls)
 	}
+	// An open browser of this person is not enough for a code, and enough for everything else.
+	jwt.claims.SignedInAt = time.Now().Add(-6 * time.Minute)
+	if w = ask(vpn.URL, "POST", codes, "x"); w.Code != 403 || !strings.Contains(w.Body.String(), `"sign_in_again"`) || len(calls) != 0 {
+		t.Errorf("a code after six minutes: %d %s, %q", w.Code, w.Body, calls)
+	}
 	says, body = http.StatusNoContent, ""
 	if w = ask(vpn.URL, "DELETE", device, "x"); w.Code != 204 || !slices.Equal(calls, []string{"DELETE " + internal + "/devices/55555555-5555-4555-8555-555555555555"}) {
 		t.Errorf("an end: %d, %q", w.Code, calls)
@@ -89,6 +95,8 @@ func TestAPhoneStraightToOnesOwnHome(t *testing.T) {
 	if w = ask(vpn.URL, "DELETE", own+"/devices/x", "x"); w.Code != 400 || len(calls) != 0 {
 		t.Errorf("no device at all: %d, %q", w.Code, calls)
 	}
+
+	jwt.claims.SignedInAt = time.Now()
 
 	// Switched off, or no such service here.
 	says = http.StatusNotFound
@@ -110,6 +118,13 @@ func TestAPhoneStraightToOnesOwnHome(t *testing.T) {
 		}
 		if w = ask(vpn.URL, method, path, ""); w.Code != 401 || len(calls) != 0 {
 			t.Errorf("%s without a login: %d, %q", method, w.Code, calls)
+		}
+	}
+	// A login of no person is none.
+	jwt.claims.Subject = "a-service"
+	for method, path := range map[string]string{"GET": own, "POST": codes, "DELETE": device} {
+		if w = ask(vpn.URL, method, path, "x"); w.Code != 401 || len(calls) != 0 {
+			t.Errorf("%s for nobody: %d, %q", method, w.Code, calls)
 		}
 	}
 }

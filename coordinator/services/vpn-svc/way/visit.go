@@ -132,7 +132,7 @@ func (h *Hub) isUsed(home *line) bool {
 		return false
 	}
 	for _, m := range h.meetings {
-		if m.home == home && !m.device.visitor && time.Since(m.since) > h.looks(stays) {
+		if m.home == home && m.device.kind() != "visit" && m.device.kind() != "door" && time.Since(m.since) > h.looks(stays) {
 			return true
 		}
 	}
