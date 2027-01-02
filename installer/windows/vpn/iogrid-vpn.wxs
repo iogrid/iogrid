@@ -99,6 +99,10 @@
             <ComponentRef Id="Licences"/>
         </Feature>
 
+        <!-- InstallValidate stops with the page "Files in Use" when the person at the screen has our panel open. Nothing of
+             ours may run as the system that early, so this one ends the switch of that person alone. -->
+        <CustomAction Id="EndSign" Directory="INSTALLDIR" ExeCommand="&quot;[INSTALLDIR]iogrid-vpn-app.exe&quot; end"
+                      Return="ignore"/>
         <!-- An update, or a repair: the switch of everybody ends, and comes back with the new program. -->
         <CustomAction Id="EndSigns" Directory="INSTALLDIR" ExeCommand="&quot;[INSTALLDIR]iogrid-vpn-app.exe&quot; end-all"
                       Execute="deferred" Impersonate="no" Return="ignore"/>
@@ -122,6 +126,8 @@
                       Execute="deferred" Impersonate="no" Return="check"/>
 
         <InstallExecuteSequence>
+            <Custom Action="EndSign" Before="InstallValidate"
+                    Condition="(Installed OR WIX_UPGRADE_DETECTED) AND NOT UPGRADINGPRODUCTCODE"/>
             <Custom Action="EndSigns" Before="StopServices"
                     Condition="(Installed OR WIX_UPGRADE_DETECTED) AND REMOVE&lt;&gt;&quot;ALL&quot;"/>
             <Custom Action="TakeSigns" Before="UndoTake" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE"/>

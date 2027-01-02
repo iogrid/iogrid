@@ -190,6 +190,12 @@ Check 'the newer one, and the VPN is on again at the same place' ((Version_) -eq
 Stage 'msi-away' 300 $newer
 Check 'nothing is left' (NothingLeft)
 Check 'nothing is left in the home of the person' (-not (Test-Path "$env:SystemDrive\Users\person\AppData\Local\ioGrid VPN"))
+Check 'the older one once more' ((Msi /i $old) -eq 0)
+Show (& $vpn on 2>&1); Check 'on' (Until 'on' 60)
+Stage 'line' 300
+Check 'the line is the update too, and the VPN is on' ((Version_) -eq '0.0.2' -and (Until 'on' 60))
+Check 'taken away' ((Msi /x $newer 'FORGET=1') -in 0, 3010)
+Check 'nothing is left of that' (NothingLeft)
 Check 'the own internet is back' ((Seen).ip -eq $at.ip)
 Stop-Job $site; Remove-Job $site -Force
 $kept = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1006, 1007, 1116, 1117, 1121 } -ErrorAction SilentlyContinue)

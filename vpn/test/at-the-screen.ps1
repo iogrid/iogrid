@@ -174,7 +174,9 @@ function InFront($name) { Press (All (Of ([Hand]::GetForegroundWindow())) | Wher
 function Words { ((Seen_ | ForEach-Object { $_.Current.Name }) -join ' | ') }
 # A click at its title brings it before the panel, which may lie over its buttons.
 function Page($words, $seconds) {
-    if (-not (Within $seconds { (Words) -like "*$words*" })) { return $false }
+    $came = Within $seconds { $w = Words; if ($w -like "*$words*") { 'it' } elseif ($w -like '*Files in Use*') { 'in use' } }
+    if ($came -eq 'in use') { Note "LOOK Windows Installer stops: $(Words)"; Button 'Ignore' | Out-Null }
+    if ($came -ne 'it') { return $false }
     $b = [Hand]::Frame((Page_)); [Hand]::Click($b.Left + 60, $b.Top + 14, $false); $true
 }
 function Keys($keys) { [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 700 }
@@ -353,11 +355,17 @@ switch ($Stage) {
         Check 'it is closed' ([bool](Within 10 { (Front) -notmatch 'publisher|protected' }))
     }
     'line' { # a person who is an administrator, in a window without the rights of one
+        $before = 0
+        if (Test-Path $app) { # then it is an update, with the panel open
+            Start-Process $app
+            Check 'the panel is open before' ([bool](Within 60 { Title }))
+            $before = (App_).Id
+        }
         Start-Process powershell.exe '-NoExit'
         $h = Paste "`$env:IOGRID_RELEASE_URL='http://127.0.0.1:8765'; iwr -useb http://127.0.0.1:8765/vpn-win | iex"
-        Check 'its sign comes' ([bool](Within 150 { (App_).Count -eq 1 }))
-        Start-Sleep 5; if ($h) { PictureOf 'line' $h }
-        Check 'the VPN is off' ((State) -eq 'off')
+        Check 'its sign comes' ([bool](Within 150 { (App_).Count -eq 1 -and (App_).Id -ne $before }))
+        Start-Sleep 5; if ($h) { PictureOf "line$(if ($before) { '-update' })" $h }
+        Check 'the VPN is as it was before' (Until $(if ($before) { 'on' } else { 'off' }) 60)
         Check 'it leaves no file of its own' (-not (Get-ChildItem ([IO.Path]::GetTempPath()) -Filter 'ioGrid VPN.*'))
         Keys 'exit{ENTER}'
     }
