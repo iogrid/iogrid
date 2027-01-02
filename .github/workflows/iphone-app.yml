@@ -7,6 +7,7 @@ name: iphone-app
 # No secret and no signature, so a pull request of anybody may run it. Whether the VPN
 # connects shows only a real iPhone. What needs no Mac is in iphone-ci.yml.
 on:
+  workflow_dispatch: {}
   pull_request:
     branches: [main]
     paths:
@@ -48,7 +49,9 @@ jobs:
           cache-dependency-path: mobile/iphone/engine/go.sum
 
       - name: Test, build, start
-        run: bash mobile/iphone/scripts/build.sh pictures off on:jp-tokyo on:de-home
+        run: >-
+          bash mobile/iphone/scripts/build.sh pictures off on:jp-tokyo on:de-home
+          signin code used-up signed-out wallet protection signin::ar code::de used-up::fr
         env:
           WAIT: 20 # seconds until a picture: the simulator is slow here
 
