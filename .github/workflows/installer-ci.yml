@@ -74,7 +74,7 @@ jobs:
           UPDATE_KEY: ${{ vars.UPDATE_KEY }}
         run: |
           [ "$(printf %s "$UPDATE_KEY" | base64 -d 2>/dev/null | wc -c)" -ne 32 ] || exit 0
-          words="The variable UPDATE_KEY of this repository is empty or is no key (32 bytes in base64). Computers that install this release do not take a later version by themselves, except Macs: on each one its owner has to run the install command again. To change that, set the variable and release a new version."
+          words="The variable UPDATE_KEY of this repository is empty or is no key (32 bytes in base64). Computers that install this release do not take a later version by themselves, except Macs with the whole ioGrid: on each one its owner has to run the install command again, or open the newer package of the VPN. To change that, set the variable and release a new version."
           echo "::warning title=This release does not update itself::$words"
           printf '## This release does not update itself\n\n%s\n' "$words" >>"$GITHUB_STEP_SUMMARY"
 
@@ -638,6 +638,10 @@ jobs:
           cache-dependency-path: vpn/go.sum
           cache: ${{ github.ref_type != 'tag' }} # as above: a release takes no cache
       - name: The program of the VPN
+        env: # as for iogridd in the job "build"
+          IOGRID_APPLE_TEAM: ${{ vars.APPLE_TEAM_ID }}
+          IOGRID_UPDATE_KEY: ${{ vars.UPDATE_KEY }}
+          IOGRID_UPDATE_KEY_NEXT: ${{ vars.UPDATE_KEY_NEXT }}
         run: installer/macos/vpn/programs.sh "$GITHUB_SHA"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -685,12 +689,16 @@ jobs:
         env:
           PHONE_SHA256: ${{ needs.phone.outputs.sha256 }}
           APPLE_TEAM: ${{ vars.APPLE_TEAM_ID }}
+          UPDATE_KEY: ${{ vars.UPDATE_KEY }}
+          UPDATE_KEY_NEXT: ${{ vars.UPDATE_KEY_NEXT }}
         run: |
           test -n "$PHONE_SHA256"
           test -n "$APPLE_TEAM"
           {
             echo "env<<END"
             echo "APPLE_TEAM=$APPLE_TEAM"
+            echo "UPDATE_KEY=$UPDATE_KEY"
+            echo "UPDATE_KEY_NEXT=$UPDATE_KEY_NEXT"
             if [ "$GITHUB_REF_TYPE" = tag ]; then
               echo "PHONE_SHA256=$PHONE_SHA256"
               echo "PHONE_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/iogrid-phone-linux-arm64.tar.gz"
