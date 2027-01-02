@@ -74,6 +74,8 @@ Every field is always there.
 
 **The log** is for the system alone, and as a file at most 256 KB long. It says when the VPN went on and off and what went wrong, and never which place it was.
 
+**On a Mac a new version comes by itself** ([ADR 0035](../adr/0035-the-vpn-takes-its-next-version-itself.md)). While the service changes hands, for a few seconds, a connection ends and nobody may answer: try again after a second. A VPN that was on is `connecting` with a `since` until the new version has it on again, and nothing leaves the computer past it. `version` says which one runs. The version before asks the new one for its status, over this socket, and takes its place back when it does not hear the right `version` and a `state` that fits. So no later version may change the place of the socket, that line or these two fields.
+
 ## The codes
 
 The words are those of the iPhone app; `iogrid-vpn` says the same.

@@ -406,7 +406,8 @@ already it opens nothing and asks nothing.
    `VPN.tar.gz.order` beside it. Its runs are its own: choose `iogrid-vpn` as `package`,
    or send `-f 'client_payload[package]=iogrid-vpn'` along. The signing service gives back `VPN-signed.tar.gz` and `vpn.json` first, then
    `iogrid-vpn-signed.pkg`, `iogrid-vpn-signed.json` and its `.p7s`. Everybody gets `iogrid-vpn.pkg`. Its app is the one in
-   `Mac-signed.tar.gz`, so the step `package` needs the signed programs of both.
+   `Mac-signed.tar.gz`, so the step `package` needs the signed programs of both. Its step `publish` also brings the version to the Macs that
+   have only the VPN: step 8.
 
    Before it signs, it can ask GitHub who made a file. `Mac.tar.gz` comes from `installer-ci.yml` at the tag, and
    `iogrid-unsigned.pkg` from `mac-release.yml` on `main`:
@@ -430,7 +431,7 @@ already it opens nothing and asks nothing.
    a script needs no new tag. The tag gives the source of the release, and it has to be on `main`.
    `publish` and `try` use the secrets `APP_STORE_CONNECT_KEY_ID`, `_ISSUER_ID` and `_PRIVATE_KEY`.
 
-7. For computers with Linux and Windows to take the version by themselves, the signing service puts `iogridd.json.sig` into the
+7. For computers with Linux and Windows, and Macs with only the VPN, to take the version by themselves, the signing service puts `iogridd.json.sig` into the
    release of the tag, beside `iogridd.json`: the Ed25519 signature over exactly the bytes of that file, in base64
    ([ADR 0029](../docs/adr/0029-a-linux-computer-updates-itself.md)). Without the signature they stay as
    they are, and the command works. A version has one list for ever: once it is signed, no job of that tag may make another
@@ -445,6 +446,11 @@ already it opens nothing and asks nothing.
    The programs know the key by the variable `UPDATE_KEY` of the repository, its public half: 32 bytes in base64. A
    second one, for the day when the key changes, is `UPDATE_KEY_NEXT`. A program that is built without them does not
    update itself. The run of a tag then goes on, and says so in a warning and in its summary.
+
+8. A Mac that has only the VPN takes the version by itself ([ADR 0035](../docs/adr/0035-the-vpn-takes-its-next-version-itself.md)) as soon
+   as `iogridd.json.sig` of step 7 and `iogrid-vpn.pkg` of step 6 are both in the release of the tag. Nothing more has to be signed for
+   it, and nothing else gives it to these Macs. What has to be seen before that `publish`, in this order:
+   [RUNBOOKS 11.5](../docs/RUNBOOKS.md#115-before-the-small-package-goes-out). How to stop a version: [RUNBOOKS 11](../docs/RUNBOOKS.md#11-new-versions-of-the-provider-program).
 
 The packages for Linux are signed by the job `linux-repositories` with [`linux/repo.sh`](./linux/repo.sh). Its key
 is in the environment `linux-packages` of the repository, which only a tag `provider-v*` reaches, and

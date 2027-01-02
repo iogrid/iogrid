@@ -47,6 +47,15 @@ type sitter interface{ sits() string }
 // connect to it. Where any account may knock, one that does nothing else keeps everybody from being heard.
 type doorkeeper interface{ opens(socket string) error }
 
+// renewed is a system whose service takes its next version by itself (update.go).
+type renewed interface {
+	// shut ends what take has done, but for the firewall: until the next version of this program has a tunnel, nothing
+	// leaves this computer, and what is on its way waits. It returns the rules for that one, whose stay goes on with them.
+	shut() (rules string, err error)
+	// stay is the release of a run that follows on a shut. Where it cannot go on with the rules, it is a release.
+	stay(rules string) error
+}
+
 // card is a network card, and the router behind it. Some have none: another VPN, a modem.
 type card struct {
 	name   string

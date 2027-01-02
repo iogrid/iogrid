@@ -72,6 +72,8 @@ type memory struct {
 	Month       string   `json:"month,omitempty"`
 	Before      []string `json:"months_before,omitempty"`
 	MonthReason Problem  `json:"month_reason,omitempty"`
+	// Look is when it asks for a new version again.
+	Look time.Time `json:"look,omitzero"`
 	// Told is the place in the command that has made the container, and File stands for the code that came with it.
 	Told string `json:"told,omitempty"`
 	File string `json:"file,omitempty"`
@@ -152,7 +154,9 @@ func (m *memory) save() error {
 }
 
 // write puts a file there in one step, for the system alone.
-func write(file string, b []byte) error {
+func write(file string, b []byte) error { return writeAs(file, b, 0o600) }
+
+func writeAs(file string, b []byte, mode os.FileMode) error {
 	folder := filepath.Dir(file)
 	if err := private(folder); err != nil {
 		return err
@@ -162,7 +166,7 @@ func write(file string, b []byte) error {
 		return err
 	}
 	_, err = f.Write(b)
-	if err = errors.Join(err, f.Sync(), f.Close()); err == nil {
+	if err = errors.Join(err, f.Chmod(mode), f.Sync(), f.Close()); err == nil {
 		err = os.Rename(f.Name(), file)
 	}
 	if err != nil {

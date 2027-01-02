@@ -208,12 +208,7 @@ func Contained(server, folder, version, place string, out *log.Logger) (*Engine,
 	if err != nil {
 		return nil, err
 	}
-	e, err := newEngine(l, server, folder, version, out)
-	if err != nil {
-		return nil, err
-	}
-	e.contain(place)
-	return e, nil
+	return contained(l, server, folder, version, place, out)
 }
 
 // Past is a way to the web beside the tunnel, which is there without one too.
