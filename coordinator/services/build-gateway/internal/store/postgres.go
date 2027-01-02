@@ -331,7 +331,7 @@ func (s *Postgres) Create(ctx context.Context, b *builds.Build, maxOpen int) err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// One new build of a customer at a time, or two of them would both be the last.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('build-open:' || $1::text, 0))`, b.WorkspaceID); err != nil {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('build-open:' || lower($1::text), 0))`, b.WorkspaceID); err != nil {
 			return err
 		}
 		if err := mayBegin(ctx, tx, b.WorkspaceID); err != nil {
@@ -684,14 +684,15 @@ SELECT record - 'env_vars', job - 'statement' - 'measured' - 'errors', credit FR
 }
 
 // Close implements Store. What begins in the workspace holds the same lock (Create, KeepOpen):
-// it is there when Close returns, for its caller to end, or it finds the mark.
+// it is there when Close returns, for its caller to end, or it finds the mark. The mark has small letters: a key that is
+// a setting may write its workspace in capitals.
 func (s *Postgres) Close(ctx context.Context, workspaceID string) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('build-open:' || $1::text, 0))`, workspaceID); err != nil {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('build-open:' || lower($1::text), 0))`, workspaceID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-INSERT INTO build_gateway_closed_workspaces (workspace_id, closed_at) VALUES ($1, $2) ON CONFLICT (workspace_id) DO NOTHING`, workspaceID, s.now()); err != nil {
+INSERT INTO build_gateway_closed_workspaces (workspace_id, closed_at) VALUES (lower($1), $2) ON CONFLICT (workspace_id) DO NOTHING`, workspaceID, s.now()); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `DELETE FROM build_gateway_orders WHERE workspace_id = $1`, workspaceID)
@@ -722,7 +723,7 @@ func Closed(pool *pgxpool.Pool) func(ctx context.Context, workspaceID string) (b
 // KeepOpen is for something that begins in a workspace with tx: Close waits until tx has ended, for its
 // caller to end it. For a workspace that is closed it returns builds.ErrWorkspaceClosed.
 func KeepOpen(ctx context.Context, tx pgx.Tx, workspaceID string) error {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('build-open:' || $1::text, 0))`, workspaceID); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('build-open:' || lower($1::text), 0))`, workspaceID); err != nil {
 		return err
 	}
 	return mayBegin(ctx, tx, workspaceID)
@@ -731,7 +732,7 @@ func KeepOpen(ctx context.Context, tx pgx.Tx, workspaceID string) error {
 // mayBegin returns builds.ErrWorkspaceClosed for a closed workspace.
 func mayBegin(ctx context.Context, q queryRower, workspaceID string) error {
 	var closed bool
-	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM build_gateway_closed_workspaces WHERE workspace_id = $1)`, workspaceID).Scan(&closed); err != nil {
+	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM build_gateway_closed_workspaces WHERE workspace_id = lower($1))`, workspaceID).Scan(&closed); err != nil {
 		return fmt.Errorf("build: is a workspace closed: %w", err)
 	}
 	if closed {

@@ -215,15 +215,16 @@ type Service struct {
 	sources, results, logReaders slots
 	// demoSources are those that we send ourselves, for demos: a customer who uploads slowly
 	// must not keep them waiting.
-	demoSources slots
-	fromDevices slots         // apps that people send from their own devices
-	checks      chan struct{} // see parallelChecks
-	onTheirWay  sync.Map      // the keys of the files that this process takes in, see begin
-	leases      leases
-	notAnew     func(ctx context.Context, id string) (bool, error)
-	phones      Phones
-	ends        []func(ctx context.Context, workspaceID string) error // see EndsWith
-	personEnds  []func(ctx context.Context, person string) error      // see EndsWithPerson
+	demoSources              slots
+	fromDevices              slots         // apps that people send from their own devices
+	checks                   chan struct{} // see parallelChecks
+	onTheirWay               sync.Map      // the keys of the files that this process takes in, see begin
+	leases                   leases
+	notAnew                  func(ctx context.Context, id string) (bool, error)
+	phones                   Phones
+	ends                     []func(ctx context.Context, workspaceID string) error // see EndsWith
+	personEnds               []func(ctx context.Context, person string) error      // see EndsWithPerson
+	endsLast, personEndsLast func(ctx context.Context, id string) error            // see EndsLast
 }
 
 // NotAnew is for builds that cannot begin a second time: no Mac gets one for which this says yes. It has to be

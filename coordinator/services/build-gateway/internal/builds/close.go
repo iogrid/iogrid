@@ -36,6 +36,12 @@ func (s *Service) EndsWithPerson(end func(ctx context.Context, person string) er
 	s.personEnds = append(s.personEnds, end)
 }
 
+// EndsLast is EndsWith and EndsWithPerson for something that may have to wait for somebody else, and says so with an
+// error: everything else, the builds too, has ended by then and does not wait with it.
+func (s *Service) EndsLast(workspace, person func(ctx context.Context, id string) error) {
+	s.endsLast, s.personEndsLast = workspace, person
+}
+
 // EndPerson ends what a person has begun, in whatever workspace, because the account is deleted: the
 // links that they have made, the phones that they have open, the builds and programs that they have
 // ordered and that are not over yet. The workspace of somebody else would pay for it, and nobody is left who
@@ -60,6 +66,9 @@ func (s *Service) EndPerson(ctx context.Context, person string) error {
 		if _, err := s.Cancel(ctx, b.WorkspaceID, b.ID, ordererGone); err != nil && !errors.Is(err, workloadclient.ErrAlreadyTerminal) {
 			return fmt.Errorf("cancel build %s: %w", b.ID, err)
 		}
+	}
+	if s.personEndsLast != nil {
+		return s.personEndsLast(ctx, person)
 	}
 	return nil
 }
@@ -90,7 +99,7 @@ func (s *Service) CloseWorkspace(ctx context.Context, workspaceID string, withdr
 			return err
 		}
 		if len(open) == 0 {
-			return nil
+			break
 		}
 		for _, b := range open {
 			if err := s.closeBuild(ctx, b, withdraw); err != nil {
@@ -98,6 +107,10 @@ func (s *Service) CloseWorkspace(ctx context.Context, workspaceID string, withdr
 			}
 		}
 	}
+	if s.endsLast != nil {
+		return s.endsLast(ctx, workspaceID)
+	}
+	return nil
 }
 
 func (s *Service) closeBuild(ctx context.Context, b *Build, withdraw func(ctx context.Context, buildID string) error) error {

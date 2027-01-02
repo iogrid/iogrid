@@ -1249,8 +1249,20 @@ func TestCloseWorkspace(t *testing.T) {
 		}
 	}
 	away = nil
+	// What has to wait for somebody else comes last, and holds back nothing of the rest.
+	waits, last := errors.New("it is not settled yet"), e.gateway()
+	last.EndsLast(func(_ context.Context, id string) error {
+		if open, err := e.store.ListUnclosed(bg, id, 9); err != nil || len(open) != 0 {
+			t.Errorf("%d builds wait with it, %v", len(open), err)
+		}
+		return waits
+	}, nil)
+	if err := last.CloseWorkspace(bg, "ws-1", withdraw); !errors.Is(err, waits) {
+		t.Fatalf("something that is not settled: %v", err)
+	}
+	waits = nil
 	for range 2 {
-		if err := e.gateway().CloseWorkspace(bg, "ws-1", withdraw); err != nil {
+		if err := last.CloseWorkspace(bg, "ws-1", withdraw); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1333,18 +1345,29 @@ func TestEndPerson(t *testing.T) {
 		t.Errorf("a phone that does not end: %v", err)
 	}
 	away = nil
+	waits := errors.New("it is not settled yet")
+	s.EndsLast(nil, func(_ context.Context, person string) error {
+		if b := e.stored(t, live.ID); person != "she" || !b.Status.Terminal() && !slices.Contains(e.disp.Cancels(), live.ID) {
+			t.Errorf("%s: her build waits with it: %s", person, b.Status)
+		}
+		return waits
+	})
+	if err := s.EndPerson(bg, "she"); !errors.Is(err, waits) {
+		t.Errorf("something that is not settled: %v", err)
+	}
+	waits = nil
 	for range 2 {
 		if err := s.EndPerson(bg, "she"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// A key that is a setting names the person too, and opens nothing any more (auth.WhileOpen).
-	for id, want := range map[string]bool{"she": true, "he": false, "a-team": false} {
+	for id, want := range map[string]bool{"she": true, "SHE": true, "he": false, "a-team": false} {
 		if over, err := s.Closed(bg, id); over != want || err != nil {
 			t.Errorf("%s is over: %t, %v", id, over, err)
 		}
 	}
-	if want := []string{"she", "she", "she"}; !slices.Equal(ended, want) {
+	if want := slices.Repeat([]string{"she"}, 4); !slices.Equal(ended, want) {
 		t.Errorf("ended %q", ended)
 	}
 	if c := e.disp.Cancels(); !slices.Equal(slices.Compact(slices.Clone(c)), []string{live.ID}) {

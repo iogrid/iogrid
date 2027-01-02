@@ -832,7 +832,7 @@ UPDATE build_gateway_install_files SET state = 'gone', bytes = 0, touched_at = $
 }
 
 // ofClosed holds for the rows of a workspace whose owner has deleted the account.
-const ofClosed = `workspace_id IN (SELECT workspace_id FROM build_gateway_closed_workspaces)`
+const ofClosed = `lower(workspace_id) IN (SELECT workspace_id FROM build_gateway_closed_workspaces)`
 
 // Drop implements install.Store. With a file its links change as well, so they are locked first
 // here too.

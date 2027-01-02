@@ -62,10 +62,9 @@ func buildPrograms(p programParts) (func(chi.Router), func(context.Context, stri
 		QueueToken:   os.Getenv("BUILD_GATEWAY_DISPATCH_TOKEN"),
 		Callers:      p.callers,
 	}
-	if p.pool != nil { // the passes to computers are program-gateway's, and settled there
+	if p.pool != nil { // the passes to computers are program-gateway's, and wait until it has settled them
 		given := passes.NewTable(p.pool)
-		p.builds.EndsWith(given.EndWorkspace)
-		p.builds.EndsWithPerson(given.EndPerson)
+		p.builds.EndsLast(given.EndWorkspace, given.EndPerson)
 	}
 	if !onOff(p.logger, "BUILD_GATEWAY_PROGRAMS") {
 		if p.pool != nil { // what ran before goes with its workspace all the same, and holds back whoever has ordered it
