@@ -29,6 +29,7 @@ type madeUpHomes struct {
 	added     []*store.Session
 	countries []string
 	homeKey   string
+	ownHome   bool
 	key       []byte
 	secret    []byte
 }
@@ -59,7 +60,7 @@ func bootHomes(t *testing.T, m *madeUpHomes) (url string, customer uuid.UUID, st
 	}}
 	access := Access{ServiceToken: svcToken, Customers: v}
 	if m != nil {
-		access.Homes = m.homes()
+		access.Homes, access.OwnHome = m.homes(), m.ownHome
 	}
 	r := chi.NewRouter()
 	if err := MountGuarded(r, st, slog.New(slog.NewTextHandler(io.Discard, nil)), v, nil, access); err != nil {
@@ -242,5 +243,11 @@ func TestTheListNamesTheCountriesWithAHome(t *testing.T) {
 	}
 	if body := list(&madeUpHomes{countries: []string{"de", "tr"}}); !strings.Contains(body, `"homes":["de","tr"]`) {
 		t.Errorf("there are some: %s", body)
+	}
+	if body := list(&madeUpHomes{}); strings.Contains(body, "own_home") {
+		t.Errorf("one's own home is off: %s", body)
+	}
+	if body := list(&madeUpHomes{ownHome: true}); !strings.Contains(body, `"own_home":true`) {
+		t.Errorf("one's own home is on: %s", body)
 	}
 }

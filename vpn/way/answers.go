@@ -114,7 +114,10 @@ func (a *answersOnly) mayComeIn(p []byte) bool {
 			return false // cut in pieces it could hide how it begins
 		}
 		flags := body[13]
-		return flags&ack != 0 || flags&(rst|syn) == rst
+		if flags&(rst|syn) == rst|syn {
+			return false // nobody sends both, and some computers answer it from an open port only
+		}
+		return flags&(rst|ack) != 0
 	case udp:
 		if piece&0x1fff != 0 {
 			return true // nothing without the first piece, which has the ports
