@@ -22,5 +22,6 @@ if [ -f /var/lib/iogrid-vpn/added.json ] && [ -d /run/systemd/system ]; then
     [ "$1" = remove ] && tool=apt || tool=dnf
     [ -z "$stopped" ] || echo "[iogrid] This computer does not earn any more. To take the programs for that away too: sudo $tool remove iogrid-programs iogrid"
 fi
-# The computer is on its own internet again, whatever the service has managed itself. The number of this computer stays.
+# The computer is on its own internet again, whatever the service has managed itself. The key of who is
+# signed in goes; the number of this computer stays where a month was paid on it before there were accounts.
 /usr/bin/iogrid-vpn put-back --off || true

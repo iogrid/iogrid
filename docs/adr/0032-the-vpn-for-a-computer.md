@@ -17,7 +17,7 @@ address of somebody else.
    end, for each line, and does not rely on the rights of a file. On a Mac the file of the socket belongs to that person too: whoever may
    not ask cannot knock either, and so cannot keep the service busy. Over the socket come only on, off, status, places and the name of a place, and the code
    of a paid month: no path, no command, no address ([contract](../contracts/vpn-computer-v1.md)).
-3. **For our server it is a phone.** The same calls, a number of its own, the same free amount and the same paid month.
+3. **For our server it is a phone.** The same calls, a number of its own, the same free amount and the same paid month. *Since January 2027 it is the key of a device in the account of its person ([account-app-v1](../contracts/account-app-v1.md)); the number is only for a month that was paid before, and for the container.*
    The service keeps the code of the month, not the menu: the month belongs to the number, and both lie in the one file that only the
    system can read. Nobody gets the code back from here.
 4. **One loop compares what is wanted with what is there, and does the next step.** Nothing else changes the system. *Pattern: a

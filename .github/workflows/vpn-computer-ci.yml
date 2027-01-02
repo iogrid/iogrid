@@ -38,7 +38,7 @@ jobs:
           for to in linux/amd64 linux/arm64 darwin/arm64 darwin/amd64 windows/amd64 windows/arm64; do
             echo "$to"
             export GOOS=${to%/*} GOARCH=${to#*/} CGO_ENABLED=0
-            go vet ./computer ./app ./cmd/...
+            go vet ./...
             go build -o /dev/null ./cmd/iogrid-vpn
             # The Mac has a switch of its own (installer/macos/statusbar).
             [ "$GOOS" = darwin ] || go build -o /dev/null ./cmd/iogrid-vpn-app

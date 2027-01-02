@@ -37,8 +37,9 @@ var (
 var (
 	errPackaged = errors.New(`it came with the package iogrid-vpn of this system, which also brings its updates. To take it away:
   sudo apt remove iogrid-vpn   or   sudo dnf remove iogrid-vpn
-A paid month belongs to the number of this computer, which stays for the next time.
-"apt purge" takes that away too; after "dnf remove" it is the folder ` + Folder)
+The key of this computer goes with it; "iogrid-vpn sign-out" before that ends your sign-in too. A month that was paid here
+before there were accounts stays for the next time. "apt purge" takes that away as well; after "dnf remove" it is the
+folder ` + Folder)
 	errNoServices = errors.New("the VPN needs systemd or OpenRC, and this Linux has neither")
 )
 
@@ -101,8 +102,9 @@ func Install() error {
 	return all(s.start)
 }
 
-// Uninstall leaves only the number of this computer behind, in a file for the system alone. Who forgets it loses what is
-// left of a paid month.
+// Uninstall takes the key of this computer away; a sign-in lies with its person (vpn/account). Where a month was paid
+// before there were accounts it leaves the number of this computer, in a file for the system alone, and who forgets that
+// loses what is left of the month.
 func Uninstall(forget bool) error {
 	if os.Geteuid() != 0 {
 		return errNotRoot
@@ -123,8 +125,9 @@ func Uninstall(forget bool) error {
 	err = errors.Join(PutBack(!forget), removed(s.file), all(s.after), removed(program), removed(journal),
 		removed(Socket), removed(filepath.Dir(Socket))) // OpenRC leaves the place of the socket there
 	if forget {
-		err = errors.Join(err, os.RemoveAll(Folder))
+		return errors.Join(err, os.RemoveAll(Folder))
 	}
+	_ = os.Remove(Folder) // when nothing is in it
 	return err
 }
 

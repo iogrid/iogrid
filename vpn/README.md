@@ -4,7 +4,7 @@
 
 | Use | Commands | What it is |
 |---|---|---|
-| The whole computer goes out at another one of the ioGrid network | `on`, `off`, `status`, `places`; `month`, `month-off`; `install`, `uninstall` | a service of the system: `computer/`, [ADR 0032](../docs/adr/0032-the-vpn-for-a-computer.md). macOS, Linux and Windows |
+| The whole computer goes out at another one of the ioGrid network | `on`, `off`, `status`, `places`; `sign-in`, `sign-out`; `install`, `uninstall` | a service of the system: `computer/`, [ADR 0032](../docs/adr/0032-the-vpn-for-a-computer.md). macOS, Linux and Windows |
 | Single programs go out at your own computer at home | `join`, `up` | needs no administrator and changes nothing in the system: `way/`, `inside/` |
 
 This page is about the first one. What a menu says to the service: [vpn-computer-v1.md](../docs/contracts/vpn-computer-v1.md).
@@ -21,7 +21,9 @@ iogrid-vpn off
 sudo /Library/PrivilegedHelperTools/io.iogrid.vpn uninstall   # leaves only the number of this computer, without its key; with --forget nothing
 ```
 
-**A paid month belongs to the number of the computer**, in `/Library/Application Support/iogrid-vpn`. So `uninstall` leaves the number there, and a new install goes on with the month that is paid. The key and the code go, and for a later month the code is entered again: the device that paid shows it. Without the file it is a new computer. `iogrid-vpn month` asks for the code of a month that another device has paid ([vpn-month-v1.md](../docs/contracts/vpn-month-v1.md)); nothing can be paid here.
+**The VPN goes on for whoever is signed in** ([account-app-v1.md](../docs/contracts/account-app-v1.md)): on a Mac in the app, on Windows and Linux in the window or with `iogrid-vpn sign-in`. The service gets a key for this computer and nothing else of the person. On Windows and Linux the sign-in lies with the person, in a file that only they can open ([`account/`](./account), [`secret/`](./secret)). Signing out ends the key at our server first.
+
+Until 0.1.24 a computer was only a number for our server, and a month could be paid on it. On Windows and Linux such a month goes on until it is over, and only then the sign-in is asked ([`computer/number.go`](./computer/number.go)). So `uninstall` leaves the number there where one is paid. In a container nobody can sign in: it has its number, and `iogrid-vpn month` there asks for the code of a month ([vpn-month-v1.md](../docs/contracts/vpn-month-v1.md)).
 
 | While it is on | |
 |---|---|
@@ -93,10 +95,12 @@ The package `iogrid-vpn` is in the repositories of ioGrid for apt and dnf ([how 
 
 ```
 sudo apt install iogrid-vpn      # or: sudo dnf install iogrid-vpn
+iogrid-vpn sign-in               # asks for your email, and then for the code from the mail
 iogrid-vpn places
 iogrid-vpn on gb-london
 iogrid-vpn off
-sudo apt remove iogrid-vpn       # leaves only the number of this computer; "purge" nothing
+iogrid-vpn sign-out              # before you take it away: the sign-in lies in your own folder
+sudo apt remove iogrid-vpn       # leaves only a month that was paid before there were accounts; "purge" takes that too
 ```
 
 Where there is no package of ours (Arch, Alpine), the program makes itself a service of systemd or OpenRC: `sudo ./iogrid-vpn install`, and `sudo iogrid-vpn uninstall`. It is one file that needs no library, for amd64 and arm64, and Linux 5.12 or newer.
@@ -165,6 +169,7 @@ GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-X main.version=0.1.0" -o
 
 ```
 iogrid-vpn install
+"C:\Program Files\ioGrid VPN\iogrid-vpn.exe" sign-in
 "C:\Program Files\ioGrid VPN\iogrid-vpn.exe" on gb-london
 "C:\Program Files\ioGrid VPN\iogrid-vpn.exe" off
 "C:\Program Files\ioGrid VPN\iogrid-vpn.exe" uninstall
@@ -190,7 +195,7 @@ While it is on, all is as on a Mac, with these differences:
 
 ## The panel with the switch
 
-[`app/`](./app) is what a person sees: one page with the switch, the places, the free amount and the month, in the words and the look of the panel on the Mac (`installer/macos/statusbar`). It is the same page on Linux and on Windows. It speaks [the contract](../docs/contracts/vpn-computer-v1.md) with the service and nothing else, and shows what the service says, never what was clicked. The program runs as the person, without rights of its own.
+[`app/`](./app) is what a person sees: one page with the sign-in, the switch, the places and the GRID that is left, in the words and the look of the panel on the Mac (`installer/macos/statusbar`). It is the same page on Linux and on Windows. It speaks [the contract](../docs/contracts/vpn-computer-v1.md) with the service, and shows what the service says, never what was clicked. The program runs as the person, without rights of its own. It alone asks our server to sign them in; the page gets their address and what is left, and no key.
 
 ### On a Linux desktop
 
@@ -208,7 +213,7 @@ The package brings `iogrid-vpn-app` ([`app/`](./app), [`cmd/iogrid-vpn-app`](./c
 
 **Who may open the panel:** the person who runs it, and nobody else. The page comes from 127.0.0.1, where every account of the computer and every website in the browser can knock. So the port is another one each time and closes three minutes after the last look, and before a byte goes out Linux is asked whose account the connection belongs to (`/proc/net/tcp`). The address has a key that opens once, and then there is a cookie that no script can read and no website of the internet can send along. `Host`, `Origin` and `Sec-Fetch-Site` are checked at every request. The address that connects a computer to an account goes the same way: the browser gets one of this door, which leads on once, because every account of the computer can read the command line of a browser.
 
-The same the other way round: once the program has ended, its port is free for every account, and a page that is still open must not believe who answers there. So the page gets a secret when it opens, new each time. With each request it sends a random question, and the answer proves (HMAC-SHA256 of the question) that it comes from who has that secret. A page without such an answer says that it has ended, and asks nobody any more; what it showed last is gone after five seconds at most, and the code of a month goes out only right after a proof, and sealed with the secret (AES-GCM). A browser sends an order again by itself when the connection breaks, and then somebody else may have the port. What stays: whoever loads the page anew after its program has ended sees what is at the port then. So the page says to open the program again.
+The same the other way round: once the program has ended, its port is free for every account, and a page that is still open must not believe who answers there. So the page gets a secret when it opens, new each time. With each request it sends a random question, and the answer proves (HMAC-SHA256 of the question) that it comes from who has that secret. A page without such an answer says that it has ended, and asks nobody any more; what it showed last is gone after five seconds at most, and the address and the code of a sign-in go out only right after a proof, and sealed with the secret (AES-GCM). A browser sends an order again by itself when the connection breaks, and then somebody else may have the port. What stays: whoever loads the page anew after its program has ended sees what is at the port then. So the page says to open the program again.
 
 Another program of the same person can do all of this too, as it can with the command `iogrid-vpn`.
 
@@ -248,7 +253,7 @@ The package brings `iogrid-vpn-app.exe`. It is the same program, made without cg
 | | For WebView2 |
 |---|---|
 | The address | one that exists nowhere, so that nothing ever leaves: `https://iogrid-vpn.invalid/`. Set `AddWebResourceRequestedFilter("https://iogrid-vpn.invalid/*", ...)` before you go there |
-| `WebResourceRequested` | make an `http.Request` of the method, the path and the content, hand it to `ServeHTTP`, and give the status, **all headers** and the body back. Take a deferral and do it in a goroutine: a list of places may take 15 seconds and a month 40, and "off" must not wait for them |
+| `WebResourceRequested` | make an `http.Request` of the method, the path and the content, hand it to `ServeHTTP`, and give the status, **all headers** and the body back. Take a deferral and do it in a goroutine: a list of places may take 15 seconds and a sign-in 40, and "off" must not wait for them |
 | `NewWindowRequested`, and `NavigationStarting` to another address | the links of the page. Open `https://` and `http://` addresses in the person's browser, and never in this window |
 | The size | `app.Width` and `app.Height`. The page scrolls when it has less |
 | Light or dark | the page asks `prefers-color-scheme`, which follows Windows |
@@ -281,10 +286,10 @@ bash test/on-qemu.sh alma-9 build/on-linux-arm64 -test.v -test.run OnLinux  # on
 
 [`test/on-windows.ps1`](./test/on-windows.ps1) does it on a Windows that is thrown away afterwards, as administrator. [`test/switch-on-windows.ps1`](./test/switch-on-windows.ps1) does it for the switch and [`test/msi-on-windows.ps1`](./test/msi-on-windows.ps1) for the package, both with the mouse of a person at the screen, and with pictures.
 
-[`app/walk.mjs`](./app/walk.mjs) goes through the panel in Chromium: every state, light and dark, with the keys alone, with what axe finds, and with a hostile website in the same browser. [`app/stranger.mjs`](./app/stranger.mjs) lets somebody else take the port. [`app/month.mjs`](./app/month.mjs) enters the code of a paid month, with the real service behind the page. In a folder with `npm install playwright @axe-core/playwright` and a copy of the three:
+[`app/walk.mjs`](./app/walk.mjs) goes through the panel in Chromium: every state, light and dark, with the keys alone, with what axe finds, and with a hostile website in the same browser. [`app/stranger.mjs`](./app/stranger.mjs) lets somebody else take the port, also in the middle of a sign-in. Our server is played ([`account/standin`](./account/standin)). In a folder with `npm install playwright @axe-core/playwright` and a copy of the two:
 
 ```
-PANEL_WALK=<that folder> go test -run 'TestInABrowser|TestSomebodyElse|TestTheMonthInThePanel' ./app ./computer
+PANEL_WALK=<that folder> go test -run 'TestInABrowser|TestSomebodyElse' ./app
 ```
 
 For the container it is [`installer/test/vpn-container.sh`](../installer/test/vpn-container.sh).

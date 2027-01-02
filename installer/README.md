@@ -222,8 +222,8 @@ Good to know:
 
   The key that dnf asks about is `5506 0335 4B25 5EAF F2C5 C3E6 A87C C39B F5A4 8365`.
 - **The VPN alone, for a whole Linux computer,** is a package of its own in the same repositories: `sudo apt install iogrid-vpn` or
-  `sudo dnf install iogrid-vpn`. It needs no account and no pairing, and `iogrid` is not part of it. After the installation it is off;
-  `iogrid-vpn on` switches it on. On a desktop "ioGrid VPN" in the list of programs does it too, and from the next sign-in on the sign beside the clock. Who removes it keeps the number of the computer, which a paid month belongs to (`/var/lib/iogrid-vpn`); `apt purge` takes
+  `sudo dnf install iogrid-vpn`. `iogrid` is not part of it. After the installation it is off;
+  `iogrid-vpn sign-in` asks for an email and the code from the mail, and `iogrid-vpn on` switches it on. On a desktop "ioGrid VPN" in the list of programs does it too, and from the next sign-in on the sign beside the clock. Removing it takes the key of this computer away, and `iogrid-vpn sign-out` before that ends the sign-in too. Only where a month was paid before there were accounts the number of the computer stays (`/var/lib/iogrid-vpn`); `apt purge` takes
   that too. For a system without a package of ours the program itself is beside them, `iogrid-vpn-linux-amd64` and `-arm64`: `sudo ./iogrid-vpn-linux-amd64 install`. The switch for a desktop is `iogrid-vpn-app-linux-amd64` and `-arm64`: start it as yourself. These bare files have a checksum and no signature; what comes from the repositories for apt and dnf is signed.
   **It can grow,** once a part is open: "Earn with this computer" in its window, or `sudo iogrid-vpn earn programs on`, lets apt or dnf add `iogrid` and
   `iogrid-programs` from our repository and switches their services on; `sudo iogrid-vpn earn remove` takes away what it has added
@@ -237,8 +237,8 @@ Good to know:
   ```
 
   After the installation it is off, and its sign is beside the clock. A newer package over it is the update, and a VPN that was on goes on.
-  In the settings of Windows, under "Apps", it goes again without a question, and the number of the computer stays, which a paid month
-  belongs to. Who wants that gone as well opens the package once more and ticks the box, or runs `msiexec /x <package> FORGET=1`. Beside an ioGrid
+  In the settings of Windows, under "Apps", it goes again without a question, and with it the key of this computer and the sign-in of everybody here. Signing out
+  in its window before that also takes the computer out of the list of the person. Only where a month was paid before there were accounts the number of the computer stays; `msiexec /x <package> FORGET=1` takes that too. Beside an ioGrid
   that is older than the VPN it installs nothing and says "Update ioGrid first": that one would have no internet while the VPN is on.
 - **Windows on ARM** runs the amd64 program of ioGrid, but not the VPN.
 

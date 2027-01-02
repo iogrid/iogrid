@@ -60,7 +60,7 @@
         <Launch Condition="Installed OR NOT IOGRIDD OR IOGRIDD_BESIDE_VPN"
                 Message="Update ioGrid first. The one on this computer is an older version, which would have no internet while the VPN is on. In PowerShell: iwr -useb https://iogrid.org/install/win | iex"/>
 
-        <!-- 1: the number of this computer goes too, and what is left of a paid month with it. -->
+        <!-- 1: what is left of a month that was paid before there were accounts goes too, with the number of this computer. -->
         <Property Id="FORGET" Secure="yes"/>
 
         <StandardDirectory Id="ProgramFiles64Folder">

@@ -153,8 +153,9 @@ func Install() error {
 	return s.Start()
 }
 
-// Uninstall leaves only the number of this computer behind, in a file for the system alone. Who forgets it loses what is
-// left of a paid month.
+// Uninstall takes the key of this computer away; a sign-in lies with its person (vpn/account). Where a month was paid
+// before there were accounts it leaves the number of this computer, in a file for the system alone, and who forgets that
+// loses what is left of the month.
 func Uninstall(forget bool) error {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		return errNotAdministrator
@@ -215,7 +216,9 @@ func leave(forget, isInstalled bool) error {
 	if forget {
 		return errors.Join(err, os.RemoveAll(Folder))
 	}
-	return errors.Join(err, rest(Folder))
+	err = errors.Join(err, rest(Folder))
+	_ = os.Remove(Folder) // when nothing is in it
+	return err
 }
 
 func isPackaged() bool {

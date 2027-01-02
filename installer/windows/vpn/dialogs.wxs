@@ -35,7 +35,7 @@
                 <Control Id="Title" Type="Text" X="15" Y="6" Width="300" Height="15" Transparent="yes" NoPrefix="yes"
                          Text="{\WixUI_Font_Title}ioGrid VPN"/>
                 <Control Id="Under" Type="Text" X="15" Y="22" Width="300" Height="15" Transparent="yes" NoPrefix="yes"
-                         Text="Pick a place, and websites meet you there. 2 GB a month are free."/>
+                         Text="Pick a place, and websites meet you there."/>
                 <Control Id="Words" Type="ScrollableText" X="15" Y="54" Width="340" Height="150" Sunken="yes" TabSkip="no">
                     <Text SourceFile="words.rtf"/>
                 </Control>
@@ -90,10 +90,6 @@
                          Text="{\WixUI_Font_Title}ioGrid VPN is on this computer"/>
                 <Control Id="What" Type="Text" X="15" Y="60" Width="340" Height="40" NoPrefix="yes"
                          Text="&quot;Remove&quot; switches the VPN off and takes it away with its sign. Then this computer goes out as it did before."/>
-                <Control Id="Forget" Type="CheckBox" X="15" Y="112" Width="340" Height="17" Property="FORGET" CheckBoxValue="1"
-                         Text="&amp;Also forget the number of this computer"/>
-                <Control Id="Month" Type="Text" X="27" Y="130" Width="328" Height="30" NoPrefix="yes"
-                         Text="The month that is paid now belongs to that number. For a later one you enter its code again, and the device that paid shows it."/>
                 <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0"/>
             </Dialog>
 
@@ -108,7 +104,7 @@
                 <Control Id="Title" Type="Text" X="135" Y="20" Width="220" Height="40" Transparent="yes" NoPrefix="yes" Hidden="yes"
                          Text="{\WixUI_Font_Bigger}Look beside the clock" ShowCondition="NOT Installed"/>
                 <Control Id="Where" Type="Text" X="135" Y="60" Width="220" Height="50" Transparent="yes" NoPrefix="yes" Hidden="yes"
-                         Text="The sign of ioGrid is there now, a lightning bolt in a circle. Click it, choose a place and switch the VPN on."
+                         Text="The sign of ioGrid is there now, a lightning bolt in a circle. Click it, sign in and switch the VPN on."
                          ShowCondition="NOT Installed"/>
                 <Control Id="Arrow" Type="Text" X="135" Y="115" Width="220" Height="50" Transparent="yes" NoPrefix="yes" Hidden="yes"
                          Text="Windows puts a new sign behind the small arrow there. Drag it out to the clock, and it stays in sight."

@@ -6,7 +6,7 @@ service=iogrid-vpn.service
 # Who is in it may use the VPN on a computer without a screen. Nobody is in it by itself.
 getent group iogrid-vpn >/dev/null || groupadd --system iogrid-vpn
 
-# What "iogrid-vpn install" has put there by hand would go before the package. The number of this computer stays.
+# What "iogrid-vpn install" has put there by hand would go before the package. Whoever is signed in stays so.
 own=/etc/systemd/system/$service
 starts=/etc/systemd/system/multi-user.target.wants/$service
 again=

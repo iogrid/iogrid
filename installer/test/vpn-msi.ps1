@@ -92,13 +92,22 @@ Check 'repaired' ((& $msi /fa $Newer) -eq 0)
 There 'repaired' $second
 Check 'repaired: what was missing is there, and the same number' ((Test-Path "$own\wintun.dll") -and (Number) -eq $number)
 
+# A month that was paid before there were accounts belongs to the number. Our server would say that there is none, so the
+# service does not run while the file says it.
+Stop-Service iogrid-vpn
+$state = Get-Content "$data\state.json" -Raw | ConvertFrom-Json
+$state | Add-Member -Force -NotePropertyName paid -NotePropertyValue '2999-01-01T00:00:00Z'
+[IO.File]::WriteAllText("$data\state.json", ($state | ConvertTo-Json -Compress))
 Check 'taken away' ((& $msi /x $Newer) -eq 0)
-Gone 'taken away' @('Data', 'Data\state.json')
+Gone 'taken away while a month is paid' @('Data', 'Data\state.json')
 Check 'and installed again' ((& $msi /i $Newer) -eq 0)
 There 'installed again' $second
 Check 'installed again: the same number' ((Number) -eq $number)
 Check 'taken away with the number' ((& $msi /x $Newer -More 'FORGET=1') -eq 0)
 Gone 'with the number' @()
+Check 'installed where no month is' ((& $msi /i $Newer) -eq 0)
+Check 'and taken away' ((& $msi /x $Newer) -eq 0)
+Gone 'where no month is' @()
 
 Remove-Item $iogrid -Recurse -Force
 if ($faults) { throw "$($faults.Count) wrong: $($faults -join '; ')" }
