@@ -38,7 +38,8 @@ struct ProtectionView: View {
     @State private var vpn = VPN.shared
     @State private var wifi = ""
     @State private var isCopied = false
-    @State private var number = (try? Identity.mine())?.shown ?? ""
+    /// Of the time before the sign-in. Whoever asks to have it deleted needs it.
+    @State private var number = try? Identity.number()
 
     /// What the tunnel has to hear of.
     private struct Told: Equatable { let shield: Shield, isDouble: Bool, isDisguised: Bool, always: Choices.Always, trusted: [String] }
@@ -107,18 +108,22 @@ struct ProtectionView: View {
                 fact("lock.shield.fill", "When a computer goes away while the VPN is on, your internet waits until ioGrid has found another one.")
                 fact("eye.slash.fill", "What you open stays closed to your internet provider. It knows only that you use a VPN.")
                 fact("desktopcomputer", "What you read and write on websites with a lock stays closed to the computer you go out through. It knows only which servers you reach, as your provider does without a VPN.")
-                fact("person.fill.questionmark", "ioGrid knows a number and no name. It counts how much goes through, not what. A month later it no longer knows which computer you used.")
+                fact("person.fill.questionmark", "ioGrid knows your account and how much goes through, not what. A month later it no longer knows which computer you used.")
             }
             Section {
-                Button {
-                    UIPasteboard.general.string = number
-                    isCopied = true
-                } label: {
-                    LabeledContent("Your number") { Text(isCopied ? String(localized: "Copied") : number).monospacedDigit() }
+                if let number {
+                    let shown = stride(from: 0, to: number.count, by: 4).map { String(number.dropFirst($0).prefix(4)) }.joined(separator: " ")
+                    Button {
+                        UIPasteboard.general.string = shown
+                        isCopied = true
+                    } label: {
+                        LabeledContent("Your old number") { Text(isCopied ? String(localized: "Copied") : shown).monospacedDigit() }
+                    }
+                    .foregroundStyle(Color.ink)
                 }
-                .foregroundStyle(Color.ink)
                 LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
-            } footer: { Text("Support asks for this number. The VPN does not know your name.") }
+            }
+            SignOut()
         }
         .onChange(of: state) { Task { await vpn.adopt() } }
     }
@@ -176,31 +181,7 @@ struct ProofView: View {
     }
 }
 
-// MARK: - Welcome
-
-struct Welcome: View {
-    @State private var choices = Choices.shared
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Spacer()
-            Text("Be anywhere.").font(.display(44)).accessibilityAddTraits(.isHeader)
-            Text("Every light is a computer of the ioGrid network. Tap one and browse from there.")
-                .font(.title3).foregroundStyle(Color.soft)
-            VStack(alignment: .leading, spacing: 14) {
-                Label("No sign-up, no name, no e-mail", systemImage: "person.fill.questionmark")
-                Label("2 GB free every month", systemImage: "gift.fill")
-                Label("ioGrid keeps no list of what you open", systemImage: "eye.slash.fill")
-            }
-            .font(.body.weight(.medium)).labelStyle(Tinted())
-            Button("Start") { withAnimation(.smooth(duration: 0.6)) { choices.welcomed = true } }.buttonStyle(MainButton()).padding(.top, 8)
-            Text("When you connect for the first time, iPhone asks whether ioGrid may add a VPN. Choose Allow.")
-                .font(.footnote).foregroundStyle(Color.soft).frame(maxWidth: .infinity).multilineTextAlignment(.center)
-        }
-        .padding(24)
-        .background(LinearGradient(stops: [.init(color: .clear, location: 0.3), .init(color: .night.opacity(0.92), location: 0.52), .init(color: .night, location: 0.62)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
-    }
-}
+// MARK: - Appearance
 
 /// The sets of colours. A tap shows the whole app in them.
 struct LooksView: View {

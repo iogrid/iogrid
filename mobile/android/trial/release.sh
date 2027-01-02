@@ -36,14 +36,6 @@ put_in() { # <version>
     sleep 4; pic "way-$1-$n"
   done
 }
-# The number of the phone, read on the page "Protection" as its owner reads it. It is never printed.
-number() {
-  hand tap Protection >/dev/null; sleep 2
-  for _ in 1 2 3 4; do inside 'input swipe 540 1900 540 500 200'; sleep 1; done
-  hand tap Show >/dev/null; sleep 1
-  words 2000 | grep -oE 'Your number \| ([0-9]{4} ){3}[0-9]{4}'
-  inside 'input keyevent KEYCODE_BACK'; sleep 1
-}
 refuses() { adb install -r "$1" 2>&1 | grep -oE "INSTALL_FAILED_[A-Z_]+|Success" | head -1; }
 
 iogrid-phone start --width 1080 --height 2400 --dpi 420 || exit 1
@@ -62,8 +54,7 @@ words 300; pic 1-downloads
 put_in 1.0; pic 2-installed; words 300
 is 1.0 "$(version)" "installed"
 inside "pm grant $app android.permission.POST_NOTIFICATIONS; appops set $app ACTIVATE_VPN allow; logcat -c"
-front 5; words; hand tap Start; sleep 3
-mine=$(number); [ -n "$mine" ] || { echo "BAD: no number"; bad=$((bad + 1)); }
+front 5; words; sign_in
 
 stand_in -I
 echo "== our page has a package of somebody else"
@@ -81,9 +72,9 @@ page thief.apk thief.json; is nothing "$(offers)" "offered"; grep -c "GET /lates
 is INSTALL_FAILED_UPDATE_INCOMPATIBLE "$(refuses thief.apk)" "Android on the one of the thief"
 is 1.2 "$(version)" "still there"
 stand_in -D
-echo "== and it is the same phone as before, and connects"
+echo "== and it is still signed in, and connects"
 tomorrow; words
-is yes "$([ "$(number)" = "$mine" ] && echo yes || echo no)" "the number of before"
+is yes "$(hand has Connect >/dev/null && echo yes || echo no)" "signed in as before"
 hand tap Connect; for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 3; grep -q "You are in" <<<"$(words 160)" && break; done; words 300; pic 5-on
 is yes "$(grep -q "You are in" <<<"$(words 160)" && echo yes || echo no)" "connected"
 inside "logcat -d -v time" 2>/dev/null >out/log-end.txt

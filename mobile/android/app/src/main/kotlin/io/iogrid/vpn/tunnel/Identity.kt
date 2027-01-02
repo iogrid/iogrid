@@ -4,14 +4,11 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Log
-import androidx.core.content.edit
+import io.iogrid.vpn.core.Device
 import io.iogrid.vpn.core.Keys
-import io.iogrid.vpn.core.News
-import io.iogrid.vpn.core.Numbers
 import io.iogrid.vpn.core.Problem
 import io.iogrid.vpn.core.Trouble
 import java.security.KeyStore
-import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
@@ -19,48 +16,34 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Who this phone is for our server: a number that it has made up itself. */
-class Identity private constructor(val number: String, val alone: Keys, val entry: Keys, val exit: Keys) {
-    val customer = Numbers.customer(number)
+/** Who this phone is for our server: the key that it got when somebody signed in, and its keys of WireGuard. */
+class Identity private constructor(private val device: Device, val alone: Keys, val entry: Keys, val exit: Keys) {
+    val key: String get() = device.key
+    val customer: String get() = device.customer
 
     companion object {
         private var known: Identity? = null
 
-        /** The one of this phone. Call it where waiting is allowed. */
+        /** Nobody is signed in: then there is none, and nothing takes its place. Call it where waiting is allowed. */
         @Synchronized
         fun mine(context: Context): Identity {
-            known?.let { return it }
             val vault = Vault(context)
+            val device = Device.of(vault.read(Vault.DEVICE)) ?: throw Trouble(Problem.SIGN_IN)
+            known?.takeIf { it.key == device.key }?.let { return it }
             fun keys(name: String): Keys {
                 val private = vault.read(name) ?: (Engine.newKey() ?: throw Trouble(Problem.BROKEN)).also { vault.write(name, it) }
                 return Keys(private, Engine.publicKey(private) ?: throw Trouble(Problem.BROKEN))
             }
             // For the way through two computers one for each: the first cannot tell the second whom it has, and the second
             // cannot tell that it has had this phone without the first one between.
-            return Identity(number(context), keys("alone"), keys("entry"), keys("exit")).also { known = it }
+            return Identity(device, keys("alone"), keys("entry"), keys("exit")).also { known = it }
         }
-
-        /** A new one is never made without a word, because a paid month belongs to the one before. */
-        @Synchronized
-        fun number(context: Context): String {
-            val vault = Vault(context)
-            vault.read(NUMBER)?.let { return it }
-            val isLost = vault.has(NUMBER)
-            return Numbers.number(ByteArray(8).also(SecureRandom()::nextBytes)).also { vault.write(NUMBER, it, if (isLost) News.NEW_NUMBER else null) }
-        }
-
-        private const val NUMBER = "number"
     }
 }
 
 /** Small texts, sealed with a key that never leaves the Keystore of Android. They are in no backup: nobody else could open them. */
 internal class Vault(context: Context) {
     private val place = context.applicationContext.getSharedPreferences("vault", Context.MODE_PRIVATE)
-
-    /** Nothing secret, and here so that it is written together with the new number. */
-    var news: News?
-        get() = place.getString(NEWS, null)?.let { kept -> News.entries.firstOrNull { it.name == kept } }
-        set(value) = place.edit { putString(NEWS, value?.name) }
 
     /** Also when nobody can open it any more. */
     fun has(name: String): Boolean = place.contains(name)
@@ -81,14 +64,20 @@ internal class Vault(context: Context) {
         }
     }
 
-    fun write(name: String, text: String, news: News? = null) {
-        val sealed = keystore {
-            val cipher = Cipher.getInstance(FORM).apply { init(Cipher.ENCRYPT_MODE, key() ?: make(KEY)) }
-            cipher.updateAAD(name.toByteArray())
-            Base64.getEncoder().encodeToString(cipher.iv + cipher.doFinal(text.toByteArray()))
-        }
-        val isKept = place.edit().putString(name, sealed).apply { if (news != null) putString(NEWS, news.name) }.commit()
-        if (!isKept) throw Trouble(Problem.BROKEN)
+    fun write(name: String, text: String) = change(mapOf(name to text))
+
+    /** All of it or nothing. null: that one goes. */
+    fun change(what: Map<String, String?>) {
+        val sealed = what.mapValues { (name, text) -> text?.let { seal(name, it) } }
+        val all = place.edit()
+        sealed.forEach { (name, text) -> all.putString(name, text) }
+        if (!all.commit()) throw Trouble(Problem.BROKEN)
+    }
+
+    private fun seal(name: String, text: String): String = keystore {
+        val cipher = Cipher.getInstance(FORM).apply { init(Cipher.ENCRYPT_MODE, key() ?: make(KEY)) }
+        cipher.updateAAD(name.toByteArray())
+        Base64.getEncoder().encodeToString(cipher.iv + cipher.doFinal(text.toByteArray()))
     }
 
     /** null: Android has it no more, or never had. */
@@ -117,10 +106,19 @@ internal class Vault(context: Context) {
         throw Trouble(Problem.NO_KEY)
     }
 
-    private companion object {
-        const val STORE = "AndroidKeyStore"
-        const val KEY = "iogrid"
-        const val FORM = "AES/GCM/NoPadding"
-        const val NEWS = "news"
+    companion object {
+        /** The key of this phone, and the sign-in of the person. */
+        const val DEVICE = "device"
+        const val SIGN_IN = "sign-in"
+
+        /** The name of a key of this phone that is still to be ended. */
+        const val LEFT = "left"
+
+        /** What belongs to one sign-in alone. Nobody can tell by it that it is the same phone as before. */
+        val OF_BEFORE = listOf("alone", "entry", "exit", "number", "codes")
+
+        private const val STORE = "AndroidKeyStore"
+        private const val KEY = "iogrid"
+        private const val FORM = "AES/GCM/NoPadding"
     }
 }

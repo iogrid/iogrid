@@ -18,8 +18,8 @@ android {
         applicationId = "io.iogrid.vpn"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         // A library brings files for others too. A phone with such a processor would take the app, and it ends there without our engine.
         ndk { abiFilters.addAll(builtFor.get()) }
     }
