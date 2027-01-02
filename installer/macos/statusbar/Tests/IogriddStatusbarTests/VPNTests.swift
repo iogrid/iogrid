@@ -195,13 +195,13 @@ final class VPNTests: Trial {
         vpn.isOpen = true
         let sign = NSStatusBar.system.statusItem(withLength: 30)
         let host = PanelHost { Panel(vpn: vpn, account: Account(vpn: vpn, name: "Mac", step: .address), note: Note(), ways: PanelWays()) }
-        host.open(at: try XCTUnwrap(sign.button))
         defer {
             _ = vpn.leaveNow()
             vpn.isThere = false
             host.close()
             NSStatusBar.system.removeStatusItem(sign)
         }
+        _ = try open(host, at: try XCTUnwrap(sign.button))
         func look(_ name: String, after seconds: Double = 1) throws {
             RunLoop.main.run(until: Date().addingTimeInterval(seconds))
             print("\(name): \(vpn.status.map { "\($0.state) \($0.place) \($0.reason) \($0.available)" } ?? "silent") \(vpn.refused)")
