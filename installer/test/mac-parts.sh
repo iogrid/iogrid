@@ -7,7 +7,7 @@
 #
 # It needs Xcode and Go, and Rust unless IOGRIDD_ARM64 and IOGRIDD_AMD64 are the iogridd of this tree, with their whole paths.
 # Apple signs nothing for a trial. So the programs here fetch from this Mac itself, and Apple's part of the proof is answered
-# by a folder of this test. The last part asks macOS itself, with a package that people have.
+# by a folder of this test. What macOS itself says of a package is tried in mac-wrong-packages.sh.
 #
 # Without these two it says what it has not tried. No secret is printed or named in a command.
 #   SIGN_IN   a file with the line with which the app signs in to the VPN: the VPN is on while the package comes
@@ -123,17 +123,13 @@ name=$(echo "$3" | sed 's/^-R=\(identifier "[^"]*"\).*/\1/')
 exec /usr/bin/codesign --verify --strict "-R=$name" "$4"
 EOF
 chmod 755 "$made"/kit/{pkgutil,spctl,codesign}
-ours() { # <name> <version> <-X ...>
-    local arch its=github.com/iogrid/iogrid/vpn
-    for arch in arm64 amd64; do
-        (cd vpn && GOWORK=off CGO_ENABLED=0 GOARCH=$arch go build -trimpath -o "$made/$1-$arch" \
-            -ldflags "-X main.version=$2 -X $its/computer.team=$team $3" ./cmd/iogrid-vpn)
-        codesign -f -s - -i io.iogrid.vpn "$made/$1-$arch"
-    done
-}
-ours vpn "$version" "-X github.com/iogrid/iogrid/vpn/computer.kit=$made/kit -X github.com/iogrid/iogrid/vpn/computer.versions=http://$here \
--X github.com/iogrid/iogrid/vpn/earn.Service=http://$here"
-ours real "$published" ""
+its=github.com/iogrid/iogrid/vpn
+for arch in arm64 amd64; do
+    (cd vpn && GOWORK=off CGO_ENABLED=0 GOARCH=$arch go build -trimpath -o "$made/vpn-$arch" \
+        -ldflags "-X main.version=$version -X $its/computer.team=$team -X $its/computer.kit=$made/kit \
+        -X $its/computer.versions=http://$here -X $its/earn.Service=http://$here" ./cmd/iogrid-vpn)
+    codesign -f -s - -i io.iogrid.vpn "$made/vpn-$arch"
+done
 make -C installer/macos programs VERSION="$version" ARM64="$made/iogridd-arm64" AMD64="$made/iogridd-amd64"
 # The signature of the app is not Apple's either.
 mkdir "$made/mac"
@@ -142,7 +138,8 @@ codesign -f -s - "$made/mac/iogridd.app"
 COPYFILE_DISABLE=1 tar --format ustar --no-xattrs -czf installer/macos/dist/Mac.tar.gz -C "$made/mac" iogridd iogridd.app
 none=$(printf '0%.0s' {1..40})
 make -C installer/macos/vpn program package VERSION="$version" COMMIT="$none" ARM64="$made/vpn-arm64" AMD64="$made/vpn-amd64"
-make -C installer/macos package VERSION="$version" COMMIT="$none" VPN=vpn/build/iogrid-vpn-component.pkg
+# As we publish it: without the VPN in it.
+make -C installer/macos package VERSION="$version" COMMIT="$none"
 small=$made/small.pkg
 cp installer/macos/vpn/dist/iogrid-vpn.pkg "$small"
 mkdir "$made/www/v$version"
@@ -283,22 +280,6 @@ check "it has gone" is "$code" 0
 sign_ends
 check "what was downloaded too" not sudo test -e "$state"
 check "and its note" [ ! -e "$public" ]
-left >"$made/after"
-check "nothing is left" diff "$made/before" "$made/after"
-
-part "a package that people have, and what macOS itself says of it"
-# The same program without the folder of this test, and it fetches from our own address.
-kind=$(uname -m | sed s/x86_64/amd64/)
-sudo "$made/real-$kind" install
-if sudo "$P" parts add >"$made/added" 2>&1; then code=0; else code=$?; fi
-check "macOS has proved it, and it has come" is "$code" 0
-[ "$code" = 0 ] || { cat "$made/added"; sudo cat "$folder/earn/log"; }
-if [ "$published" = 0.1.24 ]; then
-    check "that one cannot keep anything" not sudo "$P" parts remove --keep models
-    check "so nothing is gone" [ -x /usr/local/iogrid/iogridd ]
-fi
-check "that one goes too" sudo "$P" parts remove --forget
-sign_ends
 left >"$made/after"
 check "nothing is left" diff "$made/before" "$made/after"
 

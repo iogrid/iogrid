@@ -87,7 +87,8 @@ There it is one app, in Swift, that the person knows already from the top of his
 - **11:** No note of what was added: the whole ioGrid is one package, and it is there or not. Taking away is one question for all of it, the VPN and the app too.
   It offers to keep what took a day to download, and the key of this Mac in the account. A note of what stays is on the disk before the first file goes; nothing is moved.
   *Pattern: a write-ahead note. Keep first, delete after: whatever stops it in the middle loses nothing that was to stay.*
-- **12:** The package brings the VPN's program and the app too, in the same version. The VPN stays on or off as it was.
+- **12:** The package that we publish brings iogridd and the app, and not the VPN's program. That one stays as it is, on or off, and it is the same version already:
+  the app asks for no other. Of the app there is one, and both packages bring the same.
 
 ### One way through it, on Linux
 

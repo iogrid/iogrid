@@ -86,7 +86,8 @@ func isAccepted(ctx context.Context, u *updates, file string) error {
 	return nil
 }
 
-// hasOurPapers: these names are what macOS installs the parts of it under. The VPN can be in it too.
+// hasOurPapers: these names are what macOS installs the parts of it under. The one that we publish is without the VPN, and
+// one with it (installer/macos/Makefile) is ours too.
 func hasOurPapers(folder string, want release) error {
 	all, err := filepath.Glob(filepath.Join(folder, "*.pkg"))
 	if err != nil {
