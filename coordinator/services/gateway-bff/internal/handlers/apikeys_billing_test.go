@@ -349,3 +349,29 @@ func TestBillingAPIKeyStore_DeleteOtherErrorsBubbleUp(t *testing.T) {
 		t.Fatalf("Delete: internal error should NOT map to ErrAPIKeyNotFound, got %v", err)
 	}
 }
+
+// pagedBilling has one key on each page, and the second page begins with the last one of the first, as it does when
+// somebody makes a key meanwhile.
+type pagedBilling struct {
+	billingv1connect.ApiKeyServiceClient
+	pages map[string]*billingv1.ListApiKeysResponse
+}
+
+func (p pagedBilling) ListApiKeys(_ context.Context, req *connect.Request[billingv1.ListApiKeysRequest]) (*connect.Response[billingv1.ListApiKeysResponse], error) {
+	return connect.NewResponse(p.pages[req.Msg.GetPage().GetPageToken()]), nil
+}
+
+func TestBillingAPIKeyStore_ListsEveryPage(t *testing.T) {
+	key := func() *billingv1.ApiKey {
+		return &billingv1.ApiKey{Id: &commonv1.UUID{Value: uuid.NewString()}, WorkspaceId: &commonv1.UUID{Value: uuid.NewString()}}
+	}
+	first, second := key(), key()
+	store := NewBillingAPIKeyStore(pagedBilling{pages: map[string]*billingv1.ListApiKeysResponse{
+		"":    {ApiKeys: []*billingv1.ApiKey{first}, Page: &commonv1.PageResponse{NextPageToken: "200"}},
+		"200": {ApiKeys: []*billingv1.ApiKey{first, second}},
+	}})
+	keys, err := store.List(t.Context(), uuid.New())
+	if err != nil || len(keys) != 2 || keys[1].ID.String() != second.GetId().GetValue() {
+		t.Fatalf("%v, %v", keys, err)
+	}
+}

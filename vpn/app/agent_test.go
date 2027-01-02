@@ -24,6 +24,7 @@ type service struct {
 	status  computer.Status
 	isGone  bool
 	refuses computer.Problem
+	soon    computer.Problem // it refuses from the next order on
 	fails   computer.Problem // the next "on"
 	lines   []string
 }
@@ -35,6 +36,9 @@ func (s *service) computer() Computer {
 		s.lines = append(s.lines, string(line))
 		if s.isGone {
 			return nil, errors.New("nobody is there")
+		}
+		if s.soon != "" && !strings.Contains(string(line), "\"status\"") {
+			s.refuses, s.soon = s.soon, ""
 		}
 		if s.refuses != "" {
 			return json.Marshal(trouble{s.refuses})

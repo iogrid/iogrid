@@ -89,9 +89,9 @@ const WORDS: Record<Key, RegExp> = {
   gpu: /\bAI models?\b|\bspeech (?:in)?to text\b|\bGPUs?\b|\bgraphics (?:card|chip)s?\b|\binference\b|\bfine-tuning\b|\bLLMs?\b|\bNVIDIA\b|\bCUDA\b/i,
 };
 
-/** The same words where they are no offer. */
+/** The same words where they are no offer. The last one: the VPN, in a container of the person who uses it. */
 const NO_OFFER =
-  /distributed compute (?:mesh|(?:and|\+) bandwidth mesh)|shared compute fleet|container-escape|container registry|App Group container|train AI models|Container images cosign|container image refs you run|CPU\/GPU model|\(CPU, GPU,\s+OS\)/gi;
+  /distributed compute (?:mesh|(?:and|\+) bandwidth mesh)|shared compute fleet|container-escape|container registry|App Group container|train AI models|Container images cosign|container image refs you run|CPU\/GPU model|\(CPU, GPU,\s+OS\)|in a container once a day/gi;
 
 const STATE =
   /\b(?:planned|coming|we plan|not available|cannot be ordered|missing|not (?:\S+ ){0,5}yet)\b/i;

@@ -25,13 +25,13 @@ import (
 // optional payment_authorization field per the EPIC #581 LOCKED MODEL.
 //
 // homes may be nil: then homes are no places of the VPN, and nobody hears of them. ownHome: somebody can go out through
-// their own computer at home.
-func Mount(h chi.Router, st store.Store, logger *slog.Logger, validator APIKeyValidator, escrow *EscrowDeps, homes *Homes, ownHome bool) error {
+// their own computer at home. balances may be nil: then no signed-in device gets in.
+func Mount(h chi.Router, st store.Store, logger *slog.Logger, validator APIKeyValidator, balances Balances, escrow *EscrowDeps, homes *Homes, ownHome bool) error {
 	bell := newBell()
 	h.Route("/v1/vpn", func(r chi.Router) {
 		// Session endpoints
 		r.Post("/sessions", NewRequestSession(st, logger).WithValidator(validator).WithEscrow(escrow).Handle)
-		r.Get("/sessions/{sessionID}", NewGetSession(st, logger).Handle)
+		r.Get("/sessions/{sessionID}", NewGetSession(st, balances, logger).Handle)
 		r.Put("/sessions/{sessionID}/confirm", NewConfirmCandidate(st, logger).Handle)
 		r.Post("/sessions/{sessionID}/refresh", NewRefreshSession(st, logger).Handle)
 		r.Post("/sessions/{sessionID}/terminate", NewTerminateSession(st, logger).Handle)
@@ -46,7 +46,7 @@ func Mount(h chi.Router, st store.Store, logger *slog.Logger, validator APIKeyVa
 		// migrate. The mobile handler returns the complete WG peer
 		// config in one round-trip so PacketTunnelProvider can call
 		// WireGuardAdapter.start without follow-up calls.
-		r.Post("/sessions/mobile", NewRequestMobileSession(st, logger).withBell(bell).WithValidator(validator).Handle)
+		r.Post("/sessions/mobile", NewRequestMobileSession(st, logger).withBell(bell).WithValidator(validator).withBalances(balances).Handle)
 
 		// Provider lifecycle:
 		// - POST /providers/{id}/register — daemon's first call on startup,

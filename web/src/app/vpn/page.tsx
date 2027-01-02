@@ -159,7 +159,7 @@ export default async function VpnPage({ searchParams }: { searchParams: Promise<
               }
             />
             <Row title="Your internet provider, or the WLAN of a hotel" more="They see that you use a VPN, and not what you open." />
-            <Row title="ioGrid" more="It knows a number and no name, and counts how much goes through, not what.">
+            <Row title="ioGrid" more="It knows a number and no name, or your account if the device is signed in. It counts how much goes through, not what.">
               <ButtonLink look="word" href="/privacy">
                 What we keep
               </ButtonLink>

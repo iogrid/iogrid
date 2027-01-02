@@ -26,6 +26,7 @@ type others struct {
 	dark  map[uuid.UUID]bool      // Macs of which nobody knows
 	away  error                   // identity-svc does not answer
 	first func()                  // runs before the workspace is told
+	boxes map[uuid.UUID]string    // the mailbox of somebody who shares it; everybody else has one alone
 }
 
 func (o *others) FirstWorkspace(_ context.Context, owner uuid.UUID) (uuid.UUID, error) {
@@ -33,6 +34,13 @@ func (o *others) FirstWorkspace(_ context.Context, owner uuid.UUID) (uuid.UUID, 
 		o.first()
 	}
 	return o.home[owner], o.away
+}
+
+func (o *others) Mailbox(_ context.Context, person uuid.UUID) (string, error) {
+	if box, ok := o.boxes[person]; ok {
+		return box, o.away
+	}
+	return person.String(), o.away
 }
 
 func (o *others) GoodMac(_ context.Context, mac uuid.UUID) (bool, time.Time, error) {

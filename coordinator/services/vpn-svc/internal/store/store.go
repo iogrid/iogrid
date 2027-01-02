@@ -76,8 +76,13 @@ type Store interface {
 	// customer as terminated. Used by /logout to cascade key-revoke (#549)
 	// — without this a compromised key keeps serving traffic until the
 	// stale-cleanup tick fires (5 min). Returns the count of sessions
-	// terminated by this call (0 if none were active).
-	TerminateAllForCustomer(ctx context.Context, customerID uuid.UUID, exitReason string) (int, error)
+	// terminated by this call (0 if none were active). Those of signed-in
+	// devices go on unless andDevices.
+	TerminateAllForCustomer(ctx context.Context, customerID uuid.UUID, exitReason string, andDevices bool) (int, error)
+
+	// ToCharge and Charged are for the connections of signed-in devices: see charge.go.
+	ToCharge(ctx context.Context) ([]Use, error)
+	Charged(ctx context.Context, session uuid.UUID, bytes int64, end string) (ended bool, err error)
 
 	// ListActiveSessionsByRegion lists all active sessions in a region.
 	ListActiveSessionsByRegion(ctx context.Context, region string) ([]*Session, error)
@@ -454,6 +459,10 @@ type Session struct {
 	TerminatedAt    *time.Time
 	LastActivityAt  time.Time
 	ExitReason      string
+	// KeyID is the key of a signed-in device. Then the customer is a workspace, and its balance pays. ChargedBytes is what
+	// billing-svc has counted of such a connection.
+	KeyID        uuid.NullUUID
+	ChargedBytes int64
 	// ProviderWgPublicKey is set by the provider daemon via BindProvider
 	// once it has allocated a peer slot for this customer. The customer
 	// SDK reads it via GetSession to know which key to authenticate against.

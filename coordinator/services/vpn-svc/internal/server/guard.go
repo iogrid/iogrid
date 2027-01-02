@@ -36,6 +36,8 @@ type Access struct {
 	Customers APIKeyValidator
 	// Traffic takes what the computers measure and answers the operator. nil: there are no such routes.
 	Traffic Traffic
+	// Balances is what the VPN of signed-in devices is paid from. nil: none of them gets in.
+	Balances Balances
 	// Months uses paid months. nil: there are no such routes.
 	Months Months
 	// Stops says whose VPN an administrator has stopped. nil: nobody's, and there are no such routes.
@@ -65,10 +67,10 @@ type Access struct {
 //	POST sessions/home                  the same
 //	POST months, months/take-off        the same
 //	POST forget                         anybody, with the number that is to be deleted in the body: see erase.go
-//	*    sessions/{id}...               the customer the session belongs to
+//	*    sessions/{id}...               the customer the session belongs to; of a signed-in person the one device
 //	POST sessions/{id}/bind-provider    the provider the session is assigned to
 //	*    providers/{id}/...             that provider; register and health only when it may be an exit
-//	*    customers/{id}/...             that customer
+//	*    customers/{id}/...             that customer, without the connections of signed-in devices; such a device reads the plan only
 //	*    operator/...                   only services of ours (gateway-bff, for an administrator)
 //
 // A customer whose VPN is stopped reads his plan and his sessions and can end them, and gets nothing else.
@@ -88,14 +90,14 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 				}
 			})
 		})
-		if err = Mount(r, exits, logger, validator, escrow, access.Homes, access.OwnHome); err == nil && access.Traffic != nil {
+		if err = Mount(r, exits, logger, validator, access.Balances, escrow, access.Homes, access.OwnHome); err == nil && access.Traffic != nil {
 			MountTraffic(r, access.Traffic)
 		}
 		if err == nil && access.Months != nil && validator != nil {
-			MountMonths(r, st, validator, access.Months, access.Stops, logger)
+			MountMonths(r, st, validator, access.Balances, access.Months, access.Stops, logger)
 		}
 		if err == nil && access.Homes != nil && validator != nil {
-			MountHomes(r, st, validator, *access.Homes, logger)
+			MountHomes(r, st, validator, access.Balances, *access.Homes, logger)
 		}
 		if access.Stops != nil {
 			MountStops(r, access.Stops)
@@ -172,7 +174,14 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 					return false
 				}
 			}
-			mine = func(s *store.Session) bool { return s.CustomerID == customer }
+			mine = func(s *store.Session) bool {
+				// The others of the workspace have keys there too, and the device is somebody's own.
+				device := ""
+				if s.KeyID.Valid {
+					device = s.KeyID.UUID.String()
+				}
+				return s.CustomerID == customer && device == key.Device
+			}
 		}
 		s, err := st.GetSession(r.Context(), id)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -204,15 +213,37 @@ func (a Access) admit(w http.ResponseWriter, r *http.Request, st store.Store, ke
 		return ok
 
 	case len(p) >= 2 && p[0] == "customers":
-		id, _, ok := a.customer(w, r)
+		id, key, ok := a.customer(w, r)
 		if named, _ := uuid.Parse(p[1]); ok && named != id {
 			svcauth.Error(w, http.StatusForbidden, "permission_denied", "not your account")
 			return false
 		}
+		if ok && key.Device != "" {
+			if len(p) != 3 || p[2] != "plan" {
+				svcauth.Error(w, http.StatusForbidden, "permission_denied", "a signed-in device reads only its plan here")
+				return false
+			}
+		}
+		*r = *r.WithContext(context.WithValue(r.Context(), askedWith{}, key))
 		return ok
 	}
 	svcauth.Refuse(w, a.ServiceToken)
 	return false
+}
+
+// askedWith is the API key of a request about a customer, for the handler behind admit. A service of ours has none.
+type askedWith struct{}
+
+func isDevice(r *http.Request) bool {
+	key, _ := r.Context().Value(askedWith{}).(Key)
+	return key.Device != ""
+}
+
+// seesDevices says whether the connections of signed-in devices are for the one who asks. To an API key they are not:
+// everybody in a workspace can have one, and each device is somebody's own.
+func seesDevices(r *http.Request) bool {
+	_, withKey := r.Context().Value(askedWith{}).(Key)
+	return !withKey
 }
 
 // customer returns the account the request's API key belongs to.

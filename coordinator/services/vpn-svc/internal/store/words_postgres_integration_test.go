@@ -36,6 +36,9 @@ func TestPostgresEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 		"goes: the question of a phone for a second key and the answer; TakeSecondKey empties both when the phone has it": `
 			vpn_sessions.mlkem768_answer vpn_sessions.mlkem768_key
 		`,
+		"goes: which device of a signed-in person had a connection; Forget empties it after a month, and Erase at once": `
+			vpn_sessions.key_id
+		`,
 		"stays: a fingerprint of a secret that only the phone knew, so that a paid month counts once": `
 			vpn_months.used
 		`,
@@ -85,7 +88,7 @@ func TestPostgresTheFileOfAPerson(t *testing.T) {
 		"vpn_refusals":                "how often a place could not be given to somebody; nothing says to whom",
 		"vpn_refusal_hours":           "the same by the hour",
 		"vpn_network_stops":           "the address of a network with many new numbers; nothing says who was there",
-	}, "")
+	}, "vpn_sessions.key_id")
 
 	zoe := kept.Person{ID: uuid.New(), Workspaces: []uuid.UUID{uuid.New()}}
 	other, mac, admin := uuid.New(), uuid.New(), uuid.New()

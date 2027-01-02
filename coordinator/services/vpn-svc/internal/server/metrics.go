@@ -58,6 +58,14 @@ var (
 		Help:      "Provider re-registered with a changed WG server pubkey (forces bound-session invalidation, #762)",
 	})
 
+	// TrafficAboveALine grows when a computer counts wrong, or says what is not so.
+	TrafficAboveALine = promauto.NewCounter(prometheus.CounterOpts{
+		Namespace: "iogrid",
+		Subsystem: "vpn_svc",
+		Name:      "traffic_above_a_line_bytes_total",
+		Help:      "Bytes that computers have counted and that were not taken, because no line of 1 Gbit/s carries them in the time",
+	})
+
 	ICECandidatesRegistered = promauto.NewCounter(prometheus.CounterOpts{
 		Namespace: "iogrid",
 		Subsystem: "vpn_svc",
@@ -83,7 +91,7 @@ var (
 	// outcome. Splits the new mobile bring-up flow from the legacy
 	// daemon-driven /sessions counter so dashboards + alerts can
 	// observe mobile separately. Labels:
-	//   outcome ∈ {created, no_peer, no_kind, share_used, stopped, too_many_new, network_stopped, bad_request, unauthorized, internal_error}
+	//   outcome ∈ {created, no_peer, no_kind, share_used, balance_empty, account_frozen, stopped, too_many_new, network_stopped, bad_request, unauthorized, internal_error}
 	// — matches the handler's response paths in
 	// internal/server/handlers.go::RequestMobileSession.Handle.
 	MobileSessionRequests = promauto.NewCounterVec(prometheus.CounterOpts{

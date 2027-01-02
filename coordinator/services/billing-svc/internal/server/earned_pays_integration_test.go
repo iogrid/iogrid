@@ -26,6 +26,10 @@ func (o oneOwner) FirstWorkspace(_ context.Context, owner uuid.UUID) (uuid.UUID,
 	return o.home, nil
 }
 
+func (o oneOwner) Mailbox(_ context.Context, person uuid.UUID) (string, error) {
+	return person.String(), nil
+}
+
 func (oneOwner) GoodMac(context.Context, uuid.UUID) (bool, time.Time, error) {
 	return true, time.Time{}, nil
 }

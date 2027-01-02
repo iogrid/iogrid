@@ -11,6 +11,8 @@ const (
 	RefusedNoComputer = "no_peer"
 	RefusedNoKind     = "no_kind" // none of the kind that was asked for
 	RefusedShareUsed  = "share_used"
+	RefusedEmpty      = ExitReasonBalanceEmpty  // of a signed-in device, as the next one
+	RefusedFrozen     = ExitReasonAccountFrozen // we have stopped the account
 	RefusedStopped    = "stopped"
 	RefusedTooManyNew = "too_many_new"    // a new number, just after too many others from the same network
 	RefusedNetwork    = "network_stopped" // a new number, and an administrator has stopped those of its network

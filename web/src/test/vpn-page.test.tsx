@@ -418,7 +418,7 @@ describe("the page", () => {
       "What you read and write on websites with a lock stays closed to it.",
       "Today they are ioGrid’s own, in data centers.",
       "each only after a yes of its owner",
-      "It knows a number and no name, and counts how much goes through, not what.",
+      "It knows a number and no name, or your account if the device is signed in. It counts how much goes through, not what.",
     ]) expect(place).toHaveTextContent(fact);
   });
 
@@ -469,7 +469,9 @@ it.each([
 it("the privacy notice has the same facts, and says who looks up the names", () => {
   const { container } = render(<PrivacyPage />);
   for (const fact of [
-    "For the VPN you are a number and no name to us, and we count how much goes through, not what.",
+    "For the VPN you are a number and no name to us. Of a device that is signed in we know the account. We count how much goes through, not what.",
+    "How much of your balance a signed-in device has used on a day is kept like every payment.",
+    "If you got GRID to try the VPN, such a fingerprint stays with the payments, because each mailbox gets them once.",
     "one of our own in a data center today",
     "sees which servers you reach and from which address you come, as your internet provider does without a VPN.",
     "with the address of the computer that you go out through, and not with yours.",

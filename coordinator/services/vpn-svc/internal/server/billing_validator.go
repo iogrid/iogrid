@@ -28,6 +28,9 @@ import (
 // that a second try keeps.
 var errInvalidKey = errors.New("invalid api key")
 
+// vpnScope is that of the key of a signed-in device. It is good here alone; the keys of every other scope are not.
+const vpnScope = "vpn"
+
 // BillingValidator authenticates raw API keys against billing-svc.ValidateApiKey.
 type BillingValidator struct {
 	client billingv1connect.ApiKeyServiceClient
@@ -52,7 +55,7 @@ func (v *BillingValidator) Validate(ctx context.Context, apiKey string) (Key, er
 	}
 
 	resp, err := v.client.ValidateApiKey(ctx, connect.NewRequest(&billingv1.ValidateApiKeyRequest{
-		ApiKey: apiKey,
+		ApiKey: apiKey, Scope: vpnScope,
 	}))
 	if err != nil {
 		return Key{}, fmt.Errorf("billing-svc does not say what an API key is worth: %w", err)
@@ -61,8 +64,15 @@ func (v *BillingValidator) Validate(ctx context.Context, apiKey string) (Key, er
 	if !r.GetValid() || r.GetSuspended() {
 		return Key{}, errInvalidKey
 	}
-	return Key{
+	key := Key{
 		Workspace: r.GetWorkspaceId().GetValue(), Customer: r.GetCustomerId().GetValue(), Tier: r.GetTier().String(),
 		Maker: r.GetUserId().GetValue(),
-	}, nil
+	}
+	if r.GetScope() == vpnScope {
+		if key.Device = r.GetKeyId().GetValue(); key.Device == "" {
+			// Without it the device would get the free share of a workspace.
+			return Key{}, errors.New("billing-svc does not say which device a key is of")
+		}
+	}
+	return key, nil
 }

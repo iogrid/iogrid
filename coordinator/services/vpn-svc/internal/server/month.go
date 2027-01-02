@@ -66,6 +66,14 @@ func share(ctx context.Context, st store.Store, customer uuid.UUID, tier string)
 	return used, state, nil
 }
 
+// shareOf is the same for a session that runs. That of a signed-in device has no free share, and its balance decides.
+func shareOf(ctx context.Context, st store.Store, s *store.Session) (used uint64, state pb.QuotaState, err error) {
+	if s.KeyID.Valid {
+		return 0, pb.QuotaState_QUOTA_STATE_OK, nil
+	}
+	return share(ctx, st, s.CustomerID, "")
+}
+
 // letInByAMonth says of a customer who may connect that a paid month is why.
 func letInByAMonth(used uint64, state pb.QuotaState) bool {
 	return used >= FreeTierQuotaBytes && state == pb.QuotaState_QUOTA_STATE_OK
@@ -89,8 +97,8 @@ const (
 )
 
 // MountMonths registers the routes of the paid months.
-func MountMonths(r chi.Router, st store.Store, customers APIKeyValidator, months Months, stops Stops, logger *slog.Logger) {
-	m := monthRoutes{st, customers, months, stops, logger}
+func MountMonths(r chi.Router, st store.Store, customers APIKeyValidator, balances Balances, months Months, stops Stops, logger *slog.Logger) {
+	m := monthRoutes{st, customers, balances, months, stops, logger}
 	r.Post(pathMonths, m.use)
 	r.Post(pathTakeOff, m.takeOff)
 	r.Get("/v1/vpn/customers/{customerID}/plan", m.plan)
@@ -99,6 +107,7 @@ func MountMonths(r chi.Router, st store.Store, customers APIKeyValidator, months
 type monthRoutes struct {
 	st        store.Store
 	customers APIKeyValidator
+	balances  Balances
 	months    Months
 	stops     Stops
 	logger    *slog.Logger
@@ -159,10 +168,10 @@ type monthRequest struct {
 
 var deviceKind = regexp.MustCompile(`^(iphone|ipad|mac|windows|android|linux)?$`)
 
-func (m monthRoutes) read(w http.ResponseWriter, r *http.Request) (in monthRequest, customer uuid.UUID, ok bool) {
+func (m monthRoutes) read(w http.ResponseWriter, r *http.Request) (in monthRequest, customer uuid.UUID, device, ok bool) {
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in); err != nil || in.APIKey == "" || !monthSecret.MatchString(in.Secret) || !deviceKind.MatchString(in.Kind) {
 		respondError(w, http.StatusBadRequest, "api_key and secret (64 hex) are needed; kind is iphone, ipad, mac, windows, android or linux")
-		return in, customer, false
+		return in, customer, false, false
 	}
 	var unpaid error
 	key, err := m.customers.Validate(fromWith(r, m.paid(in.Secret, &unpaid)), in.APIKey)
@@ -170,20 +179,20 @@ func (m monthRoutes) read(w http.ResponseWriter, r *http.Request) (in monthReque
 		// A paid month would have been let in from there, so the trouble is the code.
 		if errors.Is(unpaid, errNotPaid) {
 			respondError(w, http.StatusNotFound, "this month is not paid")
-			return in, customer, false
+			return in, customer, false, false
 		}
 		err = unpaid
 	}
 	if err != nil && !errors.Is(err, errInvalidKey) {
 		respondFault(w, r, err)
-		return in, customer, false
+		return in, customer, false, false
 	}
 	customer, idErr := uuid.Parse(key.Customer)
 	if err != nil || idErr != nil || customer == uuid.Nil {
 		respondError(w, http.StatusUnauthorized, "invalid api_key")
-		return in, customer, false
+		return in, customer, false, false
 	}
-	return in, customer, true
+	return in, customer, key.Device != "", true
 }
 
 // paid tells the limit of new numbers whether the month of this secret is paid, and its name there. To ask, it claims the
@@ -202,7 +211,7 @@ func (m monthRoutes) paid(secret string, why *error) func(context.Context) (name
 
 // use takes the secret of a paid month and gives the device a place on it, and on all that are paid after it.
 func (m monthRoutes) use(w http.ResponseWriter, r *http.Request) {
-	in, customer, ok := m.read(w, r)
+	in, customer, device, ok := m.read(w, r)
 	if !ok {
 		return
 	}
@@ -257,7 +266,7 @@ func (m monthRoutes) use(w http.ResponseWriter, r *http.Request) {
 		respondFault(w, r, fmt.Errorf("a paid month is not written down: %w", err))
 		return
 	}
-	m.answer(w, r, customer, &monthAnswer{Months: n, Complete: complete, Devices: listOf(on, customer)})
+	m.answer(w, r, customer, device, &monthAnswer{Months: n, Complete: complete, Devices: listOf(on, customer)})
 }
 
 // open opens one month, if it is paid, and it follows the one that after names.
@@ -280,7 +289,7 @@ func (m monthRoutes) open(ctx context.Context, customer uuid.UUID, secret, after
 
 // takeOff takes a device off the month and all that follow. Whoever has the secret can take off any of them.
 func (m monthRoutes) takeOff(w http.ResponseWriter, r *http.Request) {
-	in, customer, ok := m.read(w, r)
+	in, customer, _, ok := m.read(w, r)
 	if !ok {
 		return
 	}
@@ -351,21 +360,32 @@ type monthAnswer struct {
 }
 
 // plan is what a customer has: until when he has paid, what he has used of the free share, and why his VPN is stopped if
-// it is.
+// it is. A signed-in device has no free share, and reads its balance instead.
 func (m monthRoutes) plan(w http.ResponseWriter, r *http.Request) {
 	customer, err := uuid.Parse(chi.URLParam(r, "customerID"))
 	if err != nil {
 		respondError(w, http.StatusBadRequest, "invalid customer id")
 		return
 	}
-	m.answer(w, r, customer, nil)
+	m.answer(w, r, customer, isDevice(r), nil)
 }
 
-func (m monthRoutes) answer(w http.ResponseWriter, r *http.Request, customer uuid.UUID, month *monthAnswer) {
-	used, err := m.st.SumCustomerBytesThisMonth(r.Context(), customer)
-	if err != nil {
-		respondFault(w, r, err)
-		return
+func (m monthRoutes) answer(w http.ResponseWriter, r *http.Request, customer uuid.UUID, device bool, month *monthAnswer) {
+	type share struct {
+		Used uint64 `json:"used_bytes"`
+		Free uint64 `json:"free_bytes"`
+	}
+	var free *share
+	var balance *purse
+	if device {
+		balance = purseOf(r.Context(), m.balances, customer)
+	} else {
+		used, err := m.st.SumCustomerBytesThisMonth(r.Context(), customer)
+		if err != nil {
+			respondFault(w, r, err)
+			return
+		}
+		free = &share{used, FreeTierQuotaBytes}
 	}
 	until, err := m.st.PaidUntil(r.Context(), customer)
 	if err != nil {
@@ -373,12 +393,12 @@ func (m monthRoutes) answer(w http.ResponseWriter, r *http.Request, customer uui
 		return
 	}
 	out := struct {
-		PaidUntil *time.Time  `json:"paid_until,omitempty"`
-		Used      uint64      `json:"used_bytes"`
-		Free      uint64      `json:"free_bytes"`
-		Stopped   *store.Stop `json:"stopped,omitempty"`
+		PaidUntil *time.Time `json:"paid_until,omitempty"`
+		*share
+		Balance *purse      `json:"balance,omitempty"`
+		Stopped *store.Stop `json:"stopped,omitempty"`
 		*monthAnswer
-	}{Used: used, Free: FreeTierQuotaBytes, monthAnswer: month}
+	}{share: free, Balance: balance, monthAnswer: month}
 	if m.stops != nil {
 		is, err := m.stops.Of(r.Context(), customer)
 		if err != nil {
