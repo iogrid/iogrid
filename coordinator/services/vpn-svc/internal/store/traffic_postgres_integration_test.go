@@ -33,9 +33,21 @@ func traffic(t *testing.T) (*Traffic, *Postgres, uuid.UUID, func(customer uuid.U
 
 func add(t *testing.T, tr *Traffic, machine, run uuid.UUID, want int, all ...Measured) {
 	t.Helper()
-	kept, err := tr.Add(context.Background(), machine, run, all)
-	if err != nil || kept != want {
-		t.Fatalf("taken: %d, %v; want %d", kept, err, want)
+	if added, err := tr.Add(context.Background(), machine, run, all); err != nil || added.Kept != want {
+		t.Fatalf("taken: %d, %v; want %d", added.Kept, err, want)
+	}
+}
+
+// ago moves the beginning of a connection, its end and its last count into the past. Nil leaves one as it is.
+func ago(t *testing.T, p *Postgres, session uuid.UUID, began, ended, counted *time.Duration) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := p.pool.Exec(ctx, `UPDATE vpn_sessions SET created_at = COALESCE(now() - $2::interval, created_at),
+		terminated_at = COALESCE(now() - $3::interval, terminated_at) WHERE id = $1`, session, began, ended); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.pool.Exec(ctx, `UPDATE vpn_traffic SET last_at = COALESCE(now() - $2::interval, last_at) WHERE session_id = $1`, session, counted); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -72,6 +84,96 @@ func TestTraffic_AReportCountsOnceHoweverOftenItComes(t *testing.T) {
 	}
 	if m := all[0]; *m.MonthIn != 305 || *m.MonthOut != 3050 || m.Open != 1 || m.Day != 1 || !m.Online {
 		t.Errorf("the hours of the machine do not add up to the same: %+v", m)
+	}
+}
+
+// A guest pays by what the computer says, which can be wrong by mistake or on purpose.
+func TestTraffic_AConnectionGrowsByNoMoreThanALineCarries(t *testing.T) {
+	const GB = 1 << 30
+	tr, p, first, _ := traffic(t)
+	ctx, guest, run := t.Context(), connected(t, p, uuid.New(), first, ofADevice()), uuid.New()
+	had := int64(0)
+	// says lets a computer count, and looks that between least and most seconds of a line are taken of it.
+	says := func(when string, machine, run uuid.UUID, in, out int64, least, most float64, newAbove int) {
+		t.Helper()
+		added, err := tr.Add(ctx, machine, run, []Measured{{SessionID: guest, BytesIn: in, BytesOut: out}})
+		if err != nil || added.Kept != 1 || added.NewAbove != newAbove {
+			t.Fatalf("%s: %+v, %v", when, added, err)
+		}
+		all, err := p.ToCharge(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := had
+		for _, u := range all {
+			if u.Session == guest {
+				now = u.Bytes
+			}
+		}
+		if s := float64(now-had) / aLine; s < least || s > most {
+			t.Errorf("%s: %d bytes are to be charged, which are %.3f seconds of a line; want %v to %v", when, now-had, s, least, most)
+		}
+		had = now
+		if _, err := p.Charged(ctx, guest, now, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	second := func(n int) *time.Duration { d := time.Duration(n) * time.Second; return &d }
+
+	ago(t, p, guest, second(20), nil, nil)
+	says("after 20 seconds", first, run, 1<<50, 3<<50, 19, 40, 1)
+	if c := one(t, tr, Which{}); *c.BytesOut/3 > *c.BytesIn+1 || *c.BytesIn > *c.BytesOut/3+1 {
+		t.Errorf("of 1 to 3 parts %d in and %d out are taken", *c.BytesIn, *c.BytesOut)
+	}
+	ago(t, p, guest, nil, nil, second(3600))
+	says("the same again after an hour", first, run, 1<<50, 3<<50, 0, 0, 0)
+	ago(t, p, guest, nil, nil, second(3600))
+	says("a GB more after an hour", first, run, 1<<50, 3<<50+GB, float64(GB)/aLine, float64(GB)/aLine, 0)
+	says("at once 1000 GB more", first, run, 1<<50, 3<<50+1001*GB, 0, 20, 0)
+	says("its program is started anew, and counts from the beginning", first, uuid.New(), 1000*GB, 0, 0, 20, 0)
+
+	// The connection moves on, and the computer before counts on.
+	other := uuid.New()
+	if _, err := p.pool.Exec(ctx, `INSERT INTO vpn_providers (id, region, status, last_seen_at) VALUES ($1, 'de-frankfurt', 'healthy', now())`, other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.pool.Exec(ctx, `UPDATE vpn_sessions SET current_provider_id = $2 WHERE id = $1`, guest, other); err != nil {
+		t.Fatal(err)
+	}
+	ago(t, p, guest, second(36_000), nil, second(60))
+	says("the next computer", other, run, 0, 5000*GB, 59, 80, 0)
+	says("the one before", first, uuid.New(), 5000*GB, 0, 0, 20, 0)
+
+	// It is over. The last count comes after that, for the time until then.
+	ago(t, p, guest, nil, second(600), second(630))
+	says("the last count", other, run, 0, 10_000*GB, 29, 31, 0)
+	for n := range int64(3) {
+		ago(t, p, guest, nil, second(600), second(600))
+		says("after its end", other, run, 0, (11_000+n)*GB, 0, 0, 0)
+	}
+
+	days, err := tr.Machines(ctx)
+	sum := int64(0)
+	for _, m := range days {
+		sum += *m.MonthIn + *m.MonthOut
+	}
+	if err != nil || sum != had {
+		t.Errorf("the hours of the computers have %d bytes, the connection %d, %v", sum, had, err)
+	}
+}
+
+// Of a count that the version before has added, nothing was written beside it.
+func TestTraffic_ARowFromBeforeGoesOn(t *testing.T) {
+	tr, p, machine, connect := traffic(t)
+	id, run := connect(uuid.New()), uuid.New()
+	if _, err := p.pool.Exec(t.Context(), `INSERT INTO vpn_traffic (session_id, provider_id, run, bytes_in, bytes_out) VALUES ($1, $2, $3, 100, 1000)`, id, machine, run); err != nil {
+		t.Fatal(err)
+	}
+	if added, err := tr.Add(t.Context(), machine, run, []Measured{{SessionID: id, BytesIn: 130, BytesOut: 1300}}); err != nil || added != (Added{Kept: 1}) {
+		t.Fatalf("%+v, %v", added, err)
+	}
+	if c := one(t, tr, Which{}); *c.BytesIn != 130 || *c.BytesOut != 1300 {
+		t.Errorf("the connection has %d in and %d out, want 130 and 1300", *c.BytesIn, *c.BytesOut)
 	}
 }
 

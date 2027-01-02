@@ -58,6 +58,14 @@ var (
 		Help:      "Provider re-registered with a changed WG server pubkey (forces bound-session invalidation, #762)",
 	})
 
+	// TrafficAboveALine grows when a computer counts wrong, or says what is not so.
+	TrafficAboveALine = promauto.NewCounter(prometheus.CounterOpts{
+		Namespace: "iogrid",
+		Subsystem: "vpn_svc",
+		Name:      "traffic_above_a_line_bytes_total",
+		Help:      "Bytes that computers have counted and that were not taken, because no line of 1 Gbit/s carries them in the time",
+	})
+
 	ICECandidatesRegistered = promauto.NewCounter(prometheus.CounterOpts{
 		Namespace: "iogrid",
 		Subsystem: "vpn_svc",

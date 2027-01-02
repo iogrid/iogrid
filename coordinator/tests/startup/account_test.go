@@ -161,6 +161,12 @@ func TestASignedInDevicePaysByTheGigabyte(t *testing.T) {
 		t.Helper()
 		return fmt.Sprint(vpn.query(t, `SELECT CASE WHEN terminated_at IS NULL THEN '' ELSE coalesce(exit_reason, 'ended') END FROM vpn_sessions WHERE id = $1`, d.session)[0][0])
 	}
+	// An hour goes by: of a count is taken what a line carries in the time since the one before.
+	anHour := func() {
+		t.Helper()
+		vpn.query(t, `UPDATE vpn_sessions SET created_at = created_at - interval '1 hour' WHERE key_id IS NOT NULL`)
+		vpn.query(t, `UPDATE vpn_traffic SET last_at = last_at - interval '1 hour'`)
+	}
 	report()
 	connects(phone, 1)
 	connects(laptop, 2)
@@ -168,6 +174,7 @@ func TestASignedInDevicePaysByTheGigabyte(t *testing.T) {
 	// The laptop is signed out, and the same gigabyte of the phone is told twice.
 	says(t, p.bff, "DELETE", "/api/v1/vpn/devices/"+laptop.ID, "Authorization", person, "", 204)
 	measured[phone.session] = gigabyte
+	anHour()
 	report()
 	report()
 	inARound(t, "one gigabyte is paid and the laptop is off", func() bool {
@@ -183,6 +190,7 @@ func TestASignedInDevicePaysByTheGigabyte(t *testing.T) {
 	into(t, says(t, p.bff, "POST", "/api/v1/vpn/devices", "Authorization", person, `{"name":"Tablet"}`, 201), tablet)
 	connects(tablet, 3)
 	measured[tablet.session] = gigabyte / 2
+	anHour()
 	report()
 	inARound(t, "half a gigabyte is paid", func() bool { return balance().Available != "1000000000" })
 	if b := balance(); b != (vpnBalance{"500000000", "1000000000", "given"}) {
@@ -191,6 +199,7 @@ func TestASignedInDevicePaysByTheGigabyte(t *testing.T) {
 
 	// More than is left: all of it goes, nothing is owed, and both are off.
 	measured[phone.session] = 3 * gigabyte
+	anHour()
 	report()
 	inARound(t, "nothing is left and both are off", func() bool {
 		return balance().Available == "0" && endOf(phone) == "balance_empty" && endOf(tablet) == "balance_empty"

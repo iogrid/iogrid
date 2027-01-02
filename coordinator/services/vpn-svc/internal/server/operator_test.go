@@ -1,14 +1,17 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/iogrid/iogrid/coordinator/services/vpn-svc/internal/store"
 	"github.com/iogrid/iogrid/coordinator/shared/goal"
@@ -21,12 +24,14 @@ type told struct {
 	which         store.Which
 	days          int
 	rows          int
+	above         store.Added
 	fault         error
 }
 
-func (f *told) Add(_ context.Context, provider, run uuid.UUID, all []store.Measured) (int, error) {
+func (f *told) Add(_ context.Context, provider, run uuid.UUID, all []store.Measured) (store.Added, error) {
 	f.provider, f.run, f.measured = provider, run, all
-	return len(all), f.fault
+	f.above.Kept = len(all)
+	return f.above, f.fault
 }
 func (f *told) Machines(context.Context) ([]store.Machine, error) { return []store.Machine{}, nil }
 func (f *told) Connections(_ context.Context, w store.Which) ([]store.Connection, error) {
@@ -87,6 +92,30 @@ func TestTraffic_AComputerReportsForItself(t *testing.T) {
 	}
 	if code, _ := g.call(t, http.MethodPost, path, "Authorization", "Bearer "+g.credA, `{"sessions":[]}`); code != http.StatusBadRequest {
 		t.Errorf("a report without its run: %d, want 400", code)
+	}
+}
+
+// What is above a line is in the metrics each time, and in the log once: which computer, and nothing of whom it served.
+func TestTraffic_ACountAboveALineIsSeen(t *testing.T) {
+	var log bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	g, had := bootGuarded(t, nil, svcToken), testutil.ToFloat64(TrafficAboveALine)
+	for i, first := range []int{1, 0} {
+		g.traffic.above = store.Added{Above: 500, NewAbove: first}
+		code, body := g.call(t, http.MethodPost, "/v1/vpn/providers/"+g.provA.String()+"/traffic", "Authorization", "Bearer "+g.credA,
+			`{"run":"`+uuid.NewString()+`","sessions":[{"session_id":"`+g.session.String()+`","bytes_in":7,"bytes_out":70}]}`)
+		if code != http.StatusOK || testutil.ToFloat64(TrafficAboveALine)-had != float64(500*(i+1)) {
+			t.Errorf("report %d: %d %s, %v bytes above", i, code, body, testutil.ToFloat64(TrafficAboveALine)-had)
+		}
+	}
+	lines := log.String()
+	if strings.Count(lines, "more than a line carries") != 1 || !strings.Contains(lines, g.provA.String()) {
+		t.Errorf("the log says %s", lines)
+	}
+	if strings.Contains(lines, g.session.String()) || strings.Contains(lines, g.one.String()) {
+		t.Errorf("the log says whose connection it is: %s", lines)
 	}
 }
 

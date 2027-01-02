@@ -81,7 +81,10 @@ func TestTheFreeShareIsWhatWasMeasured(t *testing.T) {
 	if used, err := p.SumCustomerBytesThisMonth(t.Context(), customer); err != nil || used != 3230 {
 		t.Errorf("used %d, %v; want 3230", used, err)
 	}
-	add(t, tr, machine, uuid.New(), 1, Measured{SessionID: measured, BytesIn: 1 << 61, BytesOut: 1 << 61})
+	if _, err := p.pool.Exec(t.Context(), `INSERT INTO vpn_traffic (session_id, provider_id, run, bytes_in, bytes_out) VALUES ($1, $2, gen_random_uuid(), $3, $3)`,
+		measured, machine, int64(1)<<61); err != nil {
+		t.Fatal(err)
+	}
 	if used, err := p.SumCustomerBytesThisMonth(t.Context(), customer); err != nil || used != 9000000000000000 {
 		t.Errorf("a wrong number of a computer: used %d, %v", used, err)
 	}
