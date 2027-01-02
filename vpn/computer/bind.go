@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"golang.zx2c4.com/wireguard/conn"
+	"golang.zx2c4.com/wireguard/device"
 )
 
 // control prepares a socket before its first packet. Here it ties it to the card that leads to the internet.
@@ -24,6 +25,8 @@ type control func(network, address string, c syscall.RawConn) error
 // looks who it is from.
 type outside struct {
 	wears atomic.Pointer[disguise]
+	// began is when WireGuard has last asked the other end for a new connection.
+	began atomic.Pointer[time.Time]
 	// sent is what WireGuard wanted to send, in bytes, also where the system has refused it: no answer comes to that either.
 	sent atomic.Uint64
 
@@ -107,9 +110,22 @@ func (o *outside) receive(c *net.UDPConn) conn.ReceiveFunc {
 				n = d.open(p) // WireGuard throws an empty packet away
 			}
 		}
+		if into[0][0] == asks && isPlain(into[0][:n]) && o.hasAsked() {
+			n = 0
+		}
 		sizes[0], from[0] = n, end(netip.AddrPortFrom(at.Addr().Unmap(), at.Port()))
 		return 1, nil
 	}
+}
+
+// hasAsked: what the other end asks at the same moment counts for nothing. WireGuard for Go mixes the two up
+// (ConsumeMessageResponse does not look again whether the connection is still the one it has asked for), says that it is
+// connected, and throws every answer away until it begins anew, 15 seconds later. It happens when a network lets through at
+// once what it has held back. The other end asks again after as long as this, and is heard then: an exit that nobody
+// answers gives up the connection that it has.
+func (o *outside) hasAsked() bool {
+	began := o.began.Load()
+	return began != nil && time.Since(*began) < device.RekeyTimeout
 }
 
 func (o *outside) Send(messages [][]byte, to conn.Endpoint) error {
@@ -119,6 +135,10 @@ func (o *outside) Send(messages [][]byte, to conn.Endpoint) error {
 	}
 	for _, message := range messages {
 		o.sent.Add(uint64(len(message)))
+		if message[0] == asks {
+			now := time.Now()
+			o.began.Store(&now)
+		}
 	}
 	o.mu.Lock()
 	c := o.v4
