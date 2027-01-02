@@ -70,8 +70,22 @@ class NewerTest {
     }
 
     @Test fun whatSomebodyElseHasSignedIsNotOffered() {
-        for (other in listOf(signedBy("0b"), signedBy("0a", "0b"), signedBy(), null)) {
+        for (other in listOf(signedBy("0b"), signedBy("0b", before = listOf("0c")), signedBy("0a", "0b"), signedBy(), null)) {
             there(signed = other)
+            nothing()
+        }
+    }
+
+    @Test fun afterOurKeyHasChangedItGoesOn() {
+        there(signed = signedBy("0b", before = listOf("0a")))
+        look()
+        assertEquals("1.1", newer.version.value)
+    }
+
+    @Test fun theKeyBeforeIsWorthNothingAnyMore() {
+        shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).signingInfo = signedBy("0b", before = listOf("0a"))
+        for (old in listOf(signedBy("0a"), signedBy("0c", before = listOf("0a")))) {
+            there(signed = old)
             nothing()
         }
     }
@@ -145,7 +159,11 @@ class NewerTest {
         for (file in listOf(newer.part, newer.ready)) shadowOf(app.packageManager).setPackageArchiveInfo(file.path, info)
     }
 
-    private fun signedBy(vararg who: String): SigningInfo = Shadow.newInstanceOf(SigningInfo::class.java).also { shadowOf(it).setSignatures(who.map(::Signature).toTypedArray()) }
+    /** As Android gives it: the history ends with who has signed. */
+    private fun signedBy(vararg who: String, before: List<String> = emptyList()): SigningInfo = Shadow.newInstanceOf(SigningInfo::class.java).also {
+        shadowOf(it).setSignatures(who.map(::Signature).toTypedArray())
+        if (before.isNotEmpty()) shadowOf(it).setPastSigningCertificates((before + who).map(::Signature).toTypedArray())
+    }
 
     private companion object {
         const val LIST = """{"code":2,"sdk":29}"""
