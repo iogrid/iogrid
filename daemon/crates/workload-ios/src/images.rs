@@ -1075,8 +1075,15 @@ impl Images {
     }
 
     pub(crate) fn has_android(&self) -> bool {
-        let here = self.here();
-        here.iter().any(|i| i.record.platform == Platform::Android)
+        self.has(Platform::Android)
+    }
+
+    pub(crate) fn has_iphone(&self) -> bool {
+        self.has(Platform::Ios)
+    }
+
+    pub(crate) fn has(&self, platform: Platform) -> bool {
+        self.here().iter().any(|i| i.record.platform == platform)
     }
 
     /// The same, and why there is no image for them and none is coming.
@@ -1366,6 +1373,19 @@ impl Images {
             }
         }
         Ok(())
+    }
+
+    /// What [`Self::forget`] deletes of a platform, but not what is of no use to anybody: an image without a record.
+    pub(crate) fn all_of(&self, platform: Platform) -> Vec<PathBuf> {
+        let mine = |name: &String| {
+            let of = || Record::read(&self.vm(name)).map(|r| r.platform);
+            name.starts_with(IMAGE) && of() == Some(platform)
+        };
+        let images = self.folders().into_iter().filter(mine);
+        let mut all: Vec<PathBuf> = images.map(|name| self.vm(&name)).collect();
+        all.extend([self.vm(platform.making()), self.incoming(platform)]);
+        all.retain(|place| place.symlink_metadata().is_ok());
+        all
     }
 
     /// Delete all that is here for a platform. Its owner has switched it off.

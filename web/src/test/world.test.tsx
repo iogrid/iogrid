@@ -118,7 +118,7 @@ describe("the page of the VPN", () => {
     render(await VpnPage({ searchParams: Promise.resolve({}) }));
     const page = screen.getByRole("main");
     expect(page).toHaveTextContent("For Linux, and for the iPhone by invitation.");
-    expect(page).toHaveTextContent("2 GB a month are free");
+    expect(page).toHaveTextContent("1 GB costs 1 GRID");
     expect(page).toHaveTextContent("Today they are ioGrid’s own");
     // What is written down stands on the page about privacy; this one promises nothing of it.
     expect(page).not.toHaveTextContent(/no logs|anonymous|nobody can|never stored/i);

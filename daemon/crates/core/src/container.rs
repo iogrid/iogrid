@@ -402,6 +402,7 @@ pub async fn check(config: &DaemonConfig) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pair::tests::service;
 
     fn yes() -> Choice {
         Choice {
@@ -484,30 +485,6 @@ mod tests {
         let (on, off) = (word("a", true), word("a", false));
         assert!(off.needs_a_start(&on) && on.needs_a_start(&word("b", false)));
         assert!(!on.needs_a_start(&off) && !on.needs_a_start(&on));
-    }
-
-    /// Our service, which takes the code `good` only.
-    async fn service() -> String {
-        use axum::http::StatusCode;
-        use axum::{routing::post, Json, Router};
-        let pair = |body: String| async move {
-            let code: serde_json::Value = serde_json::from_str(&body).unwrap();
-            if !code.to_string().contains("good") {
-                let no = serde_json::json!({ "error": "this code is not valid" });
-                return (StatusCode::FORBIDDEN, Json(no));
-            }
-            let yes = serde_json::json!({
-                "provider_id": "11111111-2222-3333-4444-555555555555",
-                "cert_pem": "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n",
-                "server_ca_pem": "",
-            });
-            (StatusCode::OK, Json(yes))
-        };
-        let app = Router::new().route("/api/v1/providers/pair", post(pair));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        format!("http://{address}")
     }
 
     #[tokio::test]
