@@ -1,35 +1,42 @@
 # iogridd-statusbar
 
-The ioGrid icon at the top of the screen of a Mac: a small Swift app. It is a program of its
-own, so that a fault in it cannot stop the provider program (`iogridd`), and it is part of the
+ioGrid on a Mac: its window, and the icon at the top of the screen with the quick switch. A small Swift app. It is a program of
+its own, so that a fault in it cannot stop the provider program (`iogridd`), and it is part of the
 `.pkg` only: `installer/macos/Makefile` builds it on a Mac, and the LaunchAgent
 `../launchagents/io.iogrid.statusbar.plist` starts it at login. A Mac that was set up in the
 Terminal gets it with the first new version that comes by itself, once: whoever throws it away does
 not get it back.
 
-## The VPN
+## The window
 
-On a Mac that has the VPN (`/Library/LaunchDaemons/io.iogrid.vpn.plist`, from `../vpn` or the whole ioGrid) a click opens a
-panel with the switch, the place and what is left of the free 2 GB (`Panel.swift`). It has the colours, the globe, the
-sentences and the places of the iPhone app; `Place.swift` and `land.bin` are its files, and the CI compares them. The panel
-shows what the service says, never what was clicked. Where `iogridd` is as well, what the menu below shows stands
-under the VPN in the same panel.
+Where the VPN is on a Mac (`/Library/LaunchDaemons/io.iogrid.vpn.plist`, from `../vpn` or the whole ioGrid), ioGrid has a window
+(`Window.swift`): the sign-in alone, and behind it a sidebar with the pages (`Pages.swift`). While it is open the app is in the
+Dock and has its menus. A click on the icon opens the quick switch (`Panel.swift`) with the same globe, words and switch.
 
-Below the amount is the way to a page for a paid month of another device: a field for its code, who uses the month when it is
-full, and "Take this Mac off". The code goes to the service and stays there; this app keeps it nowhere. Nobody can pay here.
+The colours, the globe, the sentences and the places are those of the iPhone app; `Place.swift` and `land.bin` are its files, and
+the CI compares them. The window shows what the service says, never what was clicked.
 
-Beside "ioGrid VPN" stands the version of the service, which fetches the next one by itself
-([ADR 0035](../../../docs/adr/0035-the-vpn-takes-its-next-version-itself.md)). When it has, "Updated" stands there for a minute, the first
-time that the panel is open. The app keeps the version that was seen in its own preferences.
+**Who is signed in** (`Account.swift`, `SignIn.swift`): an email and the code that goes to it, as on the iPhone. Then this Mac gets
+a key of its own from our server ([the calls](../../../docs/contracts/account-app-v1.md)). The key goes to the VPN service, and
+this app keeps it nowhere. The session lies in the Keychain of the person. Signing out ends the key at our server first, then
+at the service, and the session last: so no copy of a key stays good. When our server does not answer, the person stays
+signed in and can try again.
 
-In a network that wants a sign-in first, as in a hotel, the panel says "Not protected now" and has a button for the page of that
+Each renewal of the session uses the last one up, so the app never asks for two at a time. When a session has ended, the VPN goes
+on with its own key, and the app asks for a new sign-in.
+
+In a network that wants a sign-in first, as in a hotel, it says "Not protected now" and has a button for the page of that
 network. The service goes on by itself after that.
 
-The app talks to the service over `/var/run/iogrid-vpn.sock`, one line of JSON each way (`VPN.swift`): `status`, `places`,
-`on` with a place, `off`, `month` with a code, `month-off`.
+The service fetches its next version by itself
+([ADR 0035](../../../docs/adr/0035-the-vpn-takes-its-next-version-itself.md)). When it has, "Updated" stands in the panel for a
+minute, the first time that it is open. The app keeps the version that was seen in its own preferences.
 
-`installer/test/mac-menu.sh` builds and tests it on a Mac against a stand-in for the service (`../vpn/stand-in.swift`), and
-paints every state of the panel into `build/pictures`.
+The app talks to the service over `/var/run/iogrid-vpn.sock`, one line of JSON each way (`VPN.swift`): `status`, `places`,
+`on` with a place, `off`, `sign-in` with a key, `sign-out`.
+
+`installer/test/mac-menu.sh` builds and tests it on a Mac against stand-ins for the service and for our server
+(`../vpn/stand-in.swift`), and takes a picture of every page, light and dark, into `build/pictures`.
 
 ## What others get from this Mac
 

@@ -122,7 +122,7 @@ final class GlobeScene {
     }
 
     func draw(in context: GraphicsContext, size: CGSize) {
-        radius = size.width * 0.56
+        radius = min(size.width * 0.56, size.height * 0.62)
         center = CGPoint(x: size.width / 2, y: radius + 46)
         facing = (cos(turn.x), sin(turn.x), cos(turn.y), sin(turn.y))
         let disc = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius))
