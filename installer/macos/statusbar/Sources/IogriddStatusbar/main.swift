@@ -54,7 +54,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
     /// Asks once by itself whether this Mac may do AI work.
     private var question: Question?
     private var menu: NSMenu!
-    private let vpn = VPN()
+    private let vpn = VPN(kept: .standard)
     private let today = Today()
     private lazy var panel: PanelHost = PanelHost { [unowned self] in
         Panel(vpn: vpn, today: today, ways: PanelWays(
