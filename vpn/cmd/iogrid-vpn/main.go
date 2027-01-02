@@ -54,7 +54,7 @@ func main() {
 	}
 }
 
-const usage = `iogrid-vpn join <code>       once, with the code from your page: the way home from the road
+var usage = `iogrid-vpn join <code>       once, with the code from your page: the way home from the road
   iogrid-vpn up                until it is ended with Ctrl-C
 ` + computerUsage + earnUsage
 

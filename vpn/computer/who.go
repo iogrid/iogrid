@@ -19,6 +19,7 @@ import (
 type who struct {
 	Number string `json:"number"`        // 16 digits
 	Key    []byte `json:"key,omitempty"` // of WireGuard
+	owner  string // of the account, where Number is the key of a device in one (account.go)
 }
 
 func newWho() (who, error) {
@@ -45,6 +46,9 @@ func (w who) public() []byte {
 
 // customer follows from the number, as our server makes it (billing-svc, deriveConsumerWorkspaceID): a UUID of version 5.
 func (w who) customer() string {
+	if w.owner != "" {
+		return w.owner
+	}
 	space := [16]byte{0x6f, 0x3b, 0x27, 0xaa, 0x9b, 0x41, 0x5f, 0x10, 0x8d, 0x6e, 0x1c, 0x2a, 0x90, 0xb4, 0xe8, 0xd3}
 	sum := sha1.Sum(append(space[:], w.Number...))
 	b := sum[:16]
@@ -72,6 +76,10 @@ type memory struct {
 	Month       string   `json:"month,omitempty"`
 	Before      []string `json:"months_before,omitempty"`
 	MonthReason Problem  `json:"month_reason,omitempty"`
+	// Account is the person's, where one has to sign in (account.go). Left: nobody has signed in yet, or they have signed out
+	// themselves. Without an account and without that, this computer was signed out, and says so.
+	Account *account `json:"account,omitempty"`
+	Left    bool     `json:"left,omitempty"`
 	// Look is when it asks for a new version again.
 	Look time.Time `json:"look,omitzero"`
 	// Told is the place in the command that has made the container, and File stands for the code that came with it.
@@ -80,6 +88,8 @@ type memory struct {
 	file string
 	// aside is where a file is now that could not be read. A paid month belongs to the number in it, so it is kept.
 	aside string
+	// isNew: the number was made just now.
+	isNew bool
 }
 
 // memoryOf is the file in the folder of the service.
@@ -139,7 +149,7 @@ func remember(file string) (*memory, error) {
 	if m.who, err = newWho(); err != nil {
 		return nil, err
 	}
-	if number != "" {
+	if m.isNew = true; number != "" {
 		m.Number = number
 	}
 	return m, m.save()

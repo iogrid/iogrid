@@ -230,6 +230,10 @@ func (e *Engine) stands(devices int, why Problem) {
 func (e *Engine) look(ctx context.Context) {
 	e.asking.Lock()
 	defer e.asking.Unlock()
+	if e.asksForAccount {
+		e.lookAtPurse(ctx)
+		return
+	}
 	p, err := e.ours.plan(ctx, e.memory.who)
 	if err != nil {
 		return
