@@ -18,6 +18,8 @@ struct Part: Identifiable, Equatable {
     var isBroken = false
     /// What comes over the network, and what it takes on the disk.
     var download: Int64 = 0, disk: Int64 = 0
+    /// Only in a question: the account of somebody else, which this Mac leaves with the yes.
+    var from = ""
 
     private static let known = [
         "internet": ("Share my internet", "VPN users go online through this Mac.", "antenna.radiowaves.left.and.right"),
@@ -155,8 +157,8 @@ final class Parts: ObservableObject {
     /// It starts, and does not answer yet.
     private var isAwaited = false
     private var wholeBytes: Int64 = 0
-    /// That program works for an account.
-    private var hasOwner = false
+    /// The account that that program works for, as our server shortens it.
+    private var owner = ""
     let helper: Helper
 
     init(helper: Helper = Helper(), all: [Part] = [], work: Work? = nil, busy: String = "", refused: [String: String] = [:]) {
@@ -183,7 +185,10 @@ final class Parts: ObservableObject {
         guard hasWhole else {
             return ["ioGrid adds its programs to this Mac and keeps them up to date.", "Our server hears this Mac’s name, network address, processor, memory, free space and load."]
         }
-        return part.means + (part.isPaid && !part.means.isEmpty && !part.means.contains(Self.noValue) ? [Self.noValue] : [])
+        var lines = part.means
+        if part.isPaid, !lines.isEmpty, !lines.contains(Self.noValue) { lines.append(Self.noValue) }
+        if !part.from.isEmpty { lines.insert("This Mac works for \(part.from). It moves to your account.", at: 0) }
+        return lines
     }
 
     /// What is fetched for it, with everything that it needs.
@@ -197,7 +202,7 @@ final class Parts: ObservableObject {
         hasWhole = whole["there"] as? Bool ?? true
         isAwaited = whole["awaited"] as? Bool ?? false
         wholeBytes = (whole["download_bytes"] as? NSNumber)?.int64Value ?? 0
-        hasOwner = !(fields["account"] as? String ?? "").isEmpty
+        owner = fields["account"] as? String ?? ""
         let now = list.compactMap(Part.init)
         if now != all { all = now }
         let doing = fields["work"] as? [String: Any] ?? [:]
@@ -214,9 +219,17 @@ final class Parts: ObservableObject {
         return true
     }
 
-    func ask(_ part: Part) {
+    func ask(_ part: Part, for account: Account) {
         refused[part.id] = nil
+        var part = part
+        part.from = elsewhere(account)
         asked = part
+    }
+
+    /// The account that this Mac works for, when it is that of somebody else.
+    private func elsewhere(_ account: Account) -> String {
+        guard !account.hasJoined, case .signedIn(let email) = account.step, !email.isEmpty, !owner.isEmpty else { return "" }
+        return Account.short(email) == owner.lowercased() ? "" : owner
     }
 
     /// How a part is, as soon as ioGrid can say what it means here.
@@ -241,13 +254,18 @@ final class Parts: ObservableObject {
             await look()
         }
         if why.isEmpty {
-            guard let now = await known(part) else { return refused[part.id] = Self.words("broken") }
+            guard var now = await known(part) else { return refused[part.id] = Self.words("broken") }
             guard now.cannot.isEmpty else { return }
-            guard now.means == part.means else { return asked = now }
+            now.from = elsewhere(account)
+            guard now.means == part.means, now.from == part.from else { return asked = now }
         }
         // Another account may have had this Mac, and its name here is cut short. So each sign-in joins it anew.
-        if why.isEmpty, !hasOwner || !account.hasJoined {
-            if let permission = await account.permission() { why = await order(["parts", "join"], input: permission) } else { why = Self.words("offline") }
+        if why.isEmpty, owner.isEmpty || !account.hasJoined {
+            // What the person before has said yes to does not go on for somebody else.
+            if !part.from.isEmpty { for one in all where one.isOn && why.isEmpty { why = await order(["parts", "off", one.id]) } }
+            if why.isEmpty {
+                if let permission = await account.permission() { why = await order(["parts", "join"], input: permission) } else { why = Self.words("offline") }
+            }
             if why.isEmpty { account.join() }
         }
         if why.isEmpty { why = await order(["parts", "on", part.id, "--agreed"]) }

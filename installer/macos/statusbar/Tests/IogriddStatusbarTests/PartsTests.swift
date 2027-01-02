@@ -85,7 +85,7 @@ final class PartsTests: Trial {
         XCTAssertEqual(parts.download(for: iphone), 91_015_000_000)
         XCTAssertEqual(parts.download(for: try part("internet", in: parts)), 15_000_000)
 
-        parts.ask(iphone)
+        parts.ask(iphone, for: account)
         XCTAssertEqual(parts.asked, iphone)
         var seen: [Parts.Work] = []
         let watch = parts.$work.sink { if let work = $0 { seen.append(work) } }
@@ -150,11 +150,36 @@ final class PartsTests: Trial {
     /// Somebody else has used this Mac before.
     @MainActor
     func testEachPersonJoinsAnew() throws {
-        let parts = Parts(helper: try begin(["open": ["internet"], "whole": true, "account": "be…@example.com"])), account = try person()
+        let parts = Parts(helper: try begin(["open": ["internet"], "on": ["models"], "whole": true, "account": "be…@example.com"])), account = try person()
+        done { await parts.look() }
+        let internet = try part("internet", in: parts)
+        done { await parts.switchOn(internet, for: account) }
+        XCTAssertNil(kept()["joins"], "nobody has read that it moves")
+        XCTAssertEqual(kept()["on"] as? [String], ["models"])
+        let read = try XCTUnwrap(parts.asked)
+        XCTAssertEqual(parts.reads(read), ["This Mac works for be…@example.com. It moves to your account.", "internet means this.", "And that."])
+        parts.ask(internet, for: account)
+        XCTAssertEqual(parts.asked, read, "the page asks so from the start")
+        done { await parts.switchOn(read, for: account) }
+        XCTAssertNil(parts.asked)
+        XCTAssertEqual(kept()["joins"] as? Int, 1)
+        XCTAssertEqual(kept()["on"] as? [String], ["internet"], "what somebody else has switched on goes off")
+        XCTAssertTrue(account.hasJoined)
+    }
+
+    /// The session has ended, and the same person is back.
+    @MainActor
+    func testTheSamePersonIsNotAskedAgain() throws {
+        let parts = Parts(helper: try begin(["open": ["internet"], "on": ["models"], "whole": true, "account": "an…@example.com"])), account = try person()
         done { await parts.look() }
         done { await parts.switchOn(try! self.part("internet", in: parts), for: account) }
+        XCTAssertNil(parts.asked)
         XCTAssertEqual(kept()["joins"] as? Int, 1)
-        XCTAssertTrue(account.hasJoined)
+        XCTAssertEqual(kept()["on"] as? [String], ["models", "internet"])
+        // The same rule as on our server: coordinator/services/gateway-bff/internal/handlers/pairing_test.go.
+        for (email, short) in ["Alice@Example.com": "al…@example.com", "bob@example.com": "b…@example.com", "ümit@example.com": "üm…@example.com", "none": ""] {
+            XCTAssertEqual(Account.short(email), short)
+        }
     }
 
     @MainActor
@@ -182,7 +207,7 @@ final class PartsTests: Trial {
         done { isOff = await parts.switchAllOff() }
         XCTAssertFalse(isOff, "it is still on, and nobody says otherwise")
         XCTAssertEqual(parts.refused["internet"], "That did not work. Try again.")
-        parts.ask(try part("internet", in: parts))
+        parts.ask(try part("internet", in: parts), for: account)
         XCTAssertEqual(parts.refused, [:])
     }
 
@@ -447,7 +472,7 @@ final class PartsTests: Trial {
         let window = MainWindow(vpn: vpn, account: account, parts: parts, ways: PanelWays(), stands: true)
         window.open(.mac)
         let real = try XCTUnwrap(window.window)
-        parts.ask(iphone)
+        parts.ask(iphone, for: account)
         until("the sheet is there") { real.attachedSheet != nil }
         parts.asked = nil
         until("the sheet is gone") { real.attachedSheet == nil }

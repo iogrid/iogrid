@@ -42,8 +42,9 @@ The page is not there while that is nothing. The app starts the program of the V
 too, and is shown each time that a part goes on. Before the whole ioGrid comes, the app says what that is and what it tells our
 server. Only adding it and the uninstall need root: `osascript` asks for the password then, and nothing of the app's environment
 goes along. This Mac joins the account with a permission of our server that counts once; it goes over standard input,
-because everybody on a Mac can read a command line. Signing out of this Mac switches all parts off first,
-and does not happen while nobody can say what is on.
+because everybody on a Mac can read a command line. When it works for somebody else, the person reads before the yes that it
+moves, and what was on goes off first. Signing out of this Mac switches all parts off first, and does not happen while nobody
+can say what is on.
 
 **The uninstall** (`Uninstall.swift`): choose what may stay, confirm, done. Without anything that could stay it begins with the
 question. After it the app ends the key of this Mac at our server, forgets the session, says that it is done, and takes its own

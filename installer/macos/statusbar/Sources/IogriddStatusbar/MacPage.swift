@@ -10,7 +10,7 @@ struct MacPage: View {
 
     var body: some View {
         Form {
-            Section { ForEach(parts.shown) { PartRow(part: $0, parts: parts, look: look, isIn: isIn) } }
+            Section { ForEach(parts.shown) { PartRow(part: $0, parts: parts, account: account, look: look, isIn: isIn) } }
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
@@ -52,6 +52,7 @@ struct PartSign: View {
 private struct PartRow: View {
     let part: Part
     @ObservedObject var parts: Parts
+    let account: Account
     let look: Look
     let isIn: Bool
 
@@ -84,7 +85,7 @@ private struct PartRow: View {
     }
 
     private func turn(_ isOn: Bool) {
-        if isOn { parts.ask(part) } else { Task { await parts.switchOff(part) } }
+        if isOn { parts.ask(part, for: account) } else { Task { await parts.switchOff(part) } }
     }
 }
 

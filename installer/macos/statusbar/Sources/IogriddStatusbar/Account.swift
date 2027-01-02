@@ -182,6 +182,13 @@ final class Account: ObservableObject {
         return name.isEmpty ? "Mac" : String(name.prefix(60))
     }
 
+    /// As our server shortens an address for the screen of a computer: "anna@example.com" is "an…@example.com".
+    nonisolated static func short(_ email: String) -> String {
+        guard let at = email.lastIndex(of: "@") else { return "" }
+        let name = email[..<at]
+        return "\(name.prefix(name.count < 4 ? 1 : 2))…\(email[at...])".lowercased()
+    }
+
     var isSignedIn: Bool { if case .signedIn = step { return true } else { return false } }
     /// The key of this Mac, by its number.
     @Published private(set) var own = ""
