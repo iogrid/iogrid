@@ -37,6 +37,8 @@ var notOfAWorkspace = map[string]string{
 		POST /api/v1/account/wallets/challenge
 		DELETE /api/v1/account/wallets/{address}
 		POST /api/v1/account/notifications
+		POST /api/v1/vpn/devices
+		DELETE /api/v1/vpn/devices/{id}
 		POST /api/v1/offramp/start`,
 	"it is about their own computers and what these have earned": `
 		POST /api/v1/provide/schedule
@@ -231,4 +233,15 @@ func (w *lookOnly) ask(role identityv1.Role, method, example string) (int, []str
 
 func (w *lookOnly) GetWorkspace(context.Context, *connect.Request[identityv1.GetWorkspaceRequest]) (*connect.Response[identityv1.GetWorkspaceResponse], error) {
 	return connect.NewResponse(&identityv1.GetWorkspaceResponse{CallerRole: w.role}), nil
+}
+
+// Nobody needs more than twenty keys for devices in an hour.
+func TestKeysForDevicesAreLimited(t *testing.T) {
+	w := newLookOnly(t)
+	for i := range 21 {
+		code, _ := w.ask(identityv1.Role_ROLE_OWNER, http.MethodPost, `/api/v1/vpn/devices {"name":"n"}`)
+		if (code == http.StatusTooManyRequests) != (i == 20) {
+			t.Fatalf("number %d: %d", i+1, code)
+		}
+	}
 }

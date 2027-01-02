@@ -19,6 +19,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -173,6 +174,9 @@ func (h *ApiKeyHandler) ListApiKeys(
 	for _, r := range rows {
 		out.ApiKeys = append(out.ApiKeys, apiKeyToProto(r))
 	}
+	if len(rows) == limit {
+		out.Page.NextPageToken = strconv.Itoa(offset + limit)
+	}
 	return connect.NewResponse(out), nil
 }
 
@@ -322,9 +326,12 @@ func pageOpts(p *commonv1.PageRequest) (limit, offset int) {
 			limit = maxLimit
 		}
 	}
-	// PageToken is treated as a numeric offset for now; once we add
-	// keyset pagination this becomes a base64-encoded cursor.
-	return limit, 0
+	// PageToken is a numeric offset for now; once we add keyset
+	// pagination this becomes a base64-encoded cursor.
+	if n, err := strconv.ParseInt(p.GetPageToken(), 10, 32); err == nil && n > 0 {
+		offset = int(n)
+	}
+	return limit, offset
 }
 
 func splitCSV(s string) []string {

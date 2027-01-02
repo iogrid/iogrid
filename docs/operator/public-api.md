@@ -198,6 +198,8 @@ else. Handlers are in
 | `GET /vpn/own` | nothing | the user from the login: his computers, and which of them lets his own devices out now, and his phones at vpn-svc. `{"on": false}` while `VPN_DIRECT` is off |
 | `POST /vpn/own/codes` | nothing | the code is for the account of the login; it works once, for 10 minutes, and whoever has it goes out through a computer of this account |
 | `DELETE /vpn/own/devices/{id}` | id of a phone | vpn-svc ends it only for its owner, anybody else gets 404 |
+| `GET`, `POST /vpn/devices`, `GET /vpn/balance` | nothing but the name of a device, 1 to 60 characters | the user from the login, and the oldest workspace that they own: the key is made for that one, and paid from it. A workspace in which they only work never pays. At most 20 new keys an hour. The gift is made once for each person, by billing-svc |
+| `DELETE /vpn/devices/{id}` | id of a device | one of the keys for the VPN in that same workspace, anything else gets 404 |
 | `GET /provide/dashboard`, `/schedule`, `/audit/stream` | provider id | one of the user's own providers |
 | `GET /provide/earnings`, `/earnings/builds` | state, payout id, build id to go on from | the owner is the user from the login; billing-svc answers only with his earnings |
 | `GET`, `POST /provide/earnings/wallet`, `POST /provide/earnings/wallet/ask`, `/undo` | wallet, number, signature; id of the change | the owner is the user from the login, and the mail about a change goes to his address. Asking needs a sign-in of the last five minutes; setting needs the signature of the wallet over the text of billing-svc |

@@ -17,7 +17,7 @@ POST /api/v1/vpn/devices   {"name": "MacBook Air"}
 201  {"id": "0b9c…", "name": "MacBook Air", "created_at": "2027-01-02T09:00:00Z", "key": "iog_…", "customer_id": "5d1f…"}
 ```
 
-`key` is there this one time, so keep it where the system keeps passwords. `name` has 1 to 60 characters. Two devices may have the same name. When the answer is lost, ask again: the key that never arrived is of no use to anybody, and it stands in the list until somebody ends it. `400` `invalid_argument`: the name is empty or too long. `429`: too many keys in a short time.
+`key` is there this one time, so keep it where the system keeps passwords. `name` has 1 to 60 characters. Two devices may have the same name. When the answer is lost, ask again: the key that never arrived is of no use to anybody, and it stands in the list until somebody ends it. `400` `invalid_argument`: the name is empty or too long. `429`: too many keys in a short time. `409` `no_workspace`, here and at the balance: the person owns no workspace that could pay, which happens only to somebody who deleted it or came by an invitation; show the `message`.
 
 **List the devices:**
 

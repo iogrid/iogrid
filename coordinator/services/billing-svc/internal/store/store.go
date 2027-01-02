@@ -432,7 +432,7 @@ SELECT id, workspace_id, label, key_hash, last_four, tier,
        created_at, last_used_at, revoked_at, scope, user_id, daily_limit
   FROM api_key
  WHERE workspace_id = $1
- ORDER BY created_at DESC
+ ORDER BY created_at DESC, id
  LIMIT $2 OFFSET $3`
 	rows, err := s.pool.Query(ctx, q, workspaceID, limit, offset)
 	if err != nil {

@@ -353,6 +353,10 @@ gateway-bff DELETE /api/v1/vpn/home/devices/{id} 503
 gateway-bff GET /api/v1/vpn/own fault
 gateway-bff POST /api/v1/vpn/own/codes fault
 gateway-bff DELETE /api/v1/vpn/own/devices/{id} fault|404
+gateway-bff GET /api/v1/vpn/devices fault
+gateway-bff POST /api/v1/vpn/devices fault {"name":"n"}
+gateway-bff DELETE /api/v1/vpn/devices/{id} fault
+gateway-bff GET /api/v1/vpn/balance fault
 gateway-bff GET /api/v1/vpn/shares fault
 # 404 when vpn-svc has heard within the last minute that the computer is somebody else's.
 gateway-bff DELETE /api/v1/vpn/shares/{id} fault|404
