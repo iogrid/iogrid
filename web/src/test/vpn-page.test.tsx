@@ -393,19 +393,20 @@ describe("the page", () => {
       expect(within(steps).getByRole("heading", { level: 2 })).toHaveFocus();
     }
     expect(scrolled).toHaveBeenCalledTimes(2);
-    expect([...steps.querySelectorAll("ol h3")].map((h) => h.textContent)).toEqual(["Open the file", "Press “Continue”", "Switch it on"]);
+    expect([...steps.querySelectorAll("ol h3")].map((h) => h.textContent)).toEqual(["Open the file", "Press “Continue”", "Sign in"]);
   });
 
   it("speaks of the package as the package does", async () => {
     vi.stubEnv("IOGRID_MAC_VPN_DOWNLOAD_URL", PKG);
+    vi.stubEnv("IOGRID_MAC_VPN_UPDATES_ITSELF", "true");
     const steps = part(await open(MAC), "mac");
     const itself = ["Welcome", "Conclusion"].map((name) => readFileSync(path.join(process.cwd(), `../installer/macos/vpn/Resources/${name}.html`), "utf8")).join("");
-    for (const words of ["a lightning bolt in a circle", "click the sign, then the three dots, then “Remove the VPN from this Mac…”", "all of its internet goes through the VPN while it is on"]) {
+    for (const words of ["sign in", "“Uninstall ioGrid…” in its menu", "new versions come by themselves"]) {
       expect(itself.toLowerCase()).toContain(words.toLowerCase());
       expect(steps.textContent!.toLowerCase()).toContain(words.toLowerCase());
     }
     // What only the whole ioGrid does, and where it stands. Never a price.
-    expect(steps).toHaveTextContent("Sharing your internet and your graphics card is coming");
+    expect(steps).toHaveTextContent("Only what is open today stands there, and nothing is shared before your yes.");
     expect(within(steps).getByRole("link", { name: "Share your Mac" })).toHaveAttribute("href", "/providers");
     expect(steps).not.toHaveTextContent(/GRID\b(?!.*package)|\d\s?%/);
   });
@@ -488,7 +489,7 @@ it.each([
   const page = await open();
   expect(page.textContent!.includes("A Mac cannot use it yet.")).toBe(says);
   expect(page.textContent!.includes("use it on the iPhone, the Mac and Linux with one code.")).toBe(uses);
-  expect(page.textContent!.includes("I have a month on another device")).toBe(uses);
+  expect(page).not.toHaveTextContent("I have a month on another device");
 });
 
 it("says nowhere that only the iPhone app sells a month", () => {

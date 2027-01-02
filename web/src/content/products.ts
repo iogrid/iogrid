@@ -115,10 +115,10 @@ export const VPN = {
   monthPrice: 60,
 } as const;
 /**
- * Whether the program for the Mac that people get today can use a paid month: it takes the code from 0.1.23 on.
- * That there is an address to load it from (macVpnDownloadUrl) says nothing about that.
+ * Whether the program for the Mac that people get today takes the code of a paid month: 0.1.23 and 0.1.24 did. From 0.1.25
+ * on a person signs in there and pays by the gigabyte.
  */
-export const MAC_USES_MONTH: boolean = true;
+export const MAC_USES_MONTH: boolean = false;
 export const VPN_MONTH = `A month without a limit costs ${VPN.monthPrice} GRID`;
 
 /**
