@@ -3,6 +3,7 @@ package entry
 import (
 	"bytes"
 	"net/netip"
+	"sync"
 	"testing"
 	"time"
 
@@ -10,16 +11,31 @@ import (
 	"golang.zx2c4.com/wireguard/tun/tuntest"
 )
 
-// late is a network that takes its time, so that what both ends send at the same moment crosses on the way.
-type late struct{ conn.Bind }
+// crossing is a network that takes its time, and on which the first that each end sends crosses: neither arrives before both
+// are on the way, however busy this machine is.
+type crossing struct {
+	conn.Bind
+	both       sync.WaitGroup
+	sent, came sync.Once
+}
 
 const onTheWay = 30 * time.Millisecond
 
-func (l late) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
-	all, port, err := l.Bind.Open(port)
+func crosses(way conn.Bind) conn.Bind {
+	c := &crossing{Bind: way}
+	c.both.Add(2)
+	return c
+}
+
+func (c *crossing) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
+	all, port, err := c.Bind.Open(port)
 	for i, receive := range all {
 		all[i] = func(into [][]byte, sizes []int, from []conn.Endpoint) (int, error) {
 			n, err := receive(into, sizes, from)
+			if err == nil {
+				c.came.Do(c.both.Done)
+				c.both.Wait()
+			}
 			time.Sleep(onTheWay)
 			return n, err
 		}
@@ -27,12 +43,16 @@ func (l late) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	return all, port, err
 }
 
-func (l late) Send(messages [][]byte, to conn.Endpoint) error {
+func (c *crossing) Send(messages [][]byte, to conn.Endpoint) error {
 	var all [][]byte
 	for _, m := range messages {
 		all = append(all, bytes.Clone(m))
 	}
-	time.AfterFunc(onTheWay, func() { l.Bind.Send(all, to) })
+	c.sent.Do(c.both.Done)
+	time.AfterFunc(onTheWay, func() {
+		c.both.Wait()
+		c.Bind.Send(all, to)
+	})
 	return nil
 }
 
@@ -47,7 +67,7 @@ func TestBothBegin(t *testing.T) {
 			t.Parallel()
 			mine, mineAtEntry := newKey(t), newKey(t)
 			network := map[string]conn.Bind{"exit": conn.NewStdNetBind(), "entry": conn.NewStdNetBind()}
-			network[where] = late{network[where]}
+			network[where] = crosses(network[where])
 			first, second := newComputerIn(t, network["entry"], "entry", mineAtEntry, atEntry), newComputerIn(t, network["exit"], "exit", mine, atExit)
 			first.forward(t)
 			second.echo(t)

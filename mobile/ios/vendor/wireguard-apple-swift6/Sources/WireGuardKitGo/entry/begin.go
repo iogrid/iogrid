@@ -16,6 +16,9 @@ import (
 // happens when a network lets through at once what it has held back. The other end asks again after as long as this, and is
 // heard then: an exit that nobody answers gives up the connection that it has.
 //
+// What is left is the moment in which WireGuard has made its request and not sent it yet. The other end is heard in it, neither
+// answer fits, and both ask again after 5 seconds.
+//
 // It is the same as Alone in vpn/begin of iogrid, a module that this one knows nothing of.
 func beginsAlone(way conn.Bind) conn.Bind { return &alone{Bind: way} }
 

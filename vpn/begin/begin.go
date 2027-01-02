@@ -17,6 +17,9 @@ import (
 // happens when a network lets through at once what it has held back. The other end asks again after as long as this, and is
 // heard then: an exit that nobody answers gives up the connection that it has.
 //
+// What is left is the moment in which WireGuard has made its request and not sent it yet. The other end is heard in it, neither
+// answer fits, and both ask again after 5 seconds.
+//
 // The engine of the phones has the same once more (mobile/ios/vendor/wireguard-apple-swift6/Sources/WireGuardKitGo/entry),
 // because it is a module of its own that knows nothing of this one.
 func Alone(way conn.Bind) conn.Bind { return &alone{Bind: way} }
