@@ -9,6 +9,7 @@ import SwiftUI
 final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     private let vpn: VPN
     private let account: Account
+    private let parts: Parts
     private let ways: PanelWays
     private let stands: Bool
     let router = Router()
@@ -18,8 +19,8 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     /// With true when it opens.
     var turned: (Bool) -> Void = { _ in }
 
-    init(vpn: VPN, account: Account, ways: PanelWays, stands: Bool = false) {
-        (self.vpn, self.account, self.ways, self.stands) = (vpn, account, ways, stands)
+    init(vpn: VPN, account: Account, parts: Parts, ways: PanelWays, stands: Bool = false) {
+        (self.vpn, self.account, self.parts, self.ways, self.stands) = (vpn, account, parts, ways, stands)
     }
 
     /// nil: the page where the person has been.
@@ -67,11 +68,11 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
         let frame = window.frame
         if isIn {
             let split = NSSplitViewController()
-            let side = NSSplitViewItem(sidebarWithViewController: host(Sidebar(router: router)))
+            let side = NSSplitViewItem(sidebarWithViewController: host(Sidebar(router: router, parts: parts)))
             side.canCollapse = false
             (side.minimumThickness, side.maximumThickness) = (190, 190)
             split.addSplitViewItem(side)
-            split.addSplitViewItem(NSSplitViewItem(viewController: host(PageView(router: router, vpn: vpn, account: account, ways: ways, stands: stands))))
+            split.addSplitViewItem(NSSplitViewItem(viewController: host(PageView(router: router, vpn: vpn, account: account, parts: parts, ways: ways, stands: stands))))
             window.contentViewController = split
             let bar = NSToolbar(identifier: "ioGrid")
             bar.delegate = self

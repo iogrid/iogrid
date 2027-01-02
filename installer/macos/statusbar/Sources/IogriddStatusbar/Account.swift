@@ -16,6 +16,8 @@ struct Session: Codable, Equatable {
     var email: String?
     /// The key of this Mac, by its number.
     var device: String?
+    /// This Mac works for the account, since this sign-in.
+    var joined: Bool?
 
     var isFresh: Bool { VPNStatus.date(access_token_expires_at).map { $0.timeIntervalSinceNow > 30 } ?? false }
 }
@@ -369,6 +371,25 @@ final class Account: ObservableObject {
         keeper.write(session.flatMap { try? JSONEncoder().encode($0) })
     }
 
+    // MARK: what this Mac does for others
+
+    /// Since this sign-in this Mac works for the account.
+    var hasJoined: Bool { session?.joined == true }
+
+    func join() {
+        session?.joined = true
+        keep()
+    }
+
+    /// Lets this Mac join the account, once and within half an hour. So the session itself stays in this app.
+    func permission() async -> String? {
+        struct Permission: Decodable { let token: String }
+        guard let data = try? await inside("POST", "/api/v1/provide/pairing-tokens", [:]), let permission = try? JSONDecoder().decode(Permission.self, from: data),
+              let line = try? JSONSerialization.data(withJSONObject: ["token": permission.token])
+        else { return nil }
+        return String(decoding: line, as: UTF8.self) + "\n"
+    }
+
     // MARK: with the session
 
     private func inside(_ method: String, _ path: String, _ body: [String: String]? = nil) async throws -> Data {
@@ -392,7 +413,7 @@ final class Account: ObservableObject {
     private func renew(_ old: Session) async throws -> Session {
         do {
             var new = try JSONDecoder().decode(Session.self, from: await server.ask("POST", "/v1/auth/refresh", ["refresh_token": old.refresh_token]))
-            (new.email, new.device) = (old.email, session?.device ?? old.device)
+            (new.email, new.device, new.joined) = (old.email, session?.device ?? old.device, session?.joined ?? old.joined)
             session = new
             keep()
             return new

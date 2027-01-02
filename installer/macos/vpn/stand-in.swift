@@ -11,6 +11,7 @@
 //                                           key, as when another device has signed this Mac out
 //   iogrid-vpn server                       a stand-in for our server (docs/contracts/account-app-v1.md) on this Mac alone.
 //                                           It writes its address, and `Server` below says what provokes which answer
+//   iogrid-vpn parts …                      what else this Mac can do, see `parts` below
 //   sudo iogrid-vpn install | uninstall
 
 import Foundation
@@ -160,6 +161,7 @@ struct Server {
             let one = ["id": "device-\(number)", "name": name, "created_at": "2027-01-02T09:00:00Z"]
             devices.append(one)
             return (201, one.merging(["key": "iog_\(number)", "customer_id": "customer"]) { $1 })
+        case ("POST", "/api/v1/provide/pairing-tokens"): return (201, ["id": "\(number)", "token": "permission-\(number)", "expires_in": 1800])
         case ("DELETE", _) where path.hasPrefix("/api/v1/vpn/devices/"):
             let before = devices.count
             devices.removeAll { path.hasSuffix("/" + $0["id"]!) }
@@ -220,6 +222,74 @@ func server() -> Never {
     }
 }
 
+// MARK: what else this Mac can do
+
+/// As docs/contracts/earn-computer-v1.md says, with a file in the folder STAND_IN_PARTS instead of a real ioGrid. What a
+/// test writes there counts: "whole", "account", "there", "on", "open", and "refuse": {"add": "no_room"} for an order that
+/// fails. Whatever comes over the network takes a second and a half.
+func parts(_ words: [String]) -> Never {
+    guard let folder = ProcessInfo.processInfo.environment["STAND_IN_PARTS"] else { fail("usage: STAND_IN_PARTS=<folder> iogrid-vpn parts") }
+    let file = URL(fileURLWithPath: "\(folder)/parts.json"), takes = 1.5
+    var it: [String: Any] = (try? JSONSerialization.jsonObject(with: Data(contentsOf: file))) as? [String: Any] ?? [:]
+    func names(_ list: String) -> [String] { it[list] as? [String] ?? [] }
+    func keep() { try? JSONSerialization.data(withJSONObject: it).write(to: file, options: .atomic) }
+    func say(_ fields: [String: Any], _ status: Int32 = 0) -> Never {
+        FileHandle.standardOutput.write(((try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)) ?? Data()) + Data("\n".utf8))
+        exit(status)
+    }
+    let what = words.first ?? "", one = words.count > 1 ? words[1] : ""
+    if let code = (it["refuse"] as? [String: String])?[what] { say(["error": code], 1) }
+    let sizes = ["iphone": 91_000_000_000, "models": 5_000_000_000]
+    let isWhole = it["whole"] as? Bool ?? false
+    switch what {
+    case "":
+        var work: [String: Any] = ["part": "", "step": "", "done": 0, "of": 0, "error": ""]
+        if let part = it["fetches"] as? String, let since = it["since"] as? Double {
+            let share = (Date().timeIntervalSince1970 - since) / takes, size = Double(sizes[part] ?? 15_000_000)
+            if share < 1 { work = ["part": part, "step": "fetch", "done": share * size, "of": size, "error": ""] } else if !part.isEmpty {
+                it["there"] = names("there") + [part]
+                it["fetches"] = nil
+                keep()
+            }
+        }
+        let there = names("there"), on = names("on"), open = names("open")
+        let all = ["internet", "models", "programs", "iphone", "android", "tomorrow"].map { (id: String) -> [String: Any] in
+            let isThere = isWhole && (sizes[id] == nil || there.contains(id)), size = sizes[id] ?? 0
+            let cannot = id == "programs" && !on.contains("models") ? "Switch on AI models first." : ""
+            return ["id": id, "there": isThere, "on": on.contains(id), "open": open.contains(id), "means": ["\(id) means this.", "And that."], "cannot": cannot, "words": "",
+                    "download_bytes": size, "disk_bytes": size]
+        }
+        let whole: [String: Any] = ["there": isWhole, "download_bytes": 15_000_000]
+        say(["parts": all, "whole": whole, "account": it["account"] as? String ?? "", "work": work])
+    case "add":
+        (it["fetches"], it["since"]) = ("", Date().timeIntervalSince1970)
+        keep()
+        usleep(UInt32(takes * 1_000_000))
+        (it["fetches"], it["whole"]) = (nil, true)
+        keep()
+        say([:])
+    case "join":
+        let given = (try? JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile())) as? [String: String]
+        guard isWhole, given?["token"]?.hasPrefix("permission-") == true else { say(["error": "broken"], 1) }
+        (it["account"], it["joins"]) = ("an…@example.com", (it["joins"] as? Int ?? 0) + 1)
+    case "on":
+        guard isWhole, it["account"] as? String ?? "" != "", words.contains("--agreed") else { say(["error": "broken"], 1) }
+        it["on"] = names("on").filter { $0 != one } + [one]
+        if sizes[one] != nil, !names("there").contains(one) { (it["fetches"], it["since"]) = (one, Date().timeIntervalSince1970) }
+    case "off": it["on"] = names("on").filter { $0 != one }
+    case "sizes":
+        let all = names("there").compactMap { id in sizes[id].map { ["id": id, "name": id == "iphone" ? "Downloads for iPhone apps" : "AI models", "bytes": $0] as [String: Any] } }
+        say(["kept_can": all + [["id": "settings", "name": "Settings", "bytes": 4096]], "always_bytes": 48_000_000])
+    case "remove":
+        let kept = words.firstIndex(of: "--keep").map { words[$0 + 1].split(separator: ",").map(String.init) } ?? []
+        it["there"] = names("there").filter(kept.contains)
+        (it["whole"], it["on"], it["removed"]) = (false, [String](), words.joined(separator: " "))
+    default: fail("usage: iogrid-vpn parts [add|join|on|off|sizes|remove]")
+    }
+    keep()
+    say([:])
+}
+
 // MARK: a service of the Mac
 
 @discardableResult
@@ -270,8 +340,9 @@ needsKey = words.contains("--account")
 switch words.first {
 case "serve": serve()
 case "server": server()
+case "parts": parts(Array(words.dropFirst()))
 case "install": do { try install() } catch { fail("\(error)") }
 case "uninstall": uninstall()
 case "version": print("stand-in")
-default: fail("usage: iogrid-vpn serve|server|install|uninstall|version")
+default: fail("usage: iogrid-vpn serve|server|parts|install|uninstall|version")
 }

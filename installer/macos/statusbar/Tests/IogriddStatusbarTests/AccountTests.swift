@@ -10,6 +10,9 @@ final class AccountTests: Trial {
         let service: Process, server: Server, drawer: Drawer, vpn: VPN, account: Account
     }
 
+    /// What this Mac can do besides. Nobody is asked about it here.
+    @MainActor private var others: Parts { Parts(helper: Helper(program: "/nowhere"), all: [Part(id: "internet")]) }
+
     /// As on a Mac with the VPN, and with somebody who has just signed in.
     @MainActor
     private func setting(isIn: Bool = true) throws -> Setting {
@@ -262,7 +265,7 @@ final class AccountTests: Trial {
     func testTheWindowFollowsThePerson() throws {
         _ = NSApplication.shared
         let it = try setting(isIn: false)
-        let window = MainWindow(vpn: it.vpn, account: it.account, ways: PanelWays(), stands: true)
+        let window = MainWindow(vpn: it.vpn, account: it.account, parts: others, ways: PanelWays(), stands: true)
         var turns: [Bool] = []
         window.turned = { turns.append($0) }
         window.open()
@@ -327,7 +330,7 @@ final class AccountTests: Trial {
         ]
         try bothSchemes { scheme in
             for (name, vpn, available, page) in pages {
-                let window = MainWindow(vpn: vpn, account: person(vpn, available), ways: PanelWays(), stands: true)
+                let window = MainWindow(vpn: vpn, account: person(vpn, available), parts: others, ways: PanelWays(), stands: true)
                 window.open(page)
                 try take(XCTUnwrap(window.window), "\(folder)/window-\(name)-\(scheme).png")
             }
@@ -343,7 +346,7 @@ final class AccountTests: Trial {
 
         // The smallest and the largest that it can be.
         for (name, size, one) in [("small", NSSize(width: 700, height: 540), vpn(["state": "failed", "reason": "no_way_beside"])), ("large", NSSize(width: 1120, height: 820), vpn(["state": "on", "since": now]))] {
-            let window = MainWindow(vpn: one, account: person(one, "0", isGiftWaiting: true), ways: PanelWays(), stands: true)
+            let window = MainWindow(vpn: one, account: person(one, "0", isGiftWaiting: true), parts: others, ways: PanelWays(), stands: true)
             window.open()
             let real = try XCTUnwrap(window.window)
             real.setContentSize(size)

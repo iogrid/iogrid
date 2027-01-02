@@ -1,0 +1,225 @@
+// What this Mac can do besides the VPN: against the stand-in of the program that does it, and without a password question.
+
+import Combine
+import SwiftUI
+import XCTest
+
+@testable import IogriddStatusbar
+
+final class PartsTests: Trial {
+    private var file = URL(fileURLWithPath: "/")
+
+    override func tearDown() {
+        unsetenv("STAND_IN_PARTS")
+        try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        super.tearDown()
+    }
+
+    /// What the stand-in starts from.
+    private func begin(_ state: [String: Any]) throws -> Helper {
+        guard let program = ProcessInfo.processInfo.environment["STAND_IN"] else { throw XCTSkip("no stand-in") }
+        let folder = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("parts-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        file = folder.appendingPathComponent("parts.json")
+        setenv("STAND_IN_PARTS", folder.path, 1)
+        try write(state)
+        return Helper(program: program, asRoot: { program, words, _ in [program] + words })
+    }
+
+    private func write(_ more: [String: Any]) throws {
+        try JSONSerialization.data(withJSONObject: kept().merging(more) { $1 }).write(to: file, options: .atomic)
+    }
+
+    private func kept() -> [String: Any] { (try? JSONSerialization.jsonObject(with: Data(contentsOf: file))) as? [String: Any] ?? [:] }
+
+    @MainActor
+    private func person() throws -> Account {
+        let account = Account(vpn: VPN(socket: socket(), here: athens), server: try startServer(), keeper: Drawer(), name: "Mac")
+        done {
+            await account.askForCode("anna@example.com")
+            await account.useCode("123456")
+        }
+        XCTAssertTrue(account.isSignedIn)
+        return account
+    }
+
+    private func part(_ id: String, in parts: Parts) throws -> Part { try XCTUnwrap(parts.all.first { $0.id == id }) }
+
+    // MARK: what is there
+
+    @MainActor
+    func testOnlyWhatCanBeUsedTodayIsThere() throws {
+        let parts = Parts(helper: try begin(["open": ["internet", "iphone"], "on": ["models"], "whole": true]))
+        XCTAssertEqual(parts.shown, [])
+        done { await parts.look() }
+        XCTAssertEqual(parts.shown.map(\.id), ["internet", "models", "iphone"], "what is on can be switched off, and nobody knows a part of tomorrow")
+        XCTAssertEqual(try part("iphone", in: parts).means, ["iphone means this.", "And that."])
+        XCTAssertFalse(parts.isWorking)
+    }
+
+    @MainActor
+    func testAServiceWithoutParts() throws {
+        for program in ["/usr/bin/false", "/bin/echo", "/nowhere"] {
+            let parts = Parts(helper: Helper(program: program))
+            done { await parts.look() }
+            XCTAssertEqual(parts.shown, [], program)
+        }
+    }
+
+    // MARK: on and off
+
+    /// On a Mac with the VPN alone: it comes over the network, joins the account and goes on, and nobody opens a browser.
+    @MainActor
+    func testOnForTheFirstTime() throws {
+        let parts = Parts(helper: try begin(["open": ["internet", "iphone"]])), account = try person()
+        done { await parts.look() }
+        let iphone = try part("iphone", in: parts)
+        XCTAssertEqual(parts.download(for: iphone), 91_015_000_000)
+        XCTAssertEqual(parts.download(for: try part("internet", in: parts)), 15_000_000)
+
+        parts.ask(iphone)
+        XCTAssertEqual(parts.asked, iphone)
+        var seen: [Parts.Work] = []
+        let watch = parts.$work.sink { if let work = $0 { seen.append(work) } }
+        defer { watch.cancel() }
+        // As the page does it while it is open.
+        let looks = Task { while !Task.isCancelled { await parts.look(); try? await Task.sleep(nanoseconds: 200_000_000) } }
+        defer { looks.cancel() }
+        done { await parts.switchOn(iphone, for: account) }
+        XCTAssertNil(parts.asked)
+        XCTAssertEqual(parts.refused, [:])
+        XCTAssertEqual(try part("iphone", in: parts).isOn, true)
+        XCTAssertTrue(seen.contains { $0.part.isEmpty && $0.step == "fetch" && $0.of == 15_000_000 }, "\(seen)")
+        until("its own download ends", 15) { (try? self.part("iphone", in: parts).isThere) == true && parts.work == nil }
+        XCTAssertTrue(seen.contains { $0.part == "iphone" && $0.of == 91_000_000_000 }, "\(seen)")
+        XCTAssertEqual(kept()["joins"] as? Int, 1)
+
+        // The same person does not join a second time.
+        done { await parts.switchOn(try! self.part("internet", in: parts), for: account) }
+        XCTAssertEqual(kept()["joins"] as? Int, 1)
+        XCTAssertTrue(parts.isSharing)
+        var isOff = false
+        done { isOff = await parts.switchAllOff() }
+        XCTAssertTrue(isOff)
+        XCTAssertFalse(parts.isSharing)
+        XCTAssertEqual(kept()["on"] as? [String], [])
+    }
+
+    /// Somebody else has used this Mac before.
+    @MainActor
+    func testEachPersonJoinsAnew() throws {
+        let parts = Parts(helper: try begin(["open": ["internet"], "whole": true, "account": "be…@example.com"])), account = try person()
+        done { await parts.look() }
+        done { await parts.switchOn(try! self.part("internet", in: parts), for: account) }
+        XCTAssertEqual(kept()["joins"] as? Int, 1)
+        XCTAssertTrue(account.hasJoined)
+    }
+
+    @MainActor
+    func testWhatDoesNotGoOn() throws {
+        let parts = Parts(helper: try begin(["open": ["internet"], "refuse": ["add": "no_room"]])), account = try person()
+        done { await parts.look() }
+        let internet = try part("internet", in: parts)
+        func on() -> String? {
+            done { await parts.switchOn(internet, for: account) }
+            return parts.refused["internet"]
+        }
+        XCTAssertEqual(on(), "no_room")
+        XCTAssertFalse(parts.isSharing)
+        XCTAssertEqual(parts.busy, "")
+        XCTAssertNil(kept()["joins"])
+        try write(["refuse": ["join": "offline"], "whole": true])
+        XCTAssertEqual(on(), "offline")
+        try write(["refuse": ["on": "not_allowed"]])
+        XCTAssertEqual(on(), "not_allowed")
+        try write(["refuse": ["off": "broken"]])
+        XCTAssertNil(on())
+        var isOff = true
+        done { isOff = await parts.switchAllOff() }
+        XCTAssertFalse(isOff, "it is still on, and nobody says otherwise")
+        XCTAssertEqual(parts.refused["internet"], "broken")
+        parts.ask(internet)
+        XCTAssertEqual(parts.refused, [:])
+    }
+
+    // MARK: the password question
+
+    @MainActor
+    func testTheOrderForRoot() throws {
+        let script = Helper.script("/Library/PrivilegedHelperTools/io.iogrid.vpn", ["parts", "remove", "--keep", "iphone,settings", "'; id #"], "ioGrid adds “iPhone apps”.")
+        XCTAssertEqual(script, "do shell script \"'/Library/PrivilegedHelperTools/io.iogrid.vpn' 'parts' 'remove' '--keep' 'iphone,settings'\" with prompt \"ioGrid adds “iPhone apps”.\" with administrator privileges")
+        var wrong: NSDictionary?
+        XCTAssertEqual(NSAppleScript(source: script)?.compileAndReturnError(&wrong), true, "\(wrong ?? [:])")
+    }
+
+    /// As osascript says it, here without the question.
+    @MainActor
+    func testWhatOsascriptSays() {
+        func say(_ script: String) -> String {
+            let helper = Helper(program: "", asRoot: { _, _, _ in ["/usr/bin/osascript", "-e", script] })
+            var heard = ""
+            done { if case .refused(let code) = await helper.run(["parts", "add"], prompt: "") { heard = code } else { heard = "done" } }
+            return heard
+        }
+        XCTAssertEqual(say("do shell script \"echo '{\\\"error\\\":\\\"no_room\\\"}' >&2; exit 1\""), "no_room")
+        XCTAssertEqual(say("do shell script \"echo '{\\\"error\\\":\\\"busy\\\"}'; exit 1\""), "busy")
+        XCTAssertEqual(say("error number -128"), Helper.cancelled)
+        XCTAssertEqual(say("do shell script \"exit 3\""), "broken")
+        XCTAssertEqual(say("do shell script \"echo '{\\\"step\\\":\\\"fetch\\\"}'; echo '{}'\""), "done")
+    }
+
+    // MARK: pictures
+
+    @MainActor
+    func testPictures() throws {
+        let folder = try self.folder()
+        let nobody = Helper(program: "/nowhere"), vpn = VPN(here: athens, places: places, status: status())
+        let account = Account(vpn: vpn, name: "MacBook Air", step: .signedIn("anna@example.com"), device: "mine", available: "0")
+        var iphone = Part(id: "iphone", isThere: false, means: [
+            "ioGrid builds iPhone apps of other people on this Mac, each in a virtual machine of its own that is deleted afterwards.",
+            "A build uses up to 4 processors and 8 GB of memory while it runs, and this Mac gets warm.",
+            "The first time 91 GB are downloaded. They stay on this Mac until you remove them.",
+            "This Mac does not fall asleep while a build runs and it has power.",
+            "Private apps and phones come only after ioGrid has checked this Mac.",
+            "You get 85 % of what a customer pays for it, in GRID.", "GRID is on a test network and has no value today.",
+        ], download: 91_000_000_000, disk: 120_000_000_000)
+        let internet = Part(id: "internet", isOn: true), models = Part(id: "models"), programs = Part(id: "programs", cannot: "Switch on AI models first.")
+        let scenes: [(String, Parts)] = [
+            ("mac", Parts(helper: nobody, all: [internet, models, programs, iphone])),
+            ("mac-adding", Parts(helper: nobody, all: [internet, models, programs, iphone], work: Parts.Work(part: "", step: "fetch", done: 9_300_000, of: 15_000_000), busy: "iphone")),
+            ("mac-refused", Parts(helper: nobody, all: [internet, models, programs, iphone], refused: ["iphone": "no_room"])),
+        ]
+        func take(_ window: NSWindow, _ file: String) throws {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.7))
+            try capture(window, file)
+            window.close()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        }
+        try bothSchemes { scheme in
+            for (name, parts) in scenes {
+                let window = MainWindow(vpn: vpn, account: account, parts: parts, ways: PanelWays(), stands: true)
+                window.open(.mac)
+                try take(XCTUnwrap(window.window), "\(folder)/window-\(name)-\(scheme).png")
+            }
+            let first = MainWindow(vpn: vpn, account: account, parts: Parts(helper: nobody, all: [models]), ways: PanelWays(), stands: true)
+            first.open(.vpn)
+            try take(XCTUnwrap(first.window), "\(folder)/window-vpn-get-more-\(scheme).png")
+            let look = scheme == "dark" ? Look.dark : Look.light
+            let sheet = NSWindow(contentViewController: NSHostingController(rootView: Agreement(part: iphone, size: "91 GB to download, 120 GB on this Mac", look: look, no: {}, yes: {})))
+            (sheet.isReleasedWhenClosed, sheet.titlebarAppearsTransparent) = (false, true)
+            sheet.makeKeyAndOrderFront(nil)
+            try take(sheet, "\(folder)/window-mac-agree-\(scheme).png")
+        }
+        // A sheet belongs to its window, so it is looked at there once.
+        iphone.means = ["One sentence."]
+        let parts = Parts(helper: nobody, all: [internet, iphone])
+        let window = MainWindow(vpn: vpn, account: account, parts: parts, ways: PanelWays(), stands: true)
+        window.open(.mac)
+        let real = try XCTUnwrap(window.window)
+        parts.ask(iphone)
+        until("the sheet is there") { real.attachedSheet != nil }
+        parts.asked = nil
+        until("the sheet is gone") { real.attachedSheet == nil }
+        real.close()
+    }
+}

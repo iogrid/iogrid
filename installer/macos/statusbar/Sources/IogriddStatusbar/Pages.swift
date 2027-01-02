@@ -3,13 +3,14 @@
 import SwiftUI
 
 enum Page: String, CaseIterable, Identifiable {
-    case vpn, account
+    case vpn, mac, account
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .vpn: return "VPN"
+        case .mac: return "This Mac"
         case .account: return "Account"
         }
     }
@@ -18,6 +19,7 @@ enum Page: String, CaseIterable, Identifiable {
     var picture: String {
         switch self {
         case .vpn: return "globe.europe.africa.fill"
+        case .mac: return "laptopcomputer"
         case .account: return "person.crop.circle"
         }
     }
@@ -30,10 +32,12 @@ final class Router: ObservableObject {
 
 struct Sidebar: View {
     @ObservedObject var router: Router
+    @ObservedObject var parts: Parts
 
     var body: some View {
         List(selection: Binding<Page?>(get: { router.page }, set: { if let page = $0 { router.page = page } })) {
-            ForEach(Page.allCases) { page in Label(page.title, systemImage: page.picture).tag(page) }
+            // A Mac that can do nothing else has no such page.
+            ForEach(Page.allCases.filter { $0 != .mac || !parts.shown.isEmpty }) { page in Label(page.title, systemImage: page.picture).tag(page) }
         }
         .listStyle(.sidebar)
     }
@@ -43,6 +47,7 @@ struct PageView: View {
     @ObservedObject var router: Router
     let vpn: VPN
     let account: Account
+    let parts: Parts
     let ways: PanelWays
     var stands = false
     @Environment(\.colorScheme) private var scheme
@@ -52,8 +57,9 @@ struct PageView: View {
     var body: some View {
         Group {
             switch router.page {
-            case .vpn: FirstPage(vpn: vpn, account: account, look: look, ways: ways, stands: stands)
-            case .account: AccountPage(account: account, look: look)
+            case .vpn: FirstPage(vpn: vpn, account: account, parts: parts, look: look, ways: ways, stands: stands)
+            case .mac: MacPage(parts: parts, account: account, look: look)
+            case .account: AccountPage(account: account, parts: parts, look: look)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -68,6 +74,7 @@ struct PageView: View {
 struct FirstPage: View {
     @ObservedObject var vpn: VPN
     @ObservedObject var account: Account
+    @ObservedObject var parts: Parts
     let look: Look
     let ways: PanelWays
     var stands = false
@@ -103,17 +110,29 @@ struct FirstPage: View {
 
     private func go(_ place: Place?) { Task { await account.go(to: place) } }
 
-    private var grid: some View {
+    /// Something that this Mac can do today brings GRID.
+    private var canGetMore: Bool { account.isUsedUp && parts.shown.contains(where: \.isPaid) }
+
+    @ViewBuilder private var grid: some View {
+        if canGetMore {
+            Button { ways.open(.mac) } label: { gridCard }.buttonStyle(.plain)
+        } else {
+            gridCard.accessibilityElement(children: .combine)
+        }
+    }
+
+    private var gridCard: some View {
         HStack(spacing: 12) {
             Image(systemName: "circle.hexagongrid.fill").font(.system(size: 20)).foregroundStyle(look.lamp).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(account.grid.map { "\($0) GRID" } ?? "GRID").font(.system(size: 14, weight: .semibold)).monospacedDigit().lineLimit(1)
-                Text(account.isGiftWaiting ? "More is on the way" : account.grid == nil ? " " : "left").font(.system(size: 12)).foregroundStyle(look.soft)
+                Text(account.isGiftWaiting ? "More is on the way" : canGetMore ? "Get more" : account.grid == nil ? " " : "left")
+                    .font(.system(size: 12)).foregroundStyle(canGetMore ? look.sun : look.soft)
             }
             Spacer(minLength: 0)
+            if canGetMore { Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(look.soft).accessibilityHidden(true) }
         }
         .modifier(Card(look: look))
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -121,8 +140,10 @@ struct FirstPage: View {
 
 struct AccountPage: View {
     @ObservedObject var account: Account
+    let parts: Parts
     let look: Look
     @State private var leaving: Account.Device?
+    @State private var stays = false
 
     /// This Mac stands first, also when nobody can read the list.
     private var mine: Account.Device { account.devices.first { $0.id == account.own } ?? Account.Device(id: account.own, name: account.name) }
@@ -143,7 +164,8 @@ struct AccountPage: View {
             } header: {
                 Text("Devices")
             } footer: {
-                if !account.wrong.isEmpty { Text(account.wrong).foregroundStyle(look.trouble).frame(maxWidth: .infinity, alignment: .leading) }
+                let wrong = stays ? "This Mac still shares. Try again." : account.wrong
+                if !wrong.isEmpty { Text(wrong).foregroundStyle(look.trouble).frame(maxWidth: .infinity, alignment: .leading) }
             }
         }
         .formStyle(.grouped)
@@ -151,10 +173,14 @@ struct AccountPage: View {
         .disabled(account.isAsking)
         .confirmationDialog("Sign out “\(leaving?.name ?? "")”?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), presenting: leaving) { device in
             Button("Sign out") {
-                Task { if device.id == account.own { await account.signOut() } else { await account.signOut(device) } }
+                Task {
+                    guard device.id == account.own else { return await account.signOut(device) }
+                    stays = await !parts.switchAllOff()
+                    if !stays { await account.signOut() }
+                }
             }
-        } message: { _ in
-            Text("Its VPN goes off.")
+        } message: { device in
+            Text(device.id == account.own && parts.isSharing ? "Its VPN goes off, and it shares nothing any more." : "Its VPN goes off.")
         }
     }
 

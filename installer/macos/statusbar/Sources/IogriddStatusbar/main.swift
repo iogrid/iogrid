@@ -36,6 +36,7 @@ private enum Connection {
     case stopped
 }
 
+@MainActor
 final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var changedItem: NSMenuItem!
@@ -56,6 +57,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
     private let vpn = VPN(kept: .standard)
     private let note = Note()
     private lazy var account: Account = Account(vpn: vpn)
+    private let parts = Parts()
     private lazy var ways: PanelWays = PanelWays(
         open: { [unowned self] page in
             self.panel.close()
@@ -67,7 +69,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         },
         more: { [unowned self] in self.more() })
     private lazy var panel: PanelHost = PanelHost { [unowned self] in Panel(vpn: vpn, account: account, note: note, ways: ways) }
-    private lazy var window: MainWindow = MainWindow(vpn: vpn, account: account, ways: ways)
+    private lazy var window: MainWindow = MainWindow(vpn: vpn, account: account, parts: parts, ways: ways)
     /// Either of the two is open.
     private var looks = (panel: false, window: false) {
         didSet {
@@ -76,6 +78,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
             vpn.isOpen = isOpen
             guard isOpen else { return }
             Task {
+                await parts.look()
                 await account.settle()
                 await account.look()
             }
@@ -127,7 +130,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         openOnce()
         // The page in the browser connects this Mac, and nobody tells this app.
         Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
-            self?.arrange()
+            Task { @MainActor [weak self] in self?.arrange() }
         }
         question = Question(service: service)
     }
@@ -368,7 +371,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         if hasVPN {
             // There the window connects this Mac.
             if case .missing = connection { beside = "" }
-            if changed { note.show("Something changed on this Mac") { [unowned self] in ways.open(nil) } }
+            if changed { note.show("Something changed on this Mac") { [unowned self] in ways.open(parts.shown.isEmpty ? nil : .mac) } }
             else if update?.can == true { note.show("Update to \(update?.version ?? "")") { [unowned self] in takeUpdate(nil) } }
             else { note.show("") }
         }
