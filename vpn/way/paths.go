@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Which way the packets go: directly, through our server, or for a moment both. The home's end has the same rules
+// Which way the packets go, and when there is none. The home's end has the same rules
 // (daemon/crates/home-vpn/src/paths.rs); docs/contracts/vpn-way-v1.md, section 5, tells them. No socket and no clock is
 // in here; a moment is the time since the program started.
 
@@ -16,7 +16,8 @@ const (
 	// keep it open: many forget it after 30 s.
 	beat = 500 * time.Millisecond
 	rest = 20 * time.Second
-	// Without an answer for doubt, packets go both ways; after gone only through our server.
+	// Without an answer for doubt, the way is asked often, and another one that answers takes its place; after gone it is
+	// left.
 	doubt = 1200 * time.Millisecond
 	gone  = 3 * time.Second
 	// busy: packets have gone lately.
