@@ -158,7 +158,7 @@ func write(file string, b []byte) error { return writeAs(file, b, 0o600) }
 
 func writeAs(file string, b []byte, mode os.FileMode) error {
 	folder := filepath.Dir(file)
-	if err := os.MkdirAll(folder, 0o700); err != nil {
+	if err := private(folder); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(folder, ".new-*") // for its owner only

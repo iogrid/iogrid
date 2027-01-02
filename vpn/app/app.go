@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/json"
 	"io"
+	"log"
 	"net/http"
 
 	"github.com/iogrid/iogrid/vpn/computer"
@@ -43,6 +44,10 @@ type Computer struct {
 	Ask func(ctx context.Context, line []byte) ([]byte, error)
 	// Here is roughly where it is, in degrees.
 	Here func() (north, east float64, isKnown bool)
+	// IsClosed: while the VPN is on, the printers and disks beside it are closed, because of what the system calls this
+	// network. Settings opens the system's own page for that. nil where they are never closed.
+	IsClosed func() bool
+	Settings func() error
 }
 
 // This is the computer that we are on.
@@ -55,6 +60,8 @@ func This() Computer {
 //	GET  /        the page, and its files beside it
 //	POST /ask     one line of the contract; the answer is that of the service, or {"error":"silent"} where there is none
 //	GET  /here    {"north":47.4,"east":8.5}, or {} when it is not known
+//	GET  /beside  {"closed":true} while the printers and disks beside this computer are; {} where they never are
+//	POST /settings opens the page of the system where the person can change that
 //
 // It does not look at who asks. A window hands the requests over inside the program; a server needs a door before it.
 func Panel(c Computer) http.Handler {
@@ -80,6 +87,21 @@ func Panel(c Computer) http.Handler {
 			at["north"], at["east"] = north, east
 		}
 		say(w, at)
+	})
+	all.HandleFunc("GET /beside", func(w http.ResponseWriter, _ *http.Request) {
+		at := map[string]bool{}
+		if c.IsClosed != nil {
+			at["closed"] = c.IsClosed()
+		}
+		say(w, at)
+	})
+	all.HandleFunc("POST /settings", func(w http.ResponseWriter, _ *http.Request) {
+		if c.Settings != nil {
+			if err := c.Settings(); err != nil {
+				log.Print("the settings: ", err)
+			}
+		}
+		say(w, struct{}{})
 	})
 	all.HandleFunc("POST /ask", func(w http.ResponseWriter, r *http.Request) {
 		line, err := io.ReadAll(io.LimitReader(r.Body, mostLine+1))

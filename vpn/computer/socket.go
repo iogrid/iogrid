@@ -11,7 +11,6 @@ import (
 	"os"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -39,34 +38,9 @@ func (o order) isClear() bool {
 
 // Serve answers at the socket until ctx ends.
 func (e *Engine) Serve(ctx context.Context, socket string) error {
-	// What an earlier run has left. Only the system can write in this folder.
-	if err := os.Remove(socket); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	l, err := net.Listen("unix", socket)
+	l, err := listen(ctx, e.sys, socket)
 	if err != nil {
 		return err
-	}
-	// Who may order is asked of the system below, for each line. The rights of the file only keep the crowd away.
-	if d, ok := e.sys.(doorkeeper); ok {
-		err = errors.Join(os.Chmod(socket, 0o600), d.opens(socket))
-		go func() {
-			look := time.NewTicker(time.Second)
-			defer look.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-look.C:
-					_ = d.opens(socket) // somebody else may have sat down
-				}
-			}
-		}()
-	} else {
-		err = os.Chmod(socket, 0o666)
-	}
-	if err != nil {
-		return errors.Join(err, l.Close())
 	}
 	defer context.AfterFunc(ctx, func() { _ = l.Close() })()
 	here := guests{unknown: map[string]int{}, known: map[string][]guest{}}
@@ -280,21 +254,6 @@ var (
 	ErrNoAnswer = errors.New("the VPN is installed on this computer but does not answer; try again in a moment")
 )
 
-// dial waits while so many knock that the system has no place for one more.
-func dial(ctx context.Context, socket string) (net.Conn, error) {
-	for {
-		c, err := new(net.Dialer).DialContext(ctx, "unix", socket)
-		if !errors.Is(err, syscall.EAGAIN) {
-			return c, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, err
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-}
-
 // Say hands one line on as it is, and gives back the answer as it is: for a program whose page knows the contract itself.
 func (c Client) Say(ctx context.Context, line []byte) (answer []byte, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
@@ -303,7 +262,7 @@ func (c Client) Say(ctx context.Context, line []byte) (answer []byte, err error)
 	if errors.Is(err, os.ErrPermission) { // on a Mac the file belongs to whoever sits there: the same answer, without the service
 		return json.Marshal(refusal(NotAllowed))
 	}
-	if errors.Is(err, syscall.EAGAIN) {
+	if err != nil && ctx.Err() != nil { // so many wait already that it never was our turn
 		return nil, ErrNoAnswer
 	}
 	if err != nil {
