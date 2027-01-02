@@ -411,7 +411,12 @@ final class VPNTests: XCTestCase {
     }
 
     private func popover() throws -> NSWindow {
-        try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.className.contains("Popover") })
+        // A busy Mac takes more than a moment until it is there.
+        let end = Date().addingTimeInterval(10)
+        while !NSApp.windows.contains(where: { $0.isVisible && $0.className.contains("Popover") }), Date() < end {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        }
+        return try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.className.contains("Popover") })
     }
 
     private func capture(_ window: NSWindow, _ file: String) throws {
