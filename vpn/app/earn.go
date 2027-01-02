@@ -29,6 +29,7 @@ type Earning struct {
 	Off         func(ctx context.Context, part string) (earn.Modules, error)
 	// Change does "iogrid-vpn earn ..." for the administrator, whom the system asks for.
 	Change func(words []string, tell func(earn.Step)) error
+	// Browse shows an address with a secret in it, which must not get onto a command line.
 	Browse func(address string) error
 
 	mu      sync.Mutex

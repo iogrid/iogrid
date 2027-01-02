@@ -84,6 +84,21 @@ struct Waiting {
     sha256: String,
     /// Seconds since 1970.
     until: i64,
+    /// Who has asked for it, on Linux.
+    #[serde(default)]
+    account: Option<u32>,
+}
+
+impl Waiting {
+    /// Another account of this computer may have got to know the secret, and would connect the computer with itself.
+    /// What root has asked for is shown in a terminal, for whoever reads it there.
+    fn is_for(&self, from: Option<u32>) -> bool {
+        const ROOT: u32 = 0;
+        match self.account {
+            None | Some(ROOT) => true,
+            asked => from == asked || from == Some(ROOT),
+        }
+    }
 }
 
 fn sha256(secret: &str) -> String {
@@ -106,7 +121,8 @@ impl Connector {
     }
 
     /// The page on the website for this computer, with a new secret. The one before counts no more.
-    pub async fn address(&self) -> anyhow::Result<String> {
+    /// `account`: only an order from there counts.
+    pub async fn address(&self, account: Option<u32>) -> anyhow::Result<String> {
         let config = DaemonConfig::read(&self.state_dir)?;
         let looks = match self.mac {
             true => Some(config.ios_settings().looks().await),
@@ -117,14 +133,15 @@ impl Connector {
         let waiting = serde_json::to_vec(&Waiting {
             sha256: sha256(&secret),
             until: Utc::now().timestamp() + COUNTS_FOR,
+            account,
         })?;
         let _one = self.waiting.lock();
         write_private(&self.state_dir.join(WAITING), &waiting)?;
         Ok(address)
     }
 
-    /// Whether this Mac waits for that secret. It counts once.
-    fn take(&self, secret: &str) -> bool {
+    /// Whether this Mac waits for that secret, from that account. It counts once.
+    fn take(&self, secret: &str, from: Option<u32>) -> bool {
         let file = self.state_dir.join(WAITING);
         let _one = self.waiting.lock();
         let waiting = std::fs::read(&file).ok();
@@ -133,6 +150,7 @@ impl Connector {
             // Not longer either, if somebody has set the clock back.
             (1..=COUNTS_FOR).contains(&(w.until - Utc::now().timestamp()))
                 && constant_time_eq(&w.sha256, &sha256(secret))
+                && w.is_for(from)
         });
         is_it && std::fs::remove_file(&file).is_ok()
     }
@@ -440,7 +458,7 @@ fn refusal(e: &anyhow::Error) -> String {
 #[async_trait]
 impl Door for Connector {
     async fn connect(&self, order: Order) -> Answer {
-        if !self.take(&order.secret) {
+        if !self.take(&order.secret, order.from) {
             return Answer {
                 ok: false,
                 words: NOT_ASKED.into(),
@@ -467,7 +485,7 @@ impl Door for Connector {
                 Answer {
                     ok: false,
                     words: why,
-                    next: self.address().await.unwrap_or_default(),
+                    next: self.address(order.from).await.unwrap_or_default(),
                 }
             }
         }
@@ -586,6 +604,7 @@ mod tests {
             share: None,
             mbits: None,
             gb: None,
+            from: None,
         }
     }
 
@@ -654,7 +673,7 @@ mod tests {
             ..config(&dir)
         });
         connector.mac = false;
-        let text = connector.address().await.unwrap();
+        let text = connector.address(None).await.unwrap();
         let (page, part) = text.split_once('#').unwrap();
         assert_eq!(page, "https://web.example/connect");
         let system = format!("&system={}&name=", std::env::consts::OS);
@@ -669,7 +688,7 @@ mod tests {
         // The same secret, and the same one time.
         let answer = connector.connect(order(&secret_in(&text), "")).await;
         assert!(!answer.ok && answer.words.contains("no permission"));
-        assert!(!connector.take(&secret_in(&text)) && !renewal.is_due());
+        assert!(!connector.take(&secret_in(&text), None) && !renewal.is_due());
     }
 
     /// The browser of the person is on its way to it already.
@@ -737,27 +756,61 @@ mod tests {
     async fn a_secret_counts_once_and_for_half_an_hour() {
         let dir = tempfile::tempdir().unwrap();
         let (connector, _) = connector(&config(&dir));
-        assert!(!connector.take(""), "nobody has asked yet");
-        let secret = secret_in(&connector.address().await.unwrap());
+        assert!(!connector.take("", None), "nobody has asked yet");
+        let secret = secret_in(&connector.address(None).await.unwrap());
         assert_eq!(secret.len(), 64);
-        assert!(!connector.take(&secret[1..]) && !connector.take(""));
+        assert!(!connector.take(&secret[1..], None) && !connector.take("", None));
         // Somebody who guesses takes the place of nobody.
-        assert!(connector.take(&secret));
-        assert!(!connector.take(&secret));
+        assert!(connector.take(&secret, None));
+        assert!(!connector.take(&secret, None));
 
-        let old = secret_in(&connector.address().await.unwrap());
-        let new = secret_in(&connector.address().await.unwrap());
-        assert!(!connector.take(&old), "a newer page is open");
+        let old = secret_in(&connector.address(None).await.unwrap());
+        let new = secret_in(&connector.address(None).await.unwrap());
+        assert!(!connector.take(&old, None), "a newer page is open");
         wait_for(&dir, COUNTS_FOR - 60);
-        assert!(connector.take(&new));
+        assert!(connector.take(&new, None));
         for too_long in [COUNTS_FOR, -60] {
-            let late = secret_in(&connector.address().await.unwrap());
+            let late = secret_in(&connector.address(None).await.unwrap());
             wait_for(&dir, too_long);
-            assert!(!connector.take(&late), "{too_long}");
+            assert!(!connector.take(&late, None), "{too_long}");
         }
         // Next week there is a new one.
-        let next = secret_in(&connector.address().await.unwrap());
-        assert!(connector.take(&next));
+        let next = secret_in(&connector.address(None).await.unwrap());
+        assert!(connector.take(&next, None));
+    }
+
+    /// Every account of a Linux computer can read what another one starts a browser with.
+    #[tokio::test]
+    async fn a_secret_counts_only_from_the_account_that_has_asked() {
+        const ANN: u32 = 1001;
+        const BOB: u32 = 1002;
+        let dir = tempfile::tempdir().unwrap();
+        let (connector, renewal) = connector(&config(&dir));
+        let secret = secret_in(&connector.address(Some(ANN)).await.unwrap());
+        for from in [Some(BOB), None] {
+            let order = Order {
+                from,
+                ..order(&secret, "his token")
+            };
+            let answer = connector.connect(order).await;
+            assert!(!answer.ok && answer.next.is_empty(), "{answer:?}");
+            assert!(answer.words.contains("nothing was connected"));
+        }
+        // That has not used it up, and the address for her next try is hers alone too.
+        let order = Order {
+            from: Some(ANN),
+            ..order(&secret, "")
+        };
+        let answer = connector.connect(order).await;
+        assert!(answer.words.contains("no permission"), "{answer:?}");
+        let next = secret_in(&answer.next);
+        assert!(!connector.take(&next, Some(BOB)) && connector.take(&next, Some(ANN)));
+        // What root has asked for stands in a terminal, for whoever reads it there.
+        for (asked, brings) in [(ANN, 0), (0, ANN)] {
+            let secret = secret_in(&connector.address(Some(asked)).await.unwrap());
+            assert!(connector.take(&secret, Some(brings)), "{asked} {brings}");
+        }
+        assert!(!dir.path().join("key.pem").exists() && !renewal.is_due());
     }
 
     // macOS has restarted, or a new version was installed, while the page was open.
@@ -765,19 +818,19 @@ mod tests {
     async fn a_secret_outlives_the_program() {
         let dir = tempfile::tempdir().unwrap();
         let (first, renewal) = connector(&config(&dir));
-        let secret = secret_in(&first.address().await.unwrap());
+        let secret = secret_in(&first.address(None).await.unwrap());
         drop(first);
         let on_disk = std::fs::read_to_string(dir.path().join(WAITING)).unwrap();
         assert!(!on_disk.contains(&secret));
         let next = Connector::new(&config(&dir), renewal);
-        assert!(next.take(&secret) && !next.take(&secret));
+        assert!(next.take(&secret, None) && !next.take(&secret, None));
     }
 
     #[tokio::test]
     async fn somebody_elses_link_connects_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let (connector, renewal) = connector(&config(&dir));
-        connector.address().await.unwrap();
+        connector.address(None).await.unwrap();
         let answer = connector.connect(order(&"0".repeat(64), "token")).await;
         assert!(!answer.ok && answer.next.is_empty());
         assert!(answer.words.contains("nothing was connected"));
@@ -788,7 +841,7 @@ mod tests {
     async fn after_a_failure_the_person_tries_again() {
         let dir = tempfile::tempdir().unwrap();
         let (connector, renewal) = connector(&config(&dir));
-        let first = secret_in(&connector.address().await.unwrap());
+        let first = secret_in(&connector.address(None).await.unwrap());
         // Without a permission of an account it stays as it is.
         let answer = connector.connect(order(&first, "")).await;
         assert!(!answer.ok && answer.words.contains("no permission"));
@@ -804,7 +857,7 @@ mod tests {
         );
         assert!(!dir.path().join("key.pem").exists(), "the token is unused");
         let third = secret_in(&answer.next);
-        assert!(connector.take(&third) && !renewal.is_due());
+        assert!(connector.take(&third, None) && !renewal.is_due());
     }
 
     /// A Mac that is in an account already.
@@ -833,7 +886,7 @@ mod tests {
             (None, Some(false), "&awake=off"),
             (Some(true), Some(true), "&awake=on"),
         ] {
-            let secret = secret_in(&connector.address().await.unwrap());
+            let secret = secret_in(&connector.address(None).await.unwrap());
             let answer = connector.connect(Order {
                 awake: word,
                 ..order(&secret, "")
@@ -842,7 +895,7 @@ mod tests {
             assert!(answer.ok, "{answer:?}");
             assert_eq!(says(), now, "{word:?}");
             assert_eq!(connector.awake().may_sleep(), now == Some(false));
-            assert!(connector.address().await.unwrap().ends_with(page));
+            assert!(connector.address(None).await.unwrap().ends_with(page));
         }
         assert!(!renewal.is_due(), "nothing has to start again");
     }
@@ -852,7 +905,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (connector, renewal) = connected(&dir);
         for yes in [true, false] {
-            let secret = secret_in(&connector.address().await.unwrap());
+            let secret = secret_in(&connector.address(None).await.unwrap());
             let answer = connector.connect(Order {
                 own: Some(yes),
                 ..order(&secret, "")
@@ -860,7 +913,7 @@ mod tests {
             let answer = answer.await;
             assert!(answer.ok, "{answer:?}");
             assert_eq!(own_devices::chosen(dir.path()), yes);
-            let page = connector.address().await.unwrap();
+            let page = connector.address(None).await.unwrap();
             assert!(page.contains(if yes { "&own=on&" } else { "&own=off&" }));
             // Whoever says nothing about it changes nothing.
             let answer = connector.connect(order(&secret_in(&page), "")).await;
@@ -875,7 +928,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (connector, renewal) = connected(&dir);
         let says = async |share, mbits, gb| {
-            let secret = secret_in(&connector.address().await.unwrap());
+            let secret = secret_in(&connector.address(None).await.unwrap());
             let order = Order {
                 share,
                 mbits,
@@ -883,7 +936,7 @@ mod tests {
                 ..order(&secret, "")
             };
             let answer = connector.connect(order).await;
-            (answer, connector.address().await.unwrap())
+            (answer, connector.address(None).await.unwrap())
         };
         let (answer, page) = says(Some(true), Some(50), Some(300)).await;
         let on = sharing::chosen(dir.path());

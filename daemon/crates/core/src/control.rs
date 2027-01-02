@@ -371,10 +371,14 @@ impl Control {
                 code = exit;
             }
             // It gets into no log: `ask` is all that is written above.
-            Ask::Connect => match self.connector.address().await {
-                Ok(address) => say(&mut to, &address).await?,
-                Err(e) => return refuse(&mut to, &format!("{e:#}")).await,
-            },
+            Ask::Connect => {
+                // Only there the door can tell who comes.
+                let account = cfg!(target_os = "linux").then_some(who);
+                match self.connector.address(account).await {
+                    Ok(address) => say(&mut to, &address).await?,
+                    Err(e) => return refuse(&mut to, &format!("{e:#}")).await,
+                }
+            }
             // Nor does this.
             Ask::Services { secret } => {
                 let Some(services) = services else {
@@ -714,6 +718,10 @@ pub(crate) mod tests {
         );
         let (_, second) = service.ask(Ask::Connect).await;
         assert_ne!(first, second, "each click has a secret of its own");
+        let me = std::os::unix::fs::MetadataExt::uid(&service.dir.path().metadata().unwrap());
+        let waits = std::fs::read_to_string(service.dir.path().join("connect.json")).unwrap();
+        let for_me = waits.contains(&format!(r#""account":{me}"#));
+        assert_eq!(for_me, cfg!(target_os = "linux"), "{waits}");
     }
 
     #[tokio::test]

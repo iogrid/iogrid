@@ -51,8 +51,14 @@ type door struct {
 	host   string
 	cookie string
 	secret string
-	keys   map[string]time.Time
+	keys   map[string]key
 	seen   time.Time
+}
+
+// key opens once, and until then. to is where it leads, when that is not the panel.
+type key struct {
+	until time.Time
+	to    string
 }
 
 func newDoor(panel http.Handler) *door {
@@ -60,7 +66,11 @@ func newDoor(panel http.Handler) *door {
 }
 
 // address is a way in for one browser, once.
-func (d *door) address() (string, error) {
+func (d *door) address() (string, error) { return d.leadTo("") }
+
+// leadTo is an address that leads on to another one, once, and only who comes from this account. Every account reads
+// the command line of a browser, so an address with a secret in it must not stand there.
+func (d *door) leadTo(to string) (string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.server == nil {
@@ -68,15 +78,15 @@ func (d *door) address() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		d.host, d.cookie, d.secret, d.keys = l.Addr().String(), rand.Text(), rand.Text(), map[string]time.Time{}
+		d.host, d.cookie, d.secret, d.keys = l.Addr().String(), rand.Text(), rand.Text(), map[string]key{}
 		d.server = &http.Server{Handler: d, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute, ErrorLog: log.New(io.Discard, "", 0)}
 		go func(s *http.Server) { _ = s.Serve(ours{l, d}) }(d.server)
 		go d.end(d.server)
 	}
 	d.seen = time.Now()
-	key := rand.Text()
-	d.keys[key] = d.seen.Add(keyLasts)
-	return "http://" + d.host + "/open/" + key, nil
+	word := rand.Text()
+	d.keys[word] = key{d.seen.Add(keyLasts), to}
+	return "http://" + d.host + "/open/" + word, nil
 }
 
 // end closes it when nobody has asked for anything for a while.
@@ -114,11 +124,14 @@ func (d *door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	isKnown := slices.ContainsFunc(r.CookiesNamed(name), func(c *http.Cookie) bool {
 		return subtle.ConstantTimeCompare([]byte(c.Value), []byte(cookie)) == 1
 	})
-	key, isOpening := strings.CutPrefix(r.URL.Path, "/open/")
+	word, isOpening := strings.CutPrefix(r.URL.Path, "/open/")
 	isOpening = isOpening && isOurs && r.Method == http.MethodGet
-	if isOpening && !isKnown {
-		isKnown = time.Now().Before(d.keys[key])
-		delete(d.keys, key)
+	to := ""
+	if isOpening {
+		if its := d.keys[word]; time.Now().Before(its.until) {
+			isKnown, to = true, its.to
+		}
+		delete(d.keys, word)
 	}
 	if isOurs && isKnown {
 		d.seen = time.Now()
@@ -128,10 +141,13 @@ func (d *door) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case !isOurs || !isKnown:
 		http.Error(w, "This page belongs to the program ioGrid VPN.\nOpen it with its sign beside the clock, or from the list of your programs.", http.StatusForbidden)
 	case isOpening:
-		http.SetCookie(w, &http.Cookie{Name: name, Value: cookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		if to == "" {
+			to = "/"
+			http.SetCookie(w, &http.Cookie{Name: name, Value: cookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		http.Redirect(w, r, to, http.StatusSeeOther)
 	default:
 		if question := r.Header.Get("Iogrid-Question"); question != "" {
 			proof := hmac.New(sha256.New, []byte(secret))

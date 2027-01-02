@@ -18,7 +18,7 @@ var asks = []string{"/usr/bin/pkexec", "--disable-internal-agent", "/usr/bin/iog
 
 func earning() *Earning {
 	return &Earning{Daemon: earn.Daemon{Socket: earn.Socket}, Here: earn.Here, Open: earn.Open, Parts: earn.Parts, IsReady: earn.IsReady, IsAwaited: earn.IsAwaited,
-		IsRemovable: earn.IsRemovable, Off: earn.Off, Change: asAdministrator, Browse: browse}
+		IsRemovable: earn.IsRemovable, Off: earn.Off, Change: asAdministrator}
 }
 
 func asAdministrator(words []string, tell func(earn.Step)) error {

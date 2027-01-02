@@ -128,7 +128,19 @@ func newAgent(c Computer, memory string) *agent {
 		}
 		return answer, err
 	}}))
+	if c.Earn != nil {
+		c.Earn.Browse = a.lead
+	}
 	return a
+}
+
+// lead shows an address that has a secret in it.
+func (a *agent) lead(address string) error {
+	way, err := a.door.leadTo(address)
+	if err != nil {
+		return err
+	}
+	return browse(way)
 }
 
 func session() (*dbus.Conn, error) {
