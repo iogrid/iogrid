@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use iogrid_line::own_devices;
 use iogrid_platform_mac::service::Stays;
 use iogrid_transport::identity::write_private;
 use iogrid_workload_ios::{Platform, RunnerChoice};
@@ -269,6 +270,7 @@ fn try_to_settle(config: &mut DaemonConfig) -> anyhow::Result<()> {
         config.share_connection = false;
         // First this, else a stop here would leave them on.
         config.save()?;
+        own_devices::choose(&state, false)?;
         note.kept.retain(|kept| kept.id != What::Settings.id());
     }
     let is_on = |id: &str| What::of(id).is_some_and(|what| what.is_on(config));
@@ -313,6 +315,7 @@ mod tests {
             ("cert.pem", "a certificate"),
             ("key.pem", "a key"),
             ("share-internet-yes", "router"),
+            ("own-devices", "yes\n"),
         ] {
             put(dir.path(), name, text);
         }
@@ -378,6 +381,7 @@ mod tests {
         Note::about(state, &What::ALL).write(state).unwrap();
         let mut config = DaemonConfig::read(state).unwrap();
         settle(&mut config);
+        assert!(!own_devices::chosen(state));
         for config in [&config, &DaemonConfig::read(state).unwrap()] {
             assert!(!config.programs && !config.programs_of_others && !config.android_builds);
             assert!(!config.share_connection && config.ios_runner == RunnerChoice::Off);
@@ -413,6 +417,7 @@ mod tests {
         let mut config = DaemonConfig::read(state).unwrap();
         assert!(config.programs && config.android_builds, "as it was before");
         settle(&mut config);
+        assert!(!own_devices::chosen(state));
         for config in [&config, &DaemonConfig::read(state).unwrap()] {
             assert!(!config.programs && !config.programs_of_others && !config.android_builds);
             assert!(!config.share_connection && config.ios_runner == RunnerChoice::Off);

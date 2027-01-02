@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -160,5 +161,7 @@ func Order(ctx context.Context, heard func(line string), command ...string) erro
 			heard(line)
 		}
 	}
+	// The scanner gives up at a line that is too long. Whoever is not read any more waits for ever.
+	_, _ = io.Copy(io.Discard, said)
 	return c.Wait()
 }

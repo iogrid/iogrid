@@ -49,8 +49,8 @@ var canStay = []earn.Kept{
 const ours = "config.toml connect.json cert.pem key.pem bearer.txt wg.key signing.key provider_id adopted-from paused run " +
 	"ios-builds iogridd.log vm.sock program.sock update-wanted ios-image tart tart-incoming ai ai-marks " +
 	"share-internet-yes share-internet-limits.json share-internet-asks-again share-my-internet " +
-	"share-my-internet-limits.json share-my-internet-month.json kept.json sign-in-help.json Library " +
-	".CFUserTextEncoding"
+	"share-my-internet-limits.json share-my-internet-month.json kept.json sign-in-help.json own-devices " +
+	"own-devices.json own-devices.new Library .CFUserTextEncoding"
 
 func isOurs(name string) bool {
 	name, _, _ = strings.Cut(name, ".tmp.")
@@ -346,6 +346,10 @@ func (m *Mac) noted(folder string) ([]earn.Kept, error) {
 		Kept []earn.Kept `json:"kept"`
 	}
 	err = json.Unmarshal(text, &is)
+	itself := func(place string) bool { return filepath.Clean(place) == "." }
+	if slices.ContainsFunc(is.Kept, func(k earn.Kept) bool { return slices.ContainsFunc(k.Places, itself) }) {
+		return nil, errors.New("a note that names the whole folder")
+	}
 	return is.Kept, err
 }
 
