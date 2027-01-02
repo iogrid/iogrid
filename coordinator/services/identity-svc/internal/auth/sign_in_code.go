@@ -27,9 +27,10 @@ type Notices interface {
 	SendCode(ctx context.Context, to, code string, goodFor time.Duration) error
 }
 
-// The rules of a sign-in code (docs/adr/0010-invited-only.md).
+// The rules of a sign-in code (docs/adr/0010-invited-only.md). InAll is for everybody together: below the 1,800 that the
+// mail service takes, and so high that nobody locks all others out with invented addresses.
 var (
-	codesAnHour = store.CodesAnHour{Mailbox: 5, MailboxAll: 20, InAll: 100}
+	codesAnHour = store.CodesAnHour{Mailbox: 5, MailboxAll: 20, InAll: 1000}
 	codeTries   = store.CodeTries{GoodFor: CodeGoodFor, Wrong: 5, ADay: 25}
 )
 
