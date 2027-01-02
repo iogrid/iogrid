@@ -22,6 +22,7 @@ import (
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/config"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/domains"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters"
+	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/destroylist"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/gsb"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/openphish"
 	"github.com/iogrid/iogrid/coordinator/services/antiabuse-svc/internal/filters/phishtank"
@@ -87,7 +88,7 @@ func main() {
 // build composes every dependency into the handler.Service and returns
 // a cleanup func that releases background resources (NATS, Redis,
 // feed-refresh goroutines). The lists are for the guests in somebody's home.
-func build(cfg config.Config, logger *slog.Logger) (*handler.Service, guests.Lists, func()) {
+func build(cfg config.Config, logger *slog.Logger) (*handler.Service, *guests.Lists, func()) {
 	cleanups := []func(){}
 	addCleanup := func(f func()) { cleanups = append(cleanups, f) }
 
@@ -149,7 +150,7 @@ func build(cfg config.Config, logger *slog.Logger) (*handler.Service, guests.Lis
 	})
 	if cfg.PhishTankAPIKey == "" {
 		logger.Warn("PHISHTANK_API_KEY unset; using public unauthenticated feed",
-			slog.String("impact", "rate-limited to ~hourly refresh"))
+			slog.String("impact", "about 25 downloads a day for one address"))
 	}
 	pt.Start(ptCtx)
 
@@ -157,6 +158,11 @@ func build(cfg config.Config, logger *slog.Logger) (*handler.Service, guests.Lis
 	addCleanup(opCancel)
 	op := openphish.New(openphish.Options{Refresh: cfg.OpenPhishRefresh})
 	op.Start(opCtx)
+
+	dlCtx, dlCancel := context.WithCancel(context.Background())
+	addCleanup(dlCancel)
+	dl := destroylist.New("")
+	dl.Start(dlCtx)
 
 	gs := gsb.New(gsb.Options{APIKey: cfg.GSBAPIKey, ClientID: "iogrid", ClientVersion: serviceVersion})
 	if !gs.Enabled() {
@@ -237,5 +243,7 @@ func build(cfg config.Config, logger *slog.Logger) (*handler.Service, guests.Lis
 			cleanups[i]()
 		}
 	}
-	return svc, guests.Lists{Feeds: []guests.Feed{pt, op}, Closed: closed}, cleanup
+	// Not OpenPhish: its terms of use forbid to give it to somebody else, and it has some two hundred hosts. What the others
+	// have to have is a quarter of what they had at the start of 2027.
+	return svc, &guests.Lists{Sources: []guests.Source{{Feed: pt, Least: 3_000}, {Feed: dl, Least: 30_000}}, Closed: closed}, cleanup
 }

@@ -1,23 +1,27 @@
 // Package phishtank wraps the PhishTank "online-valid" JSON feed.
 //
 // The feed is a JSON array of objects, each containing a "url" field.
-// PhishTank requires a registered application key for unthrottled
-// download; the URL is then
+// With a registered application key it is at
 //
-//	https://data.phishtank.com/data/<api-key>/online-valid.json
+//	https://data.phishtank.com/data/<api-key>/online-valid.json.gz
 //
-// Without a key we fall back to
+// and without one at
 //
-//	http://data.phishtank.com/data/online-valid.json
+//	https://data.phishtank.com/data/online-valid.json.gz
 //
-// which is rate-limited to ~hourly. The cache is refreshed in the
-// background (default 24h) and lookups are pure-memory O(1) against
-// a normalised set of URLs.
+// where one address may load it about 25 times a day. Only the packed
+// file is there without a key: online-valid.json answers 404. Its terms
+// of use (phishtank.org/terms.php) allow commercial use without charge.
+// The cache is refreshed in the background (default 24h) and lookups
+// are pure-memory O(1) against a normalised set of URLs.
 package phishtank
 
 import (
+	"bufio"
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -100,9 +104,9 @@ func New(opts Options) *Backend {
 	}
 	if b.feedURL == "" {
 		if b.apiKey != "" {
-			b.feedURL = "https://data.phishtank.com/data/" + b.apiKey + "/online-valid.json"
+			b.feedURL = "https://data.phishtank.com/data/" + b.apiKey + "/online-valid.json.gz"
 		} else {
-			b.feedURL = "https://data.phishtank.com/data/online-valid.json"
+			b.feedURL = "https://data.phishtank.com/data/online-valid.json.gz"
 		}
 	}
 	return b
@@ -121,7 +125,7 @@ func (b *Backend) Disable() { b.enabled = false }
 // immediate fetch and then re-fetches every Options.Refresh interval.
 // Returns immediately; cancelling ctx stops the loop.
 func (b *Backend) Start(ctx context.Context) {
-	// Without a key PhishTank gives the list about once an hour.
+	// Without a key PhishTank gives the list about 25 times a day.
 	go filters.KeepFresh(ctx, Name, b.refresh, time.Hour, b.Refresh)
 }
 
@@ -141,27 +145,60 @@ func (b *Backend) Refresh(ctx context.Context) error {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return fmt.Errorf("phishtank fetch: status %d", resp.StatusCode)
 	}
-	var rows []struct {
-		URL string `json:"url"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&rows); err != nil {
-		return fmt.Errorf("phishtank decode: %w", err)
-	}
-	next := make(map[string]struct{}, len(rows))
-	for _, r := range rows {
-		if u := normalizeURL(r.URL); filters.IsURL(u) {
+	next := map[string]struct{}{}
+	err = eachURL(resp.Body, func(url string) {
+		if u := normalizeURL(url); filters.IsURL(u) {
 			next[u] = struct{}{}
 		}
+	})
+	if err != nil {
+		return fmt.Errorf("phishtank decode: %w", err)
 	}
 	if len(next) == 0 {
 		return fmt.Errorf("phishtank fetch: %w", filters.ErrNoURL)
 	}
+	written := time.Now()
+	if at, err := http.ParseTime(resp.Header.Get("Last-Modified")); err == nil && at.Before(written) {
+		written = at
+	}
 	b.mu.Lock()
 	b.urls = next
-	b.lastSync = time.Now()
+	b.lastSync = written
 	b.mu.Unlock()
 	b.loaded.Store(true)
 	return nil
+}
+
+// mostBytes is how long the unpacked feed can be, ten times what it has today.
+const mostBytes = 256 << 20
+
+// eachURL reads the feed, packed or not, row by row. A feed without its end is an error.
+func eachURL(from io.Reader, do func(url string)) error {
+	in := bufio.NewReader(from)
+	if head, _ := in.Peek(2); len(head) == 2 && head[0] == 0x1f && head[1] == 0x8b {
+		packed, err := gzip.NewReader(in)
+		if err != nil {
+			return err
+		}
+		in = bufio.NewReader(packed)
+	}
+	rows := json.NewDecoder(io.LimitReader(in, mostBytes))
+	if begins, err := rows.Token(); err != nil {
+		return err
+	} else if begins != json.Delim('[') {
+		return errors.New("it is not a list")
+	}
+	for rows.More() {
+		var row struct {
+			URL string `json:"url"`
+		}
+		if err := rows.Decode(&row); err != nil {
+			return err
+		}
+		do(row.URL)
+	}
+	_, err := rows.Token()
+	return err
 }
 
 // Size returns the number of cached URLs (used by ListFilters).
@@ -171,7 +208,8 @@ func (b *Backend) Size() int {
 	return len(b.urls)
 }
 
-// LastSync returns the timestamp of the last successful refresh.
+// LastSync says when PhishTank wrote what was loaded last, or when it
+// came if the answer does not say so.
 func (b *Backend) LastSync() time.Time {
 	b.mu.RLock()
 	defer b.mu.RUnlock()

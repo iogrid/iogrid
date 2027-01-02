@@ -1,6 +1,8 @@
 package phishtank
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -76,5 +78,41 @@ func TestDisable_ShortCircuits(t *testing.T) {
 	r := b.CheckURL(context.Background(), "https://malicious.example.com/login")
 	if r.Match {
 		t.Errorf("disabled backend should never match")
+	}
+}
+
+// Without a key PhishTank has only the packed file, and it says when that was written.
+func TestThePackedFeedIsAsOldAsItSays(t *testing.T) {
+	var packed bytes.Buffer
+	zip := gzip.NewWriter(&packed)
+	_, _ = zip.Write([]byte(sampleFeed))
+	_ = zip.Close()
+	written := time.Now().Add(-3 * time.Hour).UTC().Truncate(time.Second)
+	says, body := written, packed.Bytes()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/gzip")
+		w.Header().Set("Last-Modified", says.Format(http.TimeFormat))
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+	b := New(Options{FeedURL: srv.URL})
+	if err := b.Refresh(t.Context()); err != nil || b.Size() != 3 || !b.LastSync().Equal(written) {
+		t.Fatalf("%v: %d addresses of %v, want 3 of %v", err, b.Size(), b.LastSync(), written)
+	}
+	for name, bad := range map[string][]byte{
+		"half of it, packed":    packed.Bytes()[:packed.Len()/2],
+		"half of it":            []byte(sampleFeed[:len(sampleFeed)-2]),
+		"something else, in {}": []byte(`{"url":"https://evil.example/"}`),
+		"a page":                []byte("<html>please wait</html>"),
+	} {
+		body = bad
+		if err := b.Refresh(t.Context()); err == nil || b.Size() != 3 || !b.LastSync().Equal(written) {
+			t.Errorf("%s: %v, %d addresses of %v", name, err, b.Size(), b.LastSync())
+		}
+	}
+	// A date to come makes nothing young.
+	says, body = time.Now().Add(time.Hour).UTC(), packed.Bytes()
+	if err := b.Refresh(t.Context()); err != nil || b.LastSync().After(time.Now()) {
+		t.Errorf("%v: it was written at %v", err, b.LastSync())
 	}
 }

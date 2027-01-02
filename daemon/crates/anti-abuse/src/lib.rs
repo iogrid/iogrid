@@ -225,7 +225,9 @@ impl Filter for InMemoryFilter {
         let host = host_of(&req.destination_url).map(|h| h.trim_end_matches('.').to_lowercase());
         if let Some(host) = host.as_deref() {
             let g = self.inner.read();
-            if g.phish_set.contains(host) {
+            // The lists name a site without its www, and it is the same site with it.
+            let bare = host.strip_prefix("www.").unwrap_or(host);
+            if g.phish_set.contains(host) || g.phish_set.contains(bare) {
                 return Ok(Verdict::Block {
                     category: "phish".into(),
                     detail: format!("destination host {host} on phish blocklist"),
@@ -310,7 +312,11 @@ mod tests {
             phish,
             HashSet::new(),
         );
-        for url in ["https://evil.example/x", "EVIL.example.:443"] {
+        for url in [
+            "https://evil.example/x",
+            "EVIL.example.:443",
+            "www.evil.example",
+        ] {
             let v = f.check(&req(url)).await.unwrap();
             assert!(matches!(v, Verdict::Block { ref category, .. } if category == "phish"));
         }

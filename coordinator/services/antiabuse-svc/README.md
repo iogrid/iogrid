@@ -41,7 +41,7 @@ when `NATS_URL` is unset.
 | Var | Default | Effect |
 |-----|---------|--------|
 | `LISTEN_ADDR` | `:8080` | HTTP bind address |
-| `PHISHTANK_API_KEY` | _empty_ | Registered-app key for unthrottled PhishTank feed; empty falls back to public unauthenticated feed (warning logged) |
+| `PHISHTANK_API_KEY` | _empty_ | Registered-app key for unthrottled PhishTank feed; empty falls back to the public feed, about 25 downloads a day (warning logged) |
 | `PHISHTANK_REFRESH` | `24h` | Cache refresh cadence |
 | `OPENPHISH_REFRESH` | `6h` | OpenPhish cache refresh cadence |
 | `GSB_API_KEY` | _empty_ | Google Safe Browsing v4 lookup API key; empty disables the backend |
@@ -73,10 +73,14 @@ Connect-RPC (HTTP/1.1 + HTTP/2 + gRPC + gRPC-Web) mounted at
 | `ListFilters(ListFiltersRequest)` | Rule snapshot + ruleset hash (daemon mirror) |
 
 `GET /v1/bad-hosts` is for vpn-svc, which passes it on to the computers of the owners who share their internet
-([ADR 0033](../../../docs/adr/0033-a-home-is-a-place-of-the-vpn.md)): the hosts of both phishing feeds and the domains of
-`BLOCK_DOMAINS`, with a hash and with the age of the newest feed. A host that many people use for themselves (a file
+([ADR 0033](../../../docs/adr/0033-a-home-is-a-place-of-the-vpn.md)): the hosts of PhishTank, the names of
+[Destroylist](https://github.com/phishdestroy/destroylist) (MIT License, every 12 hours, after a failure every hour) and the
+domains of `BLOCK_DOMAINS`, with a hash and with the age of the older of the two. OpenPhish is not in it: its terms of use
+forbid to hand it on. A host that many people use for themselves (a file
 store, a shortener of links) is left out, because a computer there knows a host and never a page. `?have=<hash>` leaves
-the names out when nothing has changed. 503 until a feed has been loaded. Like the other routes it is open to whom the
+the names out when nothing has changed. 503 while one of the two is missing or has fewer hosts
+than it must have (PhishTank 3,000, Destroylist 30,000): the log says which one, `vpn-svc` goes on with the last list that it
+has, and two days after that was written no home lets in a guest. Like the other routes it is open to whom the
 NetworkPolicy lets in.
 
 The legacy JSON probe at `/v1/` returns

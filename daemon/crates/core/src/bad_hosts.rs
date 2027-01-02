@@ -21,7 +21,7 @@ const TOO_OLD: Duration = Duration::from_secs(2 * 24 * 3600);
 const AGAIN: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 60_000 });
 const LOOKS: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 1000 });
 const PATIENCE: Duration = Duration::from_secs(60);
-/// A list of today is less than a tenth of that.
+/// A list of today is a quarter of that.
 const MOST: usize = 16 << 20;
 
 /// What our server answers. It leaves the names out when they are those that we have.

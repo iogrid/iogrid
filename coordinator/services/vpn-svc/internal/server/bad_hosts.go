@@ -22,7 +22,7 @@ import (
 const (
 	// badHostsEvery is how often antiabuse-svc is asked at most, however many computers ask us.
 	badHostsEvery = time.Minute
-	// badHostsMost is how large its answer can be. A list of today has less than a tenth of that.
+	// badHostsMost is how large its answer can be. A list of today has a quarter of that.
 	badHostsMost = 16 << 20
 )
 
