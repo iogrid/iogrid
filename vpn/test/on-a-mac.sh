@@ -58,6 +58,14 @@ unwatch() { sleep 2; sudo pkill tcpdump; sleep 0.5; } # it gets its packets once
 # there a program gets no new connection of that kind, but one from before can still say goodbye. So that is counted alone.
 begun_since() { grep -E ' (IP|ARP)' "build/$1" | grep -v -E 'quic, protected|api\.iogrid\.org'; }
 
+large() { # what name servers answer over UDP to questions with a long answer, in bytes: two of them need more than one packet
+  { for ask in '@ns2.apnic.net apnic.net TXT' '@ns5.psu.edu psu.edu TXT' '@a.root-servers.net . DNSKEY +dnssec'; do
+    # shellcheck disable=SC2086 # the words of one question
+    dig +bufsize=4096 +ignore +notcp +time=3 +tries=3 $ask
+  done; } | awk '/MSG SIZE/{print $NF}'
+}
+in_pieces() { awk '$1 > 1500 {n++} END {print n + 0}' "$1"; }
+
 part "where"
 sw_vers; uname -m; echo "card $card router $router; the screen belongs to $(stat -f %Su /dev/console), this is $me"
 part "the program"
@@ -77,6 +85,7 @@ names="dst port 53 or dst port 853 or (dst port 443 and (${servers:-dst host 1.1
 watch names.txt "$names"; dscacheutil -q host -a name "a$RANDOM.example.org" >/dev/null; unwatch
 check "without the VPN a name is seen at the card, so the look below can see one" grep -q ' IP' build/names.txt
 network >build/before.txt; settings >build/settings.txt
+large >build/large.txt; echo "large answers without the VPN: $(tr '\n' ' ' <build/large.txt)bytes"
 
 part "what needs a tunnel of the test's own"
 CGO_ENABLED=0 go test -c -o build/on-a-mac ./computer && sudo env ON_A_MAC_TO_THROW_AWAY=yes build/on-a-mac -test.v -test.run OnAMac
@@ -126,6 +135,11 @@ ping -c 2 -t 4 "$router" >/dev/null; check "the router answers as before" is $? 
 unwatch
 check "no name is asked past the tunnel" is "$(begun_since names.txt | wc -l | tr -d ' ')" 0; head -5 build/names.txt
 check "no connection begins beside the tunnel" is "$(begun_since past.txt | wc -l | tr -d ' ')" 0; head -5 build/past.txt
+
+part "packets that are larger than the tunnel takes at once"
+tunnel=$(route -n get 1.1.1.1 | awk '/interface:/{print $2}'); watch pieces.txt "udp src port 53 or ip[6:2] & 0x1fff != 0" "$tunnel"
+large >build/large-on.txt; unwatch; echo "large answers through it: $(tr '\n' ' ' <build/large-on.txt)bytes"; cut -d' ' -f2- build/pieces.txt | head -12
+check "as in a game or a call, all arrive that arrive without it" test "$(in_pieces build/large-on.txt)" -ge "$(in_pieces build/large.txt)"
 
 part "a network that means ill"
 sudo route -n add 1.0.0.1/32 "$router" >/dev/null; sleep 6
@@ -240,14 +254,14 @@ checks_in() { printf '%s\n' 'rdr pass on lo0 inet proto tcp from any to any port
 signs_in() { sudo pfctl -a com.apple/hotel -F all 2>/dev/null; sudo pfctl -X "$wants" 2>/dev/null; }
 page() { curl -s -m 5 http://example.com/ | grep -q 'Welcome to the hotel'; }
 falls_silent() { printf '%s\n' "block drop on $card inet proto { tcp udp } all" | sudo pfctl -a com.apple/hotel -f - 2>/dev/null; }
+named() { for ((n = 0; n < 30; n++)); do read -r got _ < <(asks "$me" 3); [ -n "$got" ] && break; sleep 0.3; done; }
 comes_out() { # a website sees another address, and how long that takes, with its name and without one
-  local begun n got
+  local begun n got waited
   begun=$(now)
   for ((n = 0; n < 30; n++)); do got=$(curl -s -m 3 https://1.1.1.1/cdn-cgi/trace | awk -F= '/^ip=/{print $2}'); [ -n "$got" ] && break; sleep 0.3; done
-  echo "without a name after $(since "$begun")"
-  for ((n = 0; n < 30; n++)); do read -r got _ < <(asks "$me" 3); [ -n "$got" ] && break; sleep 0.3; done
-  echo "with its name after $(since "$begun")"
-  isnt "$got" "$home"
+  waited=$(since "$begun"); echo "without a name after $waited"
+  named; echo "with its name after $(since "$begun")"
+  [ "${waited%%.*}" -lt 4 ] && isnt "$got" "$home"
 }
 # The network card stays the same, so only somebody who wants something finds the tunnel silent.
 wants_out() { { for _ in {1..90}; do curl -s -m 2 http://example.com/ >/dev/null; sleep 1; done; } & wanting=$!; }
@@ -262,6 +276,13 @@ check "switched on in the hotel: it says so" is "$(field state) $(field reason)"
 check "the page of the hotel opens" page
 iogrid-vpn off; check "off in the hotel" is "$? $(field state)" "0 off"; iogrid-vpn on "$second"
 signs_in; check "signed in: it goes on by itself" comes 40 "on "
+
+# macOS may take the router for everybody only after the sign-in. Until then just who asks for the card gets out there.
+sudo route -n delete default >/dev/null; sudo route -n add -ifscope "$card" default "$router" >/dev/null; checks_in; wants_out
+check "a hotel whose router counts for nobody yet: it says so" comes 60 "connecting sign_in"; kill $wanting 2>/dev/null
+check "its page opens for who asks at the card" grep -q 'Welcome to the hotel' <(curl -s -m 5 --interface "$card" http://1.1.1.1/)
+sudo route -n delete -ifscope "$card" default >/dev/null; sudo route -n add default "$router" >/dev/null; signs_in
+check "signed in: it goes on by itself" comes 40 "on "
 
 part "a network that stops the tunnel once, and has a page for good"
 checks_in; wants_out; check "the tunnel is stopped: it says so" comes 60 "connecting sign_in"; kill $wanting 2>/dev/null
@@ -279,9 +300,11 @@ opens; checks_in; wants_out; check "its page first" comes 60 "connecting sign_in
 falls_silent; begun=$(now)
 for _ in 1 2 3 4; do sleep 30; check "after $(since "$begun") it still tries, and this Mac is on its own connection" own_connection; done
 check "nothing of ours is in the firewall" is "$(our_rules)" ""; iogrid-vpn status
-signs_in; check "the network speaks again: it goes on by itself" comes 150 "on "; check "not at the own address" comes_out
-checks_in; wants_out; check "the hotel once more" comes 60 "connecting sign_in"; kill $wanting 2>/dev/null; falls_silent; sleep 40
-iogrid-vpn off; check "the person ends it" is "$? $(field state)" "0 off"; signs_in; sleep 15; check "and then it stays off" is "$(field state)" off
+signs_in; check "the network speaks again: it goes on by itself" comes 150 "on "; check "a website comes at once, and not at the own address" comes_out
+checks_in; wants_out; check "the hotel once more" comes 60 "connecting sign_in"; kill $wanting 2>/dev/null; falls_silent; sleep 115
+iogrid-vpn off; check "the person ends it" is "$? $(field state)" "0 off"; signs_in
+# To compare: how long macOS itself takes for a name after such a silence.
+begun=$(now); named; echo "without the VPN, a website with its name after $(since "$begun")"; sleep 15; check "and then it stays off" is "$(field state)" off
 
 part "a network that says nothing any more, not even with a page"
 iogrid-vpn on "$second"; falls_silent; wants=$(sudo pfctl -E 2>&1 | awk '/^Token/{print $3}'); wants_out
@@ -291,7 +314,7 @@ while sleep 1; do
 done
 check "for $(since "$begun") it says nothing else" is "$(tr ' ' '\n' <<<"$said" | sort -u | tr -d '\n')" connecting
 check "and nothing leaves: our rules are in the firewall" test -n "$(our_rules)"; kill $wanting 2>/dev/null
-signs_in; check "the network speaks again: it goes on by itself" comes 40 "on "; check "not at the own address" comes_out
+signs_in; check "the network speaks again: it goes on by itself" comes 40 "on "; check "a website comes at once, and not at the own address" comes_out
 
 part "asleep at one place, awake at another"
 # No sleep of the whole Mac: the service alone stands still, and the clock on the wall goes on.
