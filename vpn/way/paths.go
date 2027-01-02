@@ -84,11 +84,11 @@ type todo struct {
 	long     bool
 }
 
-// route is where a packet goes now.
+// route is where a packet goes now. doubt: nobody knows whether this way is still open.
 type route struct {
-	direct   bool
-	to       place
-	byServer bool
+	direct bool
+	to     place
+	doubt  bool
 }
 
 type paths struct {
@@ -294,17 +294,17 @@ func (p *paths) busy(now time.Duration) bool {
 
 func (p *paths) way(now time.Duration) route {
 	if p.used == nil {
-		return route{byServer: true}
+		return route{}
 	}
 	// After a rest nobody knows, until the first answer.
-	return route{direct: true, to: p.used.place, byServer: now-p.used.answeredAt > doubt}
+	return route{direct: true, to: p.used.place, doubt: now-p.used.answeredAt > doubt}
 }
 
 func (p *paths) every(one *path, now time.Duration) time.Duration {
 	if one != p.used || !p.inUse(now) {
 		return rest
 	}
-	if p.way(now).byServer {
+	if p.way(now).doubt {
 		return 200 * time.Millisecond
 	}
 	return beat

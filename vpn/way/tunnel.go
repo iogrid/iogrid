@@ -42,6 +42,8 @@ const (
 	// once more after it has said so.
 	patience = 5 * time.Second
 	askAgain = time.Minute
+	// newPass is how long we wait when the computer does not take our pass, before we come with another one.
+	newPass = 10 * time.Second
 	// fans is how many sockets help behind a router that gives each other end a new port; the home then tries 1200
 	// ports, and one of them meets one of these 99 times in 100.
 	fans      = 256
@@ -477,8 +479,12 @@ func (t *Tunnel) hear(w said) {
 		t.meet(w)
 	case "no":
 		t.mu.Lock()
-		if w.Why == noWay {
+		switch w.Why {
+		case noWay:
 			t.connectAt = t.now() + askAgain
+			t.wake()
+		case "pass":
+			t.connectAt = t.now() + newPass
 			t.wake()
 		}
 		if w.Why != noWay || t.route.Load().isNone() {
@@ -751,6 +757,10 @@ func (t *Tunnel) heard(now time.Duration, in *intro, from place, w words, size i
 		}
 		if t.cur == nil && t.next == nil {
 			t.tellLocked(func(s *Status) { s.Connected, s.Problem = false, "home_off" })
+			if t.cfg.Pass != nil { // its time is over, and the computer stays here
+				t.connectAt = now + time.Second
+				t.wake()
+			}
 		}
 	}
 }
@@ -1161,7 +1171,11 @@ func (t *Tunnel) work(now time.Duration) (wakes time.Duration) {
 	}
 	if t.connectAt > 0 && now >= t.connectAt {
 		t.connectAt = now + askAgain
-		t.line.say(said{T: "connect", Home: t.homeID()})
+		if t.cfg.Pass != nil {
+			t.line.again() // each line has the newest pass
+		} else {
+			t.line.say(said{T: "connect", Home: t.homeID()})
+		}
 	}
 	if t.connectAt > 0 {
 		wakes = min(wakes, t.connectAt)

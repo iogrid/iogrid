@@ -163,7 +163,7 @@ func play(p *paths, now *time.Duration, d time.Duration, answer func(place) time
 func TestTheQuickestOpenWayIsTaken(t *testing.T) {
 	now := ms
 	p := newPaths(now)
-	if r := p.way(now); r.direct || !r.byServer {
+	if r := p.way(now); r.direct || r.doubt {
 		t.Fatal(r)
 	}
 	inner, outer, six := at("192.168.1.5:4000"), at("203.0.113.9:4000"), at("[2001:db8::5]:4000")
@@ -184,7 +184,7 @@ func TestTheQuickestOpenWayIsTaken(t *testing.T) {
 	}
 }
 
-func TestAWayThatDiesIsLeftInTimeAndNeverWithoutTheOtherOne(t *testing.T) {
+func TestAWayThatDiesIsLeftInTime(t *testing.T) {
 	now := ms
 	p := newPaths(now)
 	outer := at("203.0.113.9:4000")
@@ -194,7 +194,7 @@ func TestAWayThatDiesIsLeftInTimeAndNeverWithoutTheOtherOne(t *testing.T) {
 		p.busy(now)
 		play(p, &now, 100*ms, open)
 	}
-	if p.way(now).byServer {
+	if p.way(now).doubt {
 		t.Fatal(p.way(now))
 	}
 	dead, both, left, says := now, time.Duration(0), time.Duration(0), false
@@ -204,7 +204,7 @@ func TestAWayThatDiesIsLeftInTimeAndNeverWithoutTheOtherOne(t *testing.T) {
 			says = says || !do.ask
 		}
 		r := p.way(now)
-		if r.byServer && both == 0 {
+		if r.doubt && both == 0 {
 			both = now - dead
 		}
 		if !r.direct {
@@ -220,7 +220,7 @@ func TestAWayThatDiesIsLeftInTimeAndNeverWithoutTheOtherOne(t *testing.T) {
 	}
 }
 
-func TestAfterARestTheFirstPacketsGoBothWays(t *testing.T) {
+func TestAfterARestNobodyKnowsWhetherItIsOpen(t *testing.T) {
 	now := ms
 	p := newPaths(now)
 	p.theyAreAt(now, 1, false, false, []netip.AddrPort{at("203.0.113.9:4000")})
@@ -230,11 +230,11 @@ func TestAfterARestTheFirstPacketsGoBothWays(t *testing.T) {
 	}
 	play(p, &now, 10*time.Second, open)
 	p.busy(now)
-	if r := p.way(now); !r.direct || !r.byServer {
+	if r := p.way(now); !r.direct || !r.doubt {
 		t.Errorf("%+v", r)
 	}
 	play(p, &now, 50*ms, open)
-	if r := p.way(now); !r.direct || r.byServer {
+	if r := p.way(now); !r.direct || r.doubt {
 		t.Errorf("%+v", r)
 	}
 }
