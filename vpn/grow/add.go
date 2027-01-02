@@ -67,9 +67,10 @@ func (m *Mac) Add(ctx context.Context) (err error) {
 	return m.install(ctx)
 }
 
-// isNewer: an older package over a newer one could not read its settings any more.
+// isNewer: an older package over a newer one could not read its settings any more. What somebody else can have put there is not
+// started to ask it. The installer says then whose the folder has to be.
 func (m *Mac) isNewer(ctx context.Context) bool {
-	if !m.isThere(program) {
+	if !m.isThere(program) || m.foreign(program) != "" {
 		return false
 	}
 	var said string

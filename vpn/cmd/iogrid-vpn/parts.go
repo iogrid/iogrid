@@ -71,10 +71,11 @@ func part(ctx context.Context, m *grow.Mac, isRoot bool, args []string, in io.Re
 			return nil, earn.NotAllowed
 		}
 		goesOn()
-		if err := m.Remove(ctx, keep, forget); err != nil {
+		gone, err := m.Remove(ctx, keep, forget)
+		if err != nil {
 			return nil, err
 		}
-		return map[string][]string{"kept": keep}, nil
+		return gone, nil
 	}
 	return nil, errUsage
 }

@@ -163,7 +163,7 @@ On a Mac there is one app, in Swift, and no panel. It runs the program of the VP
 | `parts join` | the same | puts this Mac into the account of the person, without a browser. It reads one line from its standard input, `{"token":"…"}`, a pairing token that the app has got with the sign-in of the person. It ends when the Mac is in the account. The same account again changes nothing; out of another account the Mac moves to this one, and is a new one there |
 | `sudo … parts add` | root | brings the whole ioGrid to a Mac that has the VPN alone. It switches nothing on. Where it is there and answers, nothing happens |
 | `parts sizes` | everybody | what could stay on this Mac if ioGrid were taken away, and how much goes each time |
-| `sudo … parts remove [--keep <word>,<word>] [--forget]` | root | takes the whole ioGrid, the VPN and the app off this Mac, but for what `--keep` names. `--forget` takes the number of the VPN too, and a paid month with it |
+| `sudo … parts remove [--keep <word>,<word>] [--forget]` | root | takes the whole ioGrid, the VPN and the app off this Mac, but for what `--keep` names. Without a word everything stays that can. `--forget` takes that too, but for what `--keep` names, and the number of the VPN with a paid month on it |
 
 Each answer is one line of JSON. All but the last two answer with how everything is then, on standard output, and end with 0. A no is `{"error":"<code>"}` with a code of section 2, on standard error, and the
 command ends with 1. With `"words"` it says more than its code, in a sentence for people.
@@ -207,7 +207,7 @@ What a person has downloaded for a day he can keep when he takes ioGrid away: th
 | `models` | ioGrid's AI models, and what runs them |
 | `settings` | the key of this Mac in the account, and what was chosen. With it the next ioGrid here is in the account at once, as the same Mac |
 
-Only what is here is in the list, also after an earlier removal that has kept it. When `iogridd` does not answer, all four are in it with 0 bytes: nobody could say what is here, and so the person is asked about each. `always_bytes` is the app and the programs.
+Only what is here is in the list, also after an earlier removal that has kept it. When nobody can say what is here, because `iogridd` does not answer or the note is missing, all four are in it with 0 bytes, and so the person is asked about each. An empty list means that there is nothing. `always_bytes` is the app and the programs.
 An `id` has only small letters. `parts remove` does not know another word, and changes nothing then.
 
 1. **Keep first, delete after.** `iogridd` is ended, and everything that it has started. Then a note says what stays: `kept.json` in the folder of `iogridd` for root, and a copy in `/Library/Application Support/iogrid` for everybody to read. Both are on the disk before
@@ -216,8 +216,11 @@ An `id` has only small letters. `parts remove` does not know another word, and c
 3. The whole ioGrid goes first, the VPN and the app last. Whatever stops it in the middle, the app is there to ask again, and the same once more goes on from there.
 4. An `iogridd` from before this does not know `--keep`. Then nothing is deleted, and it is never asked again without that word.
 5. The next installation gives the folder to the new `iogridd`. **Every part is off then**, also with kept settings: whoever takes ioGrid away has taken back each yes. What was kept of a part that is off is not cleared away as it would be otherwise. That ends when the part is switched on.
-6. Taken away once more without `--keep`, all of it goes, also when only the VPN was installed since.
+6. **Only `--forget` deletes what could stay.** Without a word it stays, also the next time. When there is nothing of that kind, all goes without a word too, the number of the VPN with it.
+7. When the note is missing or broken, what lies in the folder counts, and a new note says it. What is not ours in there stays. An `iogridd` that finds its note broken switches every part off.
+8. Root starts nothing that others than root can change, nor what lies in a folder that they can change. Then nothing is removed, and `words` has the line that repairs it.
+9. What can never be done holds up nothing. macOS may refuse to delete the account of `iogridd`, and a file of the VPN may not go when its service has gone: the rest goes on.
 
-The app that has asked is not ended. It is gone from the disk, says so, takes its own job out of `launchd` and ends. `iogridd uninstall --keep <word>,<word>` does the same for the whole ioGrid alone; without `--keep` it takes all away, as ever. A yes is answered with `{"kept":["iphone"]}`.
+The app that has asked is not ended. It is gone from the disk, says so, takes its own job out of `launchd` and ends. `iogridd uninstall --keep <word>,<word>` does the same for the whole ioGrid alone; without `--keep` it takes all away, as ever. A yes is answered with `{"kept":["iphone"]}`, which is what really stays. With `"words"` something could not be removed, and it says what, with the line for the Terminal: whoever shows "Done" shows that too.
 
 A new field, a new state or a new code may come in this version. What is here keeps its name and its meaning.
