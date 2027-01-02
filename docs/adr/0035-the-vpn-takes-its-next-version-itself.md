@@ -18,6 +18,10 @@ program that works for customers onto a Mac whose owner only wants a VPN.
    signed by us and is the list of this version; macOS says that the package is as our team has signed it, byte for byte, and accepted by
    Apple; the program and the app in it have our name and our team; the program runs here and says this version. It is loaded into a folder
    that only the system can open, and its program runs for the first time when all the rest is right. *Pattern: defence in depth, fail closed.*
+   macOS answers for the package only in words, and the name in a certificate, which its maker chooses, stands among them. So each of the
+   three lines that count may be there once, and a second one is a no. And nothing but the program and the app is taken out of the package,
+   because only for these two codesign has said yes: the script that takes the VPN away, which the menu runs as the system, comes out of the new
+   program, and nobody but the system can write to what has come. *Pattern: a wrong yes at one gate opens nothing at the next.*
 3. **The list is the one of the whole version, `iogridd.json` ([ADR 0029](./0029-a-linux-computer-updates-itself.md)), as it is, and nothing more
    is signed.** Our signature over it says that the version may come by itself. What is in the package the package says: the list is made with the
    tag, and the package has its last bytes only when Apple has accepted it, an hour or more later. Until both are there nothing happens. The
@@ -39,7 +43,7 @@ program that works for customers onto a Mac whose owner only wants a VPN.
    `iogridd` runs, through the same checks, once that one has run for 15 minutes and reached our server: by then its updater has either kept it
    or gone back. So the app that both bring is changed once. An `iogridd` that is in no account gets no versions from our server, and then the VPN
    asks for itself. *Pattern: leader and follower.*
-10. **What belongs to a version beside its program comes after it works:** the line for launchd, the script that takes the VPN away, the app. An app that
+10. **What belongs to a version beside its program comes after it works:** the line for launchd and the script that takes the VPN away, both out of the program, and the app. An app that
     somebody has thrown away does not come back, and a file that somebody has locked in it stops nothing. When one of these fails the VPN works all the same, and the log says it.
 11. **The menu says the version, and "Updated" for a minute** the first time somebody opens it afterwards. It asks nothing.
 
@@ -86,8 +90,9 @@ The version that runs decides about the next one, so these stay for ever:
 
 - the addresses `https://releases.iogrid.org/latest/iogridd.json` and `https://releases.iogrid.org/v<version>/` with `iogridd.json`,
   `iogridd.json.sig` and `iogrid-vpn.pkg`, and in the list `version`;
-- in the package the component `iogrid-vpn-component.pkg`, in it the program, the script `uninstall` and the app at the places that
-  `installer/macos/vpn/Makefile` gives them, and the names `io.iogrid.vpn` and `org.iogrid.statusbar` in their signatures;
+- in the package the component `iogrid-vpn-component.pkg`, in it the program and the app at the places that
+  `installer/macos/vpn/Makefile` gives them, and the names `io.iogrid.vpn` and `org.iogrid.statusbar` in their signatures. The script `uninstall` stays
+  in it for the installer;
 - `version` prints the version and nothing else, `serve` is the service, and `guard` is for the one that leaves;
 - the socket `/var/run/iogrid-vpn.sock`, its question `{"do":"status"}`, and in the answer `version` and `state`;
 - the names in the journal, `update/handover.json`: an old version that is back reads what it wrote itself, a new one what an older one wrote;
@@ -115,6 +120,10 @@ The version that runs decides about the next one, so these stay for ever:
 - **The package as one more entry in the one list:** the list could not be signed before Apple has answered, and Linux and Windows would wait for a Mac.
   An entry without its sum would be worse: tried with the program of 0.1.22, it does not understand such a list and takes no version any more. More
   entries that are whole do not disturb it, so what is built with the tag can stand there one day.
+- **To check the signature of the package ourselves, without the words of macOS:** its table, the signature over that and the chain up to Apple are about a
+  hundred lines in Go and as many again in Rust, and one mistake there would end the updates of every Mac. It would stop one more thing only: a certificate that Apple
+  itself has given to somebody under a name with our number and an end of line in it. That one could bring our own program and app, and nothing of his.
+- **`spctl --assess --type install`, which answers with an exit code:** it says yes to everything on a Mac whose owner has switched that check off.
 - **Apple's installer:** it ends the service before the new one has shown anything, and going back would need the old package.
 - **Two services, where the new one starts beside the old one:** both would want the same firewall, name servers and routes, and it needs a second job.
 - **A job of its own that runs from time to time:** it would be one more thing that runs as the system, for a few minutes of work in a week.
