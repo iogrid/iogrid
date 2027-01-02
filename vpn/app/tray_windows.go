@@ -94,9 +94,14 @@ func (t *tray) draw() {
 	size, _, _ := getSystemMetricsForDpi.Call(small, uintptr(scale(taskbar())))
 	icon := iconOfSign(sign, max(int(size), 16))
 	n := notifyIcon{Flags: nifMessage | nifIcon | nifTip | nifShowTip, Callback: wmSign, Icon: icon, Version: 4}
+	first := n
 	put(n.Tip[:], sign.Words)
-	// Windows says "no" to an add that has worked when the bar was slow, so the change comes first.
-	is := t.notify(nimModify, n) || t.notify(nimAdd, n) || t.notify(nimModify, n)
+	is := t.notify(nimModify, n)
+	if !is {
+		// It comes without words: to a screen reader the bar says those it came with and those of now, as "off on".
+		t.notify(nimAdd, first) // Windows says "no" when it has worked and the bar was slow
+		is = t.notify(nimModify, n)
+	}
 	if is {
 		t.notify(nimSetVersion, n)
 	}

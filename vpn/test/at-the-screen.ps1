@@ -97,7 +97,7 @@ function All($from) { @($from.FindAll([Windows.Automation.TreeScope]::Descendant
 function Sign_ {
     foreach ($name in 'Shell_TrayWnd', 'TopLevelWindowForOverflowXamlIsland') {
         $h = Window_ $name
-        if ($h) { $e = All (Of $h) | Where-Object { $_.Current.Name -like 'ioGrid VPN: *' -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 0 } | Select-Object -First 1; if ($e) { return $e } }
+        if ($h) { $e = All (Of $h) | Where-Object { $_.Current.Name -like '*ioGrid VPN: *' -and -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Width -gt 0 } | Select-Object -First 1; if ($e) { return $e } }
     }
 }
 function Part_($id, $h = (Panel_)) { # of the page, by its id
@@ -130,12 +130,11 @@ function Check($what, $is) {
     Write-Output "WRONG $what"
     if (++$script:wrong -le 3) { $s = [Windows.Forms.SystemInformation]::VirtualScreen; Picture "wrong-$Stage-$wrong" $s.Left $s.Top $s.Right $s.Bottom }
 }
-# What the sign is called: the words that come with the mouse, and that a screen reader says.
+# What the sign is called: the words that a screen reader says.
+function Called { "$((Sign_).Current.Name)".Trim() }
 function Says($state, $seconds) {
-    if (Within $seconds { (Sign_).Current.Name -eq "ioGrid VPN: $state" }) { return $true }
-    $e = Sign_; Note "LOOK the sign is called '$($e.Current.Name)'"
-    $r = $e.Current.BoundingRectangle; [Hand]::Move([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)); Start-Sleep 3
-    Note "LOOK with the mouse over it '$((Sign_).Current.Name)'"
+    if (Within $seconds { (Called) -eq "ioGrid VPN: $state" }) { return $true }
+    Note "LOOK the sign is called '$(Called)'"
     $false
 }
 function Menu_ {
@@ -218,7 +217,7 @@ switch ($Stage) {
         $sign = Within 60 { Sign_ }
         Check 'the sign is in the bar' ([bool]$sign)
         if (-not $sign) { Show (All (Of (Window_ 'Shell_TrayWnd')) | ForEach-Object { "$($_.Current.ClassName) '$($_.Current.Name)'" }); break }
-        Check "it says: $($sign.Current.Name)" ($sign.Current.Name -eq 'ioGrid VPN: off')
+        Check "it says: $(Called)" (Says 'off' 5)
         PictureOfCorner 'sign-off'
 
         $began = Get-Date
@@ -282,7 +281,7 @@ switch ($Stage) {
         Check 'its browser ends by itself: the window comes back' ([bool](Within 40 { (Title) -like 'You are in *' }))
         Stop-Process -Name explorer
         Start-Sleep 4
-        Check 'the bar starts anew: the sign is there again' ([bool](Within 60 { (Sign_).Current.Name -eq 'ioGrid VPN: on' }))
+        Check 'the bar starts anew: the sign is there again' (Says 'on' 60)
         # A small screen takes no other scale while somebody is there. Then the next sign-in has it.
         $rc = [Hand]::Scale(2); Start-Sleep 4
         $b = [Hand]::Inside((Panel_)); $z = [Hand]::GetDpiForWindow((Panel_)) / 96

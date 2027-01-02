@@ -214,8 +214,24 @@ without the VPN:
 | A network that gets a page to sign in, while the VPN is on | it says so after 26 seconds. Switched on in such a network: at once. After the sign-in the VPN is on within four seconds |
 | Off, and uninstall while it is on | routes, names, filters and cards as before, no driver and no file left but the number |
 
+With a person signed in at the screen of such a machine, the switch beside the clock by
+[`switch-on-windows.ps1`](../../vpn/test/switch-on-windows.ps1) and the package by [`msi-on-windows.ps1`](../../vpn/test/msi-on-windows.ps1):
+
+| What | Result |
+|---|---|
+| The sign, its menu, the panel | on and off by each of them. Light and dark, on a screen at 100 % and at 150 % |
+| The panel is closed, the switch is started a second time, the bar of Windows starts anew | the VPN goes on; one window, in front; the sign is there again |
+| Windows without WebView2 | the panel comes in the browser. Another account does not get in, nor the same one without the key |
+| The package over an older one, while the VPN is on: by clicks and by the line for PowerShell with the panel open, and without a window | on again at the same place. For three to six seconds a website sees the own address, or nothing |
+| An update that fails, a first installation that fails | the older one is there again and on; nothing is left |
+| An older package over a newer one, or beside an `iogridd` that would lose its internet | refused, nothing is changed. At the screen its page has the line that updates ioGrid, to copy, and opens PowerShell |
+| The line for PowerShell, typed without the rights of an administrator | Windows Installer asks for the permission, and the VPN is there, off |
+| A program that starts PowerShell with `iwr ... \| iex` in its command line, with Microsoft Defender's list of 1 January 2027 | refused four times of four as a trojan (`Commando.C!ml`). So nothing of ours does that |
+| Taken away while it is on | only the number stays, or nothing with the tick for it. The own internet is back |
+| The package comes from a browser and has no signature | Windows shows "Windows protected your PC" first, and it opens only by "More info" and "Run anyway" |
+
 Not tried: Windows 10 and 11 themselves, arm64, sleep and a real restart, a computer with two cards in use, a virtual machine, the disguise
-in a network that stops a VPN.
+in a network that stops a VPN, a screen whose scale changes while the panel is open.
 
 **One fault of the driver remains, and it can stop the whole computer.** Wintun 0.14.1, the newest that is signed, lets go of its memory as
 soon as the last packet is back, and writes into it one step later. When its card goes in just that moment, Windows stops with the code 0x50
