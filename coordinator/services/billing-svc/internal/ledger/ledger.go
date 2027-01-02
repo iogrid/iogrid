@@ -669,16 +669,17 @@ func (l *Ledger) Refund(ctx context.Context, build, who, why string) (Hold, erro
 // Grant gives credit to a workspace, once per id.
 func (l *Ledger) Grant(ctx context.Context, id, workspace uuid.UUID, amount int64, who, why string) error {
 	return l.locked(ctx, workspace, func(tx pgx.Tx, _ account) (*Refusal, error) {
+		// The limit of the day is over all workspaces, so grants come one after another. The look at the id comes after
+		// that: the same one can come for another workspace at this moment.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('credit_entry grant'))`); err != nil {
+			return nil, err
+		}
 		e := entry{workspace, "grant", id.String(), amount, 0, who, why}
 		if there, no, err := repeated(ctx, tx, e); there || err != nil {
 			return no, err
 		}
 		if amount > l.limits.GrantMax {
 			return &Refusal{Code: GrantTooLarge, Message: "one grant may not be that large"}, nil
-		}
-		// The limit of the day is over all workspaces, so grants come one after another.
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('credit_entry grant'))`); err != nil {
-			return nil, err
 		}
 		var inLimit bool
 		if err := tx.QueryRow(ctx,

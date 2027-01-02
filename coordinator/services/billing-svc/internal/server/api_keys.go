@@ -47,10 +47,13 @@ func NewApiKeyHandler(s *store.Store) *ApiKeyHandler {
 const keyPrefix = "iog_"
 
 // scopes are what a key can be good for alone.
-var scopes = []string{"ai", "programs", builds}
+var scopes = []string{"ai", "programs", builds, vpn}
 
 // builds is the scope of a key that orders builds, and the only one with a limit for a day.
 const builds = "builds"
+
+// vpn is the scope of the key of a device that somebody has signed in: it opens the VPN, paid by the gigabyte.
+const vpn = "vpn"
 
 // keyEntropyBytes is the random material per key; 32 bytes = 256 bits.
 const keyEntropyBytes = 32
@@ -91,7 +94,7 @@ func (h *ApiKeyHandler) CreateApiKey(
 
 	scope := req.Msg.GetScope()
 	if scope != "" && !slices.Contains(scopes, scope) {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("scope is ai, programs or builds, or empty"))
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("scope is ai, programs, builds or vpn, or empty"))
 	}
 	var dailyLimit *int64
 	switch most := req.Msg.GetDailyLimit(); {
@@ -242,8 +245,8 @@ func (h *ApiKeyHandler) ValidateApiKey(
 	}
 
 	// Best-effort bump last_used_at. Failure here must not block auth. Not for a customer of the VPN: beside the time of a
-	// payment it would say who he is.
-	if row.Label != consumerLabel {
+	// payment it would say who he is. Nor for a signed-in device: it would say for ever when it was last on the VPN.
+	if row.Label != consumerLabel && row.Scope != vpn {
 		go func() {
 			bg, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
