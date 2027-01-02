@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"sync"
 	"time"
 )
@@ -73,6 +74,14 @@ type Engine struct {
 	next      time.Time // not before that it tries again
 	isAtPage  bool      // the last time this network wanted a sign-in first
 	isStuck   bool      // the network could not be put back
+
+	// What is below is about new versions of this program (update.go, handover.go).
+	updates   *updates        // nil on a system that has none yet
+	comes     chan *successor // for the loop
+	mine      os.FileInfo     // the file that this program was started from
+	before    *handover       // that this run is a part of
+	isOpen    bool            // this version has come, and something may still be left to do
+	shutUntil time.Time       // until then it does not let go: it was on under the version before
 }
 
 // wish is what the person wants. Each has a number, so that a late answer to an earlier one is not taken for this one's.
@@ -90,13 +99,27 @@ func New(server, folder, version string, out *log.Logger) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newEngine(s, server, folder, version, out)
+	return newEngine(s, newUpdates(folder), server, folder, version, out)
 }
 
-func newEngine(s system, server, folder, version string, out *log.Logger) (*Engine, error) {
+func newEngine(s system, u *updates, server, folder, version string, out *log.Logger) (*Engine, error) {
+	self, _ := os.Executable()
+	mine, _ := os.Stat(self)
+	var before *handover
+	isOpen := false
+	if u != nil {
+		before, isOpen = u.begin(version, s.boot(), self)
+	}
 	// What an earlier run has left behind comes first, before anything else can go wrong.
-	if err := s.release(); err != nil {
+	tidy := s.release
+	if before != nil && before.On {
+		tidy = func() error { return s.(renewed).stay(before.Rules) }
+	}
+	if err := tidy(); err != nil {
 		out.Print("cleaning up after the run before: ", err)
+		if before != nil {
+			before.On = false // everything is open now
+		}
 	}
 	m, err := remember(memoryOf(folder))
 	if err != nil {
@@ -106,12 +129,16 @@ func newEngine(s system, server, folder, version string, out *log.Logger) (*Engi
 		out.Print("the file with the number of this computer could not be read. It has a new number now, and the file is kept: ", m.aside)
 	}
 	return &Engine{sys: s, ours: newServer(server, dialer(s)), gate: newGate(s, dialer(s)), log: out, poke: make(chan struct{}, 1), memory: m, shown: map[string]string{},
+		updates: u, comes: make(chan *successor), mine: mine, before: before, isOpen: isOpen,
 		status: Status{Version: version, State: Off, Place: m.Place, MonthReason: m.MonthReason}, stop: func() {}}, nil
 }
 
 // Run does everything until ctx ends. Then the network is as it was without the VPN.
 func (e *Engine) Run(ctx context.Context) {
 	e.resume()
+	if e.updates != nil {
+		go e.keepUp(ctx)
+	}
 	changes := e.sys.changes(ctx)
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
@@ -133,6 +160,8 @@ func (e *Engine) Run(ctx context.Context) {
 		case <-e.poke:
 		case <-changes:
 		case <-tick.C:
+		case n := <-e.comes:
+			n.said <- e.handOver(n)
 		}
 		if wall().Sub(looked) > nap {
 			e.pause, e.next = 0, time.Time{} // the computer has slept, and somebody sits down at it now
@@ -159,6 +188,14 @@ func (e *Engine) resume() {
 		e.want(true, m.Place)
 	case m.Boot != e.sys.boot():
 		m.On = false
+	case e.before != nil:
+		// Another version of this program, and the same run of the service.
+		if b := e.before; b.On {
+			e.status.Since, e.disguised = b.Since, b.Disguised
+			e.shutUntil = time.Now().Add(shutFor - min(max(wall().Sub(b.At), 0), shutFor))
+		}
+		e.want(true, m.Place)
+		e.wish.isKept = true
 	case wall().Sub(m.Resumed) < 10*time.Minute:
 		m.On, e.status.State, e.status.Reason = false, Failed, Interrupted
 	default:
