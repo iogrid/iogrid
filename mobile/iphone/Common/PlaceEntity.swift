@@ -8,8 +8,11 @@ struct PlaceEntity: AppEntity {
     let place: Place
     var id: String { place.id }
 
+    /// Shortcuts shows the title alone, and there every home has the same name.
+    private var title: String { place.isHome ? "\(place.name), \(place.countryName)" : place.name }
+
     var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "\(place.name)", subtitle: "\(place.flag) \(place.countryName)", synonyms: ["\(place.countryName)"])
+        DisplayRepresentation(title: "\(title)", subtitle: "\(place.flag) \(place.countryName)", synonyms: ["\(place.countryName)"])
     }
 }
 

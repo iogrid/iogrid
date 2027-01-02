@@ -78,6 +78,7 @@ final class GlobeScene {
     }()
 
     private var spots: [Spot] = []
+    private var places: [Place] = []
     private var chosen: Place?
     private var here: Point?
     private var over: Place?
@@ -125,8 +126,11 @@ final class GlobeScene {
     // MARK: what goes on
 
     func show(places: [Place], chosen: Place?, over: Place?, here: Point?, phase: Phase, flow: Double, free: ClosedRange<Double>, isIdle: Bool, still: Bool) {
-        if places.count != spots.count || places.first != spots.first?.place {
-            spots = places.compactMap { place in place.point.map { Spot(place: place, at: Self.onEarth($0.latitude, $0.longitude)) } }
+        if places != self.places || chosen != self.chosen {
+            self.places = places
+            // A home shines only when somebody has chosen it: otherwise its light would lie on that of a city.
+            let shown = places.filter { !$0.isHome } + [chosen].compactMap { $0 }.filter(\.isHome)
+            spots = shown.compactMap { place in World.point(of: place).map { Spot(place: place, at: Self.onEarth($0.latitude, $0.longitude)) } }
         }
         if chosen != self.chosen || phase != self.phase {
             if chosen != self.chosen { way = 0 }
@@ -152,7 +156,7 @@ final class GlobeScene {
 
     /// Looks at the chosen place; while the VPN is on, a little towards home, so that the way is in the picture.
     private func face() {
-        guard !isIdle, let there = chosen?.point ?? here else { return goal = nil }
+        guard !isIdle, let there = chosen.flatMap({ World.point(of: $0) }) ?? here else { return goal = nil }
         var (latitude, longitude) = (there.latitude, there.longitude)
         if let here, phase != .off, phase != .leaving {
             var turn = here.longitude - longitude
@@ -409,7 +413,7 @@ final class GlobeScene {
 
     /// The way from the phone to the place, above the ground, with a spark for what is under way.
     private func journey(in context: GraphicsContext) {
-        guard let here, let there = chosen?.point else { return }
+        guard let here, let there = chosen.flatMap({ World.point(of: $0) }) else { return }
         let stops = [here, over?.point, there].compactMap { $0 }.map { Self.onEarth($0.latitude, $0.longitude) }
         let legs = zip(stops, stops.dropFirst()).compactMap { Leg(from: $0, to: $1) }
         guard !legs.isEmpty else { return }
