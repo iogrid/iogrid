@@ -8,11 +8,11 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use hyper::header::{HeaderValue, AUTHORIZATION, SEC_WEBSOCKET_PROTOCOL};
 use hyper::StatusCode;
+use iogrid_routing::beside_vpn;
 use iogrid_workload_program::{Door, Stream};
 use parking_lot::Mutex;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, RootCertStore};
-use tokio::net::TcpStream;
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout, Instant};
@@ -340,7 +340,7 @@ impl Keeper {
         addresses.sort_by_key(SocketAddr::is_ipv6);
         let mut last = io::Error::new(io::ErrorKind::NotFound, "the name has no address");
         for address in addresses {
-            let tcp = match timeout(CONNECT_WITHIN, TcpStream::connect(address)).await {
+            let tcp = match timeout(CONNECT_WITHIN, beside_vpn::connect(address)).await {
                 Ok(Ok(tcp)) => tcp,
                 Ok(Err(e)) => {
                     last = e;

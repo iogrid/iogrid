@@ -28,6 +28,7 @@ const states = {
   'off': { status: at },
   'going': { status: { ...at, state: 'connecting' } },
   'on': { status: { ...at, state: 'on', since: ago(3725) } },
+  'on-closed': { status: { ...at, state: 'on', since: ago(61) }, beside: { closed: true } },
   'on-far': { status: { ...at, place: 'jp-tokyo', state: 'on', since: ago(61) } },
   'on-month': { status: { ...at, state: 'on', since: ago(5), paid_until: '2027-02-01T00:00:00Z', devices: 3 } },
   'again': { status: { ...at, state: 'connecting', since: ago(100) } },
@@ -50,6 +51,7 @@ const states = {
   'month-enter': { status: at, act: async (p) => { await p.click('#to-month'); await p.fill('#code', 'AB12-CD34-EF56') } },
   'month-wrong': { status: at, month: { error: 'no_month' }, act: async (p) => { await p.click('#to-month'); await p.fill('#code', 'AB12'); await p.click('#use') } },
   'month-full': { status: at, month: { devices: five, error: 'month_full' }, act: async (p) => { await p.click('#to-month'); await p.fill('#code', 'AB12'); await p.click('#use') } },
+  'month-over': { status: { ...at, month_reason: 'month_over' }, act: open('#to-month') },
   'month-mine': { status: { ...at, paid_until: '2027-02-01T00:00:00Z', devices: 3 }, act: open('#to-month') },
   'month-leave': { status: { ...at, devices: 1 }, act: async (p) => { await p.click('#to-month'); await p.click('#leave') } },
   'in-a-tab': { status: { ...at, place: 'us-virginia', state: 'on', since: ago(61) }, size: { width: 1000, height: 800 } },
@@ -70,6 +72,7 @@ async function play(page, state) {
     return say(route, answer, { postData: { do: 'status' } })
   })
   const isOff = ['first-start', 'older-service'].includes(state.name)
+  await page.route('**/beside', (route) => say(route, state.beside ?? {}))
   await page.route('**/here', (route) => say(route, isOff ? {} : { north: 48.1, east: 11.6 }))
 }
 

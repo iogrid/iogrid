@@ -115,6 +115,9 @@ docs-site/*.tsbuildinfo
 # Python writes these beside each script it has run.
 __pycache__/
 
+# What goes into the packages for Windows is laid there first.
+installer/windows/**/staging/
+
 # Customer SDKs — build outputs only; sources are committed.
 sdks/typescript/node_modules/
 sdks/typescript/dist/

@@ -4,7 +4,7 @@
 
 | Use | Commands | What it is |
 |---|---|---|
-| The whole computer goes out at another one of the ioGrid network | `on`, `off`, `status`, `places`; `month`, `month-off`; `install`, `uninstall` | a service of the system: `computer/`, [ADR 0032](../docs/adr/0032-the-vpn-for-a-computer.md). macOS and Linux |
+| The whole computer goes out at another one of the ioGrid network | `on`, `off`, `status`, `places`; `month`, `month-off`; `install`, `uninstall` | a service of the system: `computer/`, [ADR 0032](../docs/adr/0032-the-vpn-for-a-computer.md). macOS, Linux and Windows |
 | Single programs go out at your own computer at home | `join`, `up` | needs no administrator and changes nothing in the system: `way/`, `inside/` |
 
 This page is about the first one. What a menu says to the service: [vpn-computer-v1.md](../docs/contracts/vpn-computer-v1.md).
@@ -149,6 +149,45 @@ ioGrid's program of a person begins its connections with the address of the tunn
 - **After a second crash within ten minutes it is off.** The panel, the sign and `iogrid-vpn status` say so; on a computer without a screen nobody is told.
 - **`/etc/resolv.conf` that nobody can change** (`chattr +i`) and no systemd-resolved: it does not go on.
 
+## On Windows
+
+Made for Windows 10 and 11, x64, and tried on a Windows Server 2025, which has the same base as Windows 11. Nobody has run it on Windows 10 yet, nor the build for arm64.
+
+The package `iogrid-vpn-windows-x64.msi` brings everything: the program, the driver of its card, the switch beside the clock and the licences. Open it and click "Agree and install", and a newer one over it is the update ([`installer/README.md`](../installer/README.md)). Nobody has signed it yet, so Windows warns about it. Beside an ioGrid that is older than the VPN it says "Update ioGrid first" and installs nothing: that one would have no internet while the VPN is on.
+
+Without the package:
+
+```
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-X main.version=0.1.0" -o iogrid-vpn.exe ./cmd/iogrid-vpn
+```
+
+`wintun.dll` has to lie beside it: the file `bin/amd64/wintun.dll` of [wintun-0.14.1.zip](https://www.wintun.net/builds/wintun-0.14.1.zip), unchanged. `install` takes no other ([THIRD_PARTY.md](./THIRD_PARTY.md)). Then, in a command prompt that runs as administrator for the first and the last line:
+
+```
+iogrid-vpn install
+"C:\Program Files\ioGrid VPN\iogrid-vpn.exe" on gb-london
+"C:\Program Files\ioGrid VPN\iogrid-vpn.exe" off
+"C:\Program Files\ioGrid VPN\iogrid-vpn.exe" uninstall
+```
+
+While it is on, all is as on a Mac, with these differences:
+
+| | |
+|---|---|
+| How the internet comes back | The card, its routes and name servers, and the filters hang on the process of the service. Windows takes them away when that ends, in whatever way. There is nothing to empty at the next start. So when somebody ends the service by force, this computer is at its own address for about two seconds, until the service has come again and is on |
+| **When it is ended by force** | Windows itself can stop then, and start again: once in about seventy times, when we did it again and again under traffic. It is a fault of the card's driver (Wintun 0.14.1). Its makers have repaired it, but there is no signed version with that yet. `off` leaves the card there, and `uninstall`, an update and the end of the service in order wait for the driver first: 203 times, and it did not happen |
+| What may go past | the service itself, and ioGrid's program: each known by its file and its account together. Nothing else of the system |
+| Other network cards | closed too. With cable and Wi-Fi at once nothing goes out at the other one |
+| **Printers and disks beside you** | open in a network that Windows calls private, closed in one that it calls public. Windows calls each new network public, also at home. Is it yours, then say so once: the panel says that they are closed, and its button opens the page (Settings, Network and internet, the network, "Private network"). It counts at once, also while the VPN is on. In a strange network this keeps somebody there from naming a proxy that your browser would take, past the tunnel. In a private one that is still possible. We never change this setting |
+| The card "ioGrid VPN" | stays while the service runs, also while the VPN is off. It has the address of nobody then (192.0.0.8) and comes last, so nothing goes there |
+| Names | asked in the tunnel. Windows would ask the name servers of all cards at the same time; the others are closed for that, also over https |
+| **A word without a dot**, like `printer` | asked in the local network, as before. Printers and disks at home are found in that way, and whoever sits in the same network can see the word |
+| After "Shut down" | Windows often only sleeps then ("fast startup"), so the VPN may be on afterwards where it was. After "Restart" it is off. Nobody has tried either |
+| Virtual machines and WSL | What goes through this computer goes into the tunnel or to the local network. Machines with a card of their own in the network (bridged, mirrored) have not been looked at |
+| What stays after `uninstall --forget` | The name "ioGrid VPN" in Windows' list of networks, and at most two files in Windows' own `Temp` until the next restart: Windows does not delete a program that is running |
+
+**ioGrid's program goes past by itself.** Windows has no rule that sends packets of one program another way. So `iogridd` asks Windows which card leads outside and binds its sockets there, for as long as the tunnel takes the traffic (`daemon/crates/routing/src/beside_vpn.rs`), and the filters let it. At the tunnel's card they refuse it. So an `iogridd` from before this has no connection while the VPN is on, and never sends a customer through it. Two things of it go through the tunnel all the same: names, for Windows asks for those of all programs, and its update, which `curl.exe` fetches.
+
 ## The panel with the switch
 
 [`app/`](./app) is what a person sees: one page with the switch, the places, the free amount and the month, in the words and the look of the panel on the Mac (`installer/macos/statusbar`). It is the same page on Linux and on Windows. It speaks [the contract](../docs/contracts/vpn-computer-v1.md) with the service and nothing else, and shows what the service says, never what was clicked. The program runs as the person, without rights of its own.
@@ -173,6 +212,21 @@ The same the other way round: once the program has ended, its port is free for e
 
 Another program of the same person can do all of this too, as it can with the command `iogrid-vpn`.
 
+### On Windows, beside the clock
+
+The package brings `iogrid-vpn-app.exe`. It is the same program, made without cgo.
+
+| | |
+|---|---|
+| The sign | the same as on Linux, with the same menu. It can be told from a light bar and from a dark one. Windows 11 puts a new sign behind the arrow: who pulls it beside the clock has it there for good |
+| The panel | a window with [WebView2](https://learn.microsoft.com/microsoft-edge/webview2/), which Windows 11 has and most of Windows 10. Nothing listens at a port for it. We speak to WebView2 directly, and only the small loader that finds it is somebody else's: that of [go-webview2](https://github.com/wailsapp/go-webview2) (ISC, parts MIT) |
+| A Windows without WebView2 | the panel comes in the browser, as on Linux. Windows is asked which program has the other end of the connection, and whose it is |
+| When it starts | at the sign-in, with the sign alone. The Task Manager can switch that off under "Startup apps". It runs once for each person who is signed in: a second start shows the panel of the first |
+| Closing the window | ends nothing. "Quit" in the menu switches the VPN off first |
+| Printers and disks here are closed | the panel says so while the VPN is on in a network that Windows calls public, and its button opens Windows' own page for this network |
+| What it keeps | the last places and the files of its window, in `%LOCALAPPDATA%\ioGrid VPN`. They go with the package |
+| An update | ends it in order and starts it again for everybody who is signed in |
+
 ### How a window shows it, without a port
 
 `app.Panel(app.This())` is an `http.Handler`. A window hands the requests of its page over to it inside the program, and nothing listens anywhere:
@@ -191,8 +245,10 @@ Another program of the same person can do all of this too, as it can with the co
 | `GET /` and the files beside it | the page |
 | `POST /ask` with one line of the contract | the answer of the service as it is, or `{"error":"silent"}` where none answers |
 | `GET /here` | `{"north":47.4,"east":8.5}`, roughly where this computer is, by its time zone; or `{}` |
+| `GET /beside` | `{"closed":true}` while the printers and disks beside this computer are closed; `{}` where they never are |
+| `POST /settings` | `{}`. It opens the page of the system where the person can change that |
 
-`app.SignOf(status)` has the words and the picture of the sign beside the clock for each state; `nil` where no service answers. `Picture(size)` is an `*image.NRGBA`. The panel does not look at who asks: whoever serves it at a port has to, as `app/door_linux.go` does.
+`app.SignOf(status)` has the words and the picture of the sign beside the clock for each state; `nil` where no service answers. `Picture(size)` is an `*image.NRGBA`. The panel does not look at who asks: whoever serves it at a port has to, as `app/door.go` does.
 
 ## Trying it
 
@@ -208,6 +264,8 @@ bash test/on-qemu.sh debian                                                 # wi
 bash test/on-qemu.sh alma-9 build/on-linux-arm64 -test.v -test.run OnLinux  # only the tests in a network of their own
 ```
 
+[`test/on-windows.ps1`](./test/on-windows.ps1) does it on a Windows that is thrown away afterwards, as administrator. [`test/switch-on-windows.ps1`](./test/switch-on-windows.ps1) does it for the switch and [`test/msi-on-windows.ps1`](./test/msi-on-windows.ps1) for the package, both with the mouse of a person at the screen, and with pictures.
+
 [`app/walk.mjs`](./app/walk.mjs) goes through the panel in Chromium: every state, light and dark, with the keys alone, with what axe finds, and with a hostile website in the same browser. [`app/stranger.mjs`](./app/stranger.mjs) lets somebody else take the port. [`app/month.mjs`](./app/month.mjs) enters the code of a paid month, with the real service behind the page. In a folder with `npm install playwright @axe-core/playwright` and a copy of the three:
 
 ```
@@ -216,8 +274,8 @@ PANEL_WALK=<that folder> go test -run 'TestInABrowser|TestSomebodyElse|TestTheMo
 
 For the container it is [`installer/test/vpn-container.sh`](../installer/test/vpn-container.sh).
 
-## Windows
+## On another system
 
-Everything but one interface is the same: `system` in [`computer/system.go`](./computer/system.go). Each system needs a file with it, as `system_darwin.go` and `system_linux.go`, and one with `Install` and `Uninstall`. Until then the program builds there and says that it is not on this system yet.
+Everything but one interface is the same: `system` in [`computer/system.go`](./computer/system.go). Each system has a file with it (`system_darwin.go`, `system_linux.go`, `system_windows.go`), and one with `Install` and `Uninstall`. On any other the program builds, and says that it is not on this system yet.
 
 Kept twice, so a change belongs in both places: the disguise, the calls to our server, when a computer counts as silent, and the words for what went wrong. The iPhone has them in `mobile/`, because its engine is built with WireGuard's own for Apple.
