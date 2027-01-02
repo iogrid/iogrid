@@ -480,6 +480,40 @@ func TestThePowerGoesWhileItInstalls(t *testing.T) {
 	}
 }
 
+// Somebody had the package "iogrid" before, and the power goes while "on" brings its newer version: what is there in half stays that
+// person's. The real apt puts it right with the next installation, which the computer of these tests refuses.
+func TestThePowerGoesWhileItRenewsWhatWasThere(t *testing.T) {
+	for _, state := range []string{"half-installed", "unpacked", "half-configured"} {
+		t.Run(state, func(t *testing.T) {
+			m := prepare(t, installedBy)
+			m.has["iogrid"], m.accounts = true, true
+			m.falls("--no-download", func() {
+				delete(m.has, "iogrid")
+				m.half["iogrid"] = state
+			})
+			m.run = func(ctx context.Context, heard func(string), line ...string) (string, error) {
+				if line[0] != "apt-get" || m.half["iogrid"] == "" {
+					return m.does(ctx, heard, line...)
+				}
+				delete(m.half, "iogrid")
+				if !slices.Contains(line, "--no-download") {
+					defer func() { m.half["iogrid"] = state }()
+				}
+				return m.does(ctx, heard, line...)
+			}
+			if _, err := m.add(t.Context(), Programs, person, quiet); err != nil {
+				t.Fatal(err)
+			}
+			if a := m.noted(); !slices.Equal(a.Packages, []string{"iogrid-programs"}) {
+				t.Errorf("noted as ours: %v", a.Packages)
+			}
+			if err := m.remove(t.Context(), person, quiet); err != nil || !m.has["iogrid"] || m.has["iogrid-programs"] || !m.accounts || !m.isThere(installedBy) {
+				t.Errorf("taken away: %v; %v, %v, %q", err, m.has, m.accounts, m.lines)
+			}
+		})
+	}
+}
+
 // Nothing runs: then nothing says "on", and it does not try for ever in the background.
 func TestDoesNotComeUp(t *testing.T) {
 	m := prepare(t)

@@ -410,7 +410,7 @@ func (s *system) install(ctx context.Context, tell func(Step)) error {
 	// From here on nobody breaks it off: half a package is worse than one too many.
 	ctx = context.WithoutCancel(ctx)
 	if err := s.jot(func(a *added) {
-		a.Packages = missing(a.Packages, func(name string) bool { return p.has(ctx, s, name) }, names...)
+		a.Packages = missing(a.Packages, func(name string) bool { return p.isHalf(ctx, s, name) }, names...)
 		a.Halfway = true
 	}); err != nil {
 		return err

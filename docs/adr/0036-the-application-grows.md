@@ -100,7 +100,7 @@ Without a desktop: `sudo iogrid-vpn earn programs on` does the same, says the sa
 | The switch says on and nothing runs | Point 8, and a test that ends the place while the switch is on |
 | Taking away takes what belongs to somebody | The note of point 11 holds only what was not there and came this way. Beside an ioGrid that came in another way, "take away" refuses |
 | Somebody answers in the place of our service that a part is open | Only over TLS as `api.iogrid.org`. Even then it only shows a switch: the packages are still those that our key has signed |
-| The power goes in the middle | Point 11. The disk is written out before the packages come, so the note and the packages are whole. Afterwards the person's own package manager works again |
+| The power goes in the middle | Point 11. The disk is written out before the packages come, so the note and the packages are whole. Afterwards the person's own package manager works again, but for a package that was there before (below) |
 
 When an administrator types his password for somebody else, that person has set it up, and it is his account.
 
@@ -109,10 +109,10 @@ When an administrator types his password for somebody else, that person has set 
 - The computer with a package manager other than apt or dnf. The page says that in one sentence, and the command of the website is still there.
 - No part comes by itself. A newer version comes with the updates of the system, and on a Mac as [ADR 0035](./0035-the-vpn-takes-its-next-version-itself.md) says.
 - A Mac and a Windows computer: the contract has their side, the program comes next.
-- The power goes in the seconds between the note and the first package, and then the person installs the package `iogrid` himself and makes no service of his own:
-  "take away" takes that package for ours.
-- The package `iogrid` was the person's, and the power goes while this way brings its newer version on a Red Hat system: his package manager has to put it right
-  (`dnf reinstall iogrid`).
+- The power goes while the packages come, or during "take away", and then the person sets ioGrid up again with the package alone, not with the website's command:
+  a later "take away" takes that for ours, with its service. After a cut during "take away" that includes the account and the identity of the computer.
+- The package `iogrid` was there before, and the power goes while this way brings its newer version. It is never taken away. The next "on" puts it right; who does
+  not switch on again does that with the package manager: `dpkg --configure -a` on Debian and Ubuntu, `dnf reinstall iogrid` on a Red Hat system.
 - Another account of the computer can be in the way: with a program of its own called `iogridd`, nothing is added or taken away while that runs. Nothing is harmed.
 
 ## Not chosen

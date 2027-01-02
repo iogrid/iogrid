@@ -23,7 +23,8 @@ type packages interface {
 	// source is the entry that leads to our repository: one that is there, or ours.
 	source(s *system) (from source, isOurs bool)
 	has(ctx context.Context, s *system, name string) bool
-	// isLeft: it is here, or a half of it.
+	// isHalf: the program is here, or a half of it. isLeft: that, or only its settings.
+	isHalf(ctx context.Context, s *system, name string) bool
 	isLeft(ctx context.Context, s *system, name string) bool
 	// list asks for our list alone.
 	list(ctx context.Context, s *system, from source, b bar) error
@@ -132,6 +133,11 @@ func (apt) source(s *system) (source, bool) {
 
 func (a apt) has(ctx context.Context, s *system, name string) bool {
 	return a.state(ctx, s, name) == "installed"
+}
+
+func (a apt) isHalf(ctx context.Context, s *system, name string) bool {
+	state := a.state(ctx, s, name)
+	return state != "" && state != "not-installed" && state != "config-files"
 }
 
 func (a apt) isLeft(ctx context.Context, s *system, name string) bool {
@@ -259,6 +265,8 @@ func (dnf) has(ctx context.Context, s *system, name string) bool {
 	_, err := s.run(ctx, nil, "rpm", "-q", name)
 	return err == nil
 }
+
+func (d dnf) isHalf(ctx context.Context, s *system, name string) bool { return d.has(ctx, s, name) }
 
 func (d dnf) isLeft(ctx context.Context, s *system, name string) bool { return d.has(ctx, s, name) }
 
