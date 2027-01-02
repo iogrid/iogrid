@@ -28,7 +28,7 @@ Both to `https://api.iogrid.org`, with the device's own key for the VPN as `api_
 
 | Answer | Meaning |
 |---|---|
-| `200` | `paid_until` (missing when no day is paid), `used_bytes` and `free_bytes` of the free share, `months`: how many are paid of this code, so the next one is paid with month `months + 1`; `complete`: `false` while we do not know whether one more is paid; `devices`: `[{"device", "kind", "this"}]`. `device` is a name for its place on the month that runs, in the next month it is another one, and nothing follows from it. No `paid_until` and an empty `devices`: the month of this code is over, and whoever enters it has to hear that |
+| `200` | `paid_until` (missing when no day is paid), `used_bytes` and `free_bytes` of the free share, `months`: how many are paid of this code, so the next one is paid with month `months + 1`; `complete`: `false` while we do not know whether one more is paid; `devices`: `[{"device", "kind", "this"}]`. `device` is a name for its place on the month that runs, in the next month it is another one, and nothing follows from it. No `paid_until`, an empty `devices` and `"complete": true`: the month of this code is over, and whoever enters it has to hear that. An empty `devices` and `"complete": false`: nobody knows whether it goes on, so the app changes nothing and says that we do not answer |
 | `404` | Nobody has paid a month with this code |
 | `409` `taken_off` | This device was taken off. Stop using the code; only whoever has paid with it keeps it. When a person enters it again, send `"back": true` |
 | `409` `month_full` | Five use it. `devices` says which: let the person choose one to take off, then ask again |
