@@ -7,9 +7,6 @@ umask 077
 built=$1 out=$2 signer=${3:-$(dirname "$0")/signer.txt}
 stop() { echo "sign.sh: $*" >&2; exit 1; }
 named() { sed -n "s/^$1 //p" "$signer"; }
-[ -s "$signer" ] || stop "$signer is missing. It comes with the key (RELEASE.md)"
-want=$(named certificate)
-[[ $want =~ ^[0-9a-f]{64}$ ]] || stop "$signer names no certificate"
 
 kit=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -n 1)
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/sign.XXXXXX")
@@ -17,6 +14,8 @@ trap 'rm -rf "$work"' EXIT
 base64 -d <<<"$APP_KEY" >"$work/app.p12"
 base64 -d <<<"$UPLOAD_KEY" >"$work/upload.p12"
 unset APP_KEY UPLOAD_KEY
+bash "$(dirname "$0")/signer.sh" "$signer" "$work/proof"
+want=$(named certificate)
 
 package=$built/app-page-release-unsigned.apk bundle=$built/app-store-release.aab list=$built/iogrid-vpn-android.json
 "$kit/aapt2" dump badging "$package" >"$work/about"
@@ -28,7 +27,6 @@ how=(--v4-signing-enabled false)
 if [ -n "$(named before)" ]; then
   # The key has changed (docs/RUNBOOKS.md, section 14), and this one signs alone: the one before may be lost. Only the third kind of
   # signature knows a proof, and every phone that the app runs on reads it. Without 28 apksigner would want the key before, too.
-  named proof | base64 -d >"$work/proof"
   how+=(--lineage "$work/proof" --rotation-min-sdk-version 28 --v1-signing-enabled false --v2-signing-enabled false)
 fi
 "$kit/apksigner" sign --ks "$work/app.p12" --ks-pass env:KEY_PASSWORD "${how[@]}" --out "$work/iogrid-vpn.apk" "$package"

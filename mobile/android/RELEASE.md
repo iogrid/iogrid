@@ -11,12 +11,17 @@ other signing keys, and keeps them there in two places. Nobody sees their passwo
 | Key | What it signs | Where it lies |
 |---|---|---|
 | The app's | Every package that people get | There, and in the environment `android-app` of this repository, which only a tag `android-v*` reaches |
-| The next one | Nothing. It takes the place of the first one when that is lost or stolen ([RUNBOOKS, section 14](../../docs/RUNBOOKS.md#14-the-key-of-the-android-app)) | Only there |
-| The upload key | What we hand in at Google's store. Google can replace it | There, and in the environment |
+| The next one | Nothing. It takes the place of the first one when that is lost or stolen ([RUNBOOKS, section 14](../../docs/RUNBOOKS.md#14-the-key-of-the-android-app)) | There, and in the environment `android-app-next`, which only a tag `android-replace-*` reaches |
+| The upload key | What we hand in at Google's store. Google can replace it | There, and in both environments |
+
+So that computer can be lost, or GitHub, and the updates go on. Whoever may push a tag into this repository can reach both environments:
+that has to stay a small circle.
 
 `release/signer.txt` says who signs: the SHA-256 of the app's certificate, that of the next one, and the proof that the first key has
-named the next one. Nothing in it is a secret. No package with another certificate comes out of `release/sign.sh`, and the app offers a
-newer version only when it is signed by who signed the app itself, or by who he has named.
+named the next one. Nothing in it is a secret. `release/signer.sh` looks with Google's own tool whether it is whole, on the pull request
+that changes it and before every release: a damaged proof would come to light only on the day when it is needed. No package with another
+certificate comes out of `release/sign.sh`, and the app offers a newer version only when it is signed by who signed the app itself, or by
+who he has named.
 
 **The same key in the store and on our own page.** Google makes one of its own unless we give it ours ("Change key" under app signing,
 before the first open test). With ours, a phone can go from one place to the other.
@@ -37,14 +42,14 @@ git tag android-v1.0 <the commit on main> && git push origin android-v1.0
 [`android-release.yml`](../../.github/workflows/android-release.yml) does the rest, and stops before anybody gets anything when something
 is not right:
 
-1. The commit is on main, the tag says what the app says, and nobody has a newer one.
+1. The commit is on main, the tag says what the app says, nobody has a newer one, and `release/signer.txt` is whole.
 2. It builds both apps. No key is there.
 3. It signs them, and looks with Google's own tool that the certificate is the one of `release/signer.txt`.
 4. The package goes into the release `android-v1.0`, and with its checksum into `provider-latest`. When our page gives exactly this package,
    **and only then**, the list `iogrid-vpn-android.json` follows. The other way round the apps would load the old package for nothing.
 
-A job that failed is started again alone, as often as needed. `release/try.sh <folder with the packages>` goes the same way with keys of
-the moment and without GitHub.
+A job that failed or was ended half way is started again alone, as often as needed: it clears away what it has left itself.
+`release/try.sh <folder with the packages>` goes the same way with keys of the moment and without GitHub.
 
 **The first time** somebody puts `release/signer.txt` on main before it, and after it `IOGRID_ANDROID_VPN_DOWNLOAD_URL` of `web` gets
 `https://releases.iogrid.org/latest/iogrid-vpn.apk` ([RUNBOOKS.md](../../docs/RUNBOOKS.md)). Until then `/vpn` says "Coming".

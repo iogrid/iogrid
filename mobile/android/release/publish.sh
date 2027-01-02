@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
 # publish.sh <version> <code> [folder]: puts the package, its checksum and its list where our page and the apps read them. Without a
-# folder it only says whether this version may go out. It needs gh with GH_TOKEN and GITHUB_REPOSITORY.
+# folder it only says whether this version may go out. It needs gh with GH_TOKEN, GITHUB_REPOSITORY and GITHUB_REF_NAME, the tag.
 #
-# They go into the release android-v<version>, and into provider-latest, where https://releases.iogrid.org/latest/ leads to.
+# They go into the release of the tag, and into provider-latest, where https://releases.iogrid.org/latest/ leads to.
 set -euo pipefail
 shopt -s inherit_errexit
 version=$1 code=$2 folder=${3:-}
-tag=android-v$version latest=provider-latest repo=$GITHUB_REPOSITORY page=https://releases.iogrid.org/latest
+tag=$GITHUB_REF_NAME latest=provider-latest repo=$GITHUB_REPOSITORY page=https://releases.iogrid.org/latest
 package=iogrid-vpn.apk list=iogrid-vpn-android.json
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 stop() { echo "publish.sh: $*" >&2; exit 1; }
 fetch() { mkdir -p "$work/$1"; gh release download "$1" --repo "$repo" --dir "$work/$1" --pattern "$2"; }
 
-made=
-if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then made=yes; fi
+# What GitHub has for this tag: is it a draft, its number, by whom.
+all=$(gh api --paginate "repos/$repo/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | \"\(.draft) \(.id) \(.author.login)\"")
+made=$(sed -n 's/^false //p' <<<"$all") drafts=$(sed -n 's/^true //p' <<<"$all")
 there=0
 names=$(gh release view "$latest" --repo "$repo" --json assets --jq '.assets[].name')
 if grep -qx "$list" <<<"$names"; then
@@ -31,6 +32,13 @@ if [ -n "$made" ]; then
   fetch "$tag" "$package"
   cmp "$folder/$package" "$work/$tag/$package" || stop "$tag has another package already: start the failed jobs alone again, or publish a new version"
 else
+  # gh makes a draft, loads the files up, and publishes it. A job that was ended in between has left its draft, which nobody saw and
+  # no list names: this version has a higher number than the list of today.
+  while read -r draft who; do
+    [ -n "$draft" ] || continue
+    [ "$who" = "github-actions[bot]" ] || stop "$who has made a draft for $tag, and this job does not delete it"
+    gh api --method DELETE "repos/$repo/releases/$draft" --silent
+  done <<<"$drafts"
   # Not the "latest" one of GitHub: installer/install-cli.sh takes the command-line tool from there.
   gh release create "$tag" "$folder"/* --repo "$repo" --verify-tag --latest=false --title "ioGrid VPN for Android $version" \
     --notes "The VPN for Android 10 and later, without a store. Newer versions offer themselves in the app."
@@ -44,6 +52,7 @@ replace() {
   cp "$folder/$1" "$work/next-$1"
   gh release upload "$latest" "$work/next-$1" --repo "$repo" --clobber
   new=$(asset "next-$1")
+  [ -n "$new" ] || stop "GitHub does not show next-$1 yet: start this job again"
   trap '' INT TERM # a job that is cancelled ends between two files
   for pause in 2 5 10 20 0; do
     old=$(asset "$1") || old=

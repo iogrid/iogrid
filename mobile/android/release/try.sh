@@ -24,6 +24,9 @@ signing() {
   "$kit/apksigner" rotate --out "$work/proof" --old-signer --ks "$work/keys/first.p12" --ks-pass env:KEY_PASSWORD --new-signer --ks "$work/keys/next.p12" --ks-pass env:KEY_PASSWORD
   printf 'certificate %s\nnext %s\nproof %s\n' "$(sum first)" "$(sum next)" "$(base64 -w 0 "$work/proof")" >"$work/today.txt"
   printf 'certificate %s\nbefore %s\nproof %s\n' "$(sum next)" "$(sum first)" "$(base64 -w 0 "$work/proof")" >"$work/changed.txt"
+  printf 'certificate %s\nproof %s\n' "$(sum next)" "$(base64 -w 0 "$work/proof")" >"$work/loose.txt"
+  printf 'certificate %s\nnext %s\nproof %s\n' "$(sum first)" "$(sum next)" "$(head -c 900 "$work/proof" | base64 -w 0)" >"$work/cut.txt"
+  printf 'certificate %s\nnext %s\nproof %s\n' "$(sum first)" "$(sum foreign)" "$(base64 -w 0 "$work/proof")" >"$work/other.txt"
   sign() { # <key> <signer.txt>
     rm -rf "$work/out"
     APP_KEY=$(base64 -w 0 "$work/keys/$1.p12") UPLOAD_KEY=$(base64 -w 0 "$work/keys/upload.p12") bash "$here/sign.sh" "$built" "$work/out" "$2" >"$work/said" 2>&1
@@ -39,6 +42,10 @@ signing() {
   ! sign foreign "$work/today.txt" || fail "a foreign key signs"; refused "a foreign key"; says "signed by $(sum foreign)"
   ! sign next "$work/today.txt" || fail "the next key signs before its day"; refused "the next key"
   ! sign first "$work/none.txt" || fail "it signs without a certificate to compare"; refused "no signer.txt"
+  # What nobody would notice before the day when the key changes.
+  ! sign first "$work/cut.txt" || fail "a damaged proof is not noticed"; refused "a damaged proof"; says "the proof in .* is damaged"
+  ! sign first "$work/other.txt" || fail "a proof about another key is not noticed"; refused "a proof about another key"; says "not about the keys it names"
+  ! sign next "$work/loose.txt" || fail "the next key signs, and no phone would see that it may"; refused "neither before nor next"; says "neither the key before"
   ! VERSION=9.9 sign first "$work/today.txt" || fail "another version is signed"; refused "another version"
   # Somebody has the first key: the next one signs without it, and every phone sees that it may.
   sign next "$work/changed.txt" || fail "the next key cannot sign alone"
@@ -61,13 +68,22 @@ by_number() { find "$HUB/provider-latest" -type f -inum "${1##*/}"; }
 case "$1 $2" in
   "release view") [ -d "$HUB/$3" ] || exit 1; ls "$HUB/$3" ;;
   "release create" | "release upload")
+    if [ "$2" = create ] && [ -e "$HUB/.ended" ]; then rm "$HUB/.ended"; echo "5 true $3 github-actions[bot]" >"$HUB/.drafts"; exit 1; fi
     to=$HUB/$3; mkdir -p "$to"; shift 3
     for file; do [ ! -f "$file" ] || { rm -f "$to/${file##*/}"; cp "$file" "$to/"; }; done ;;
   "release download") [ -d "$HUB/$3" ]; cp "$HUB/$3/$9" "$7/" ;;
   "api repos/a/b/releases/tags/provider-latest") echo 7 ;;
-  "api --paginate") name=$(sed 's/.*name == "\(.*\)").*/\1/' <<<"$*"); find "$HUB/provider-latest" -name "$name" -printf '%i\n' ;;
+  "api --paginate")
+    if [ "$3" = "repos/a/b/releases?per_page=100" ]; then
+      { for to in "$HUB"/*/; do echo "1 false $(basename "$to") github-actions[bot]"; done; cat "$HUB/.drafts"; } |
+        jq -R 'split(" ") | {id: .[0], draft: (.[1] == "true"), tag_name: .[2], author: {login: .[3]}}' | jq -rs "$5"
+      exit
+    fi
+    if [ -s "$HUB/.blind" ]; then sed -i 1d "$HUB/.blind"; exit; fi
+    name=$(sed 's/.*name == "\(.*\)").*/\1/' <<<"$*"); find "$HUB/provider-latest" -name "$name" -printf '%i\n' ;;
   "api --method")
-    if [ "$3" = DELETE ]; then rm "$(by_number "$4")"; exit; fi
+    if [[ "$3 $4" = "DELETE repos/a/b/releases/assets/"* ]]; then rm "$(by_number "$4")"; exit; fi
+    if [ "$3" = DELETE ]; then grep -q "^${4##*/} " "$HUB/.drafts"; sed -i "/^${4##*/} /d" "$HUB/.drafts"; exit; fi
     if [ -s "$HUB/.down" ]; then sed -i 1d "$HUB/.down"; exit 1; fi
     to=$HUB/provider-latest/${6#name=}; [ ! -e "$to" ]; mv "$(by_number "$4")" "$to" ;;
   *) echo "not known: $*" >&2; exit 9 ;;
@@ -83,9 +99,9 @@ EOF
   printf '#!/bin/sh\n' >"$work/bin/sleep"
   chmod +x "$work"/bin/*
   local files=$work/files latest=$HUB/provider-latest
-  mkdir "$files"; echo else >"$latest/iogridd.json"
+  mkdir "$files"; echo else >"$latest/iogridd.json"; : >"$HUB/.drafts"
   put() { echo "package $2" >"$files/iogrid-vpn.apk"; (cd "$files" && sha256sum iogrid-vpn.apk >iogrid-vpn.apk.sha256); echo "{\"code\":$1,\"sdk\":29}" >"$files/iogrid-vpn-android.json"; }
-  publish() { bash "$here/publish.sh" "$@" >"$work/said" 2>&1; }
+  publish() { GITHUB_REF_NAME=${tag:-android-v$1} bash "$here/publish.sh" "$@" >"$work/said" 2>&1; }
   out() { (cd "$files" && for file in *; do cmp "$file" "$latest/$file" >>"$work/said" 2>&1 || exit 1; done) && [ -z "$(find "$latest" -name 'next-*')" ] && [ -s "$latest/iogridd.json" ]; }
 
   put 1 one; publish 1.0 1 || fail "nothing there, and it may not go out"
@@ -103,6 +119,20 @@ EOF
   publish 1.3 4 "$files" || fail "started again, it does not go on"; out || fail "started again, something is missing"
   put 2 two; ! publish 1.1 2 "$files" || fail "an older one takes the place of a newer one"
   grep -q '"code":4' "$latest/iogrid-vpn-android.json" || fail "the newer one is gone"
+
+  put 5 five; echo 1 >"$HUB/.blind"; ! publish 1.4 5 "$files" || fail "GitHub does not show the new file, and it goes on"; says "does not show next-iogrid-vpn.apk"
+  grep -q "package four" "$latest/iogrid-vpn.apk" || fail "the package that people have is gone"
+  publish 1.4 5 "$files" || fail "started again, it does not see the new file"; out || fail "started again, a file is missing"
+  # The job is ended while GitHub makes the release. The next one clears that away, and nothing else.
+  put 6 six; : >"$HUB/.ended"; ! publish 1.5 6 "$files" || fail "half a release, and it goes on"; [ -s "$HUB/.drafts" ] || fail "this is no trial of half a release"
+  echo "6 true android-v1.6 github-actions[bot]" >>"$HUB/.drafts"
+  publish 1.5 6 "$files" || fail "half a release stops the next job"; out || fail "after half a release something is missing"
+  [ "$(<"$HUB/.drafts")" = "6 true android-v1.6 github-actions[bot]" ] || fail "half a release stays, or another one is gone"
+  ! publish 1.6 6 "$files" || fail "a list with this number is there"; [ -s "$HUB/.drafts" ] || fail "it clears away what a list may name"
+  put 7 seven; echo "7 true android-v1.6 somebody" >"$HUB/.drafts"; ! publish 1.6 7 "$files" || fail "two releases for one tag"; says "somebody has made a draft"
+  [ -s "$HUB/.drafts" ] || fail "the draft of somebody is gone"
+  tag=android-replace-1.6 publish 1.6 7 "$files" || fail "the tag of the next key does not go out"; out || fail "the version of the next key is not there"
+  cmp "$files/iogrid-vpn.apk" "$HUB/android-replace-1.6/iogrid-vpn.apk" || fail "the release of its tag is not there"
   echo "publishing 0"
 }
 
