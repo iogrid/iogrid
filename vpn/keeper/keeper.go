@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"os/exec"
+	"slices"
 	"syscall"
 	"time"
 
@@ -31,6 +32,8 @@ type Keeper struct {
 	// Patience is how long a new version has until it has proved itself. The first look for one comes after First, and
 	// from then on one after each Every.
 	Patience, First, Every time.Duration
+	// Ask is how often the child is asked how it is. One that gives no answer ten times begins anew.
+	Ask time.Duration
 }
 
 // program is one version of iogrid-vpn.
@@ -74,12 +77,33 @@ func (c *child) stop() {
 	}
 }
 
+// falls are the ends of a child that nobody has asked for.
+type falls struct {
+	row  int         // one after the other, each within a minute after its start
+	hour []time.Time // within an hour
+}
+
+func (f *falls) add(begun, now time.Time) {
+	if now.Sub(begun) > time.Minute {
+		f.row = 0
+	}
+	f.row++
+	f.hour = append(slices.DeleteFunc(f.hour, func(at time.Time) bool { return now.Sub(at) > time.Hour }), now)
+}
+
+// pause is how long the next start waits. It never goes below a second: the log of a container has no end by default.
+func (f *falls) pause() time.Duration {
+	return min(time.Second<<min(f.row, 5), 30*time.Second)
+}
+
 // Run keeps the child until ctx ends.
 func (k *Keeper) Run(ctx context.Context) {
 	found := make(chan program)
 	go k.look(ctx, found)
 	p := k.choose()
-	c, ends := k.start(p), 0
+	c, f, silent := k.start(p), falls{}, 0
+	ask := time.NewTicker(k.Ask)
+	defer ask.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -87,25 +111,37 @@ func (k *Keeper) Run(ctx context.Context) {
 			return
 		case next := <-found:
 			p, c = k.change(ctx, p, c, next)
-			ends = 0
-		case <-c.ended:
-			if time.Since(c.begun) > time.Minute {
-				ends = 0
+			f, silent = falls{}, 0
+		case <-ask.C:
+			if silent++; k.answers(ctx) {
+				silent = 0
 			}
-			if ends++; ends == 3 && p.version != k.Version {
+			if silent == 10 {
+				k.Say(p.version, " does not answer, so it begins anew")
+				c.stop()
+			}
+		case <-c.ended:
+			if f.add(c.begun, time.Now()); len(f.hour) >= 3 && p.version != k.Version {
 				k.Say(p.version, " does not stay. The program of the image goes on: ", k.Version)
 				k.note("failed", p.version)
 				p = k.own()
-				ends = 0
+				f = falls{}
 			}
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(min(time.Second<<ends, 30*time.Second)):
+			case <-time.After(f.pause()):
 			}
-			c = k.start(p)
+			c, silent = k.start(p), 0
 		}
 	}
+}
+
+func (k *Keeper) answers(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, err := k.Status(ctx)
+	return err == nil
 }
 
 // change goes over to another version. It stays when it has proved itself; otherwise the one before comes back.

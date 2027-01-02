@@ -29,9 +29,10 @@ it.each(Object.entries(pages))("%s: the places are ours today, in the same sente
   expect(words).not.toMatch(/somebody in the ioGrid network|residential VPN/i);
 });
 
-it("the VPN of a Mac installs new versions by itself, and who sees that it asks", () => {
-  expect(pages.privacy).toContain("the VPN for a Mac asks there every few hours for a new one, also while it is off, and installs it by itself");
-  expect(pages.privacy).toContain("With the VPN off, GitHub sees the address of your own connection");
+it("the VPN installs new versions by itself, and who sees that it asks", () => {
+  expect(pages.privacy).toContain("the VPN for a Mac asks there every few hours for a new one, also while it is off, the VPN in a container once a day, and ioGrid on Linux and Windows fetches its versions there.");
+  expect(pages.privacy).toContain("The VPN on a computer also asks Apple, outside the tunnel, whether the network wants a sign-in first");
+  expect(pages.privacy).toContain("GitHub sees the address of your own connection then, except from a Mac whose VPN is on");
 });
 
 it("the licence and the privacy of the app: no sign-in for the VPN, and a code by mail for the balance", () => {

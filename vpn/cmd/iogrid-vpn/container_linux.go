@@ -106,7 +106,7 @@ func container(ctx context.Context, args []string) error {
 	}
 	k := keeper.Keeper{
 		Program: "/usr/bin/iogrid-vpn", Version: version, Folder: computer.Folder, Releases: *releases, Web: computer.Past, Status: c.Status, Say: l.Print,
-		Patience: time.Minute, First: *first, Every: 23*time.Hour + rand.N(2*time.Hour),
+		Patience: time.Minute, First: *first, Every: 23*time.Hour + rand.N(2*time.Hour), Ask: 30 * time.Second,
 		Command: func(program string) *exec.Cmd {
 			cmd := exec.Command(program, "serve")
 			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
