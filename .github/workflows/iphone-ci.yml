@@ -9,6 +9,7 @@ on:
     paths:
       - "mobile/ios/vendor/wireguard-apple-swift6/Sources/WireGuardKitGo/**"
       - "mobile/iphone/engine/**"
+      - "vpn/begin/**"
       - "vpn/way/**"
       - "vpn/go.mod"
       - "vpn/go.sum"
@@ -18,6 +19,7 @@ on:
     paths:
       - "mobile/ios/vendor/wireguard-apple-swift6/Sources/WireGuardKitGo/**"
       - "mobile/iphone/engine/**"
+      - "vpn/begin/**"
       - "vpn/way/**"
       - "vpn/go.mod"
       - "vpn/go.sum"
