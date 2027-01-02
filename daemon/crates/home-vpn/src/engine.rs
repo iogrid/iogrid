@@ -13,12 +13,12 @@ use boringtun::noise::{Tunn, TunnResult};
 use boringtun::x25519::{PublicKey, StaticSecret};
 use bytes::Bytes;
 use serde_json::json;
-use tokio::sync::{mpsc, watch, Notify, Semaphore};
+use tokio::sync::{mpsc, watch, Notify};
 
 use crate::clock::{took, Step};
 use crate::gives_way::GivesWay;
 use crate::guests::{Bucket, Everybody, Limits, MEMORY};
-use crate::outside::{flow, Ports, Shared, NAMES_AT_ONCE};
+use crate::outside::{flow, Names, Ports, Shared, NAMES_AT_ONCE};
 use crate::paths::{is_outside, Do, Paths, Place, Way, LONG};
 use crate::seal::{is_sealed, question, End, Keys, Once, Question, Words, MOST_ADDRESSES};
 use crate::server::{self, Access, Event, FromServer, Line, Meet, MESSAGE};
@@ -561,11 +561,11 @@ impl Engine {
                 (
                     Stack::small(MEMORY),
                     &self.config.outside_for_guests,
-                    self.everybody.names.clone(),
+                    self.everybody.names(),
                     Some(Limits::new(&self.everybody)),
                 )
             } else {
-                let names = Rc::new(Semaphore::new(NAMES_AT_ONCE));
+                let names = Names::new(NAMES_AT_ONCE);
                 (Stack::default(), &self.config.outside, names, None)
             };
             Shared {

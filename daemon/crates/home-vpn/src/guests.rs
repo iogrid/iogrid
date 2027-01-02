@@ -12,9 +12,8 @@ use std::sync::Arc;
 use futures::FutureExt;
 use iogrid_anti_abuse::{Filter, FilterRequest, Verdict};
 use iogrid_routing::egress::{EgressError, EgressGuard};
-use tokio::sync::Semaphore;
 
-use crate::outside::{Dial, Found, Outside};
+use crate::outside::{Dial, Found, Names, Outside};
 use crate::packet::HOME;
 use crate::tcp::Time;
 
@@ -152,8 +151,9 @@ const ALL: Most = Most {
     sockets: 1000,
     to_one: 128,
 };
-/// How many names of guests are looked up at once.
-const NAMES_AT_ONCE: usize = 32;
+/// How many names of guests are looked up at once, and how many of one: nobody else waits for his slow ones.
+const NAMES_AT_ONCE: usize = 64;
+const NAMES_OF_ONE: usize = 8;
 /// Connections of one guest wait here for a line that is slower.
 pub const MEMORY: usize = 8 << 20;
 /// Slower than this nothing comes to an end.
@@ -212,7 +212,7 @@ pub struct Everybody {
     /// Bytes that go to them or that they send.
     speed: RefCell<Bucket>,
     lost: Cell<u64>,
-    pub names: Rc<Semaphore>,
+    names: Names,
 }
 
 impl Everybody {
@@ -226,8 +226,13 @@ impl Everybody {
             counts: RefCell::new(Counts::new(&most)),
             speed: RefCell::new(Bucket::new(0.0, LEAST_RATE as f64)),
             lost: Cell::new(0),
-            names: Rc::new(Semaphore::new(NAMES_AT_ONCE)),
+            names: Names::new(NAMES_AT_ONCE),
         })
+    }
+
+    /// For one more guest.
+    pub fn names(&self) -> Names {
+        self.names.with(NAMES_OF_ONE)
     }
 
     /// So many bytes a second from now on. What may go at once is little, so that it does not stand in the router.
