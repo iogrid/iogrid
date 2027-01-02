@@ -154,6 +154,8 @@ final class Parts: ObservableObject {
 
     /// The program that does the work is on this Mac, and how much it is if not.
     private(set) var hasWhole = true
+    /// It was asked what is on, with or without an answer.
+    private(set) var hasLooked = false
     /// It starts, and does not answer yet.
     private var isAwaited = false
     private var wholeBytes: Int64 = 0
@@ -197,6 +199,7 @@ final class Parts: ObservableObject {
     /// False: no answer, and everything stays as it was the last time.
     @discardableResult
     func look() async -> Bool {
+        defer { hasLooked = true }
         guard case .said(let fields) = await helper.run(["parts"]), let list = fields["parts"] as? [[String: Any]] else { return false }
         let whole = fields["whole"] as? [String: Any] ?? [:]
         hasWhole = whole["there"] as? Bool ?? true

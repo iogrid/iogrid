@@ -86,7 +86,9 @@ struct VPNTrouble: Equatable, Error {
             (title, advice) = ("This place does not answer", "Pick another place, or try once more.")
         case Self.empty:
             (title, advice) = ("Your GRID is used up", "")
-        case "account_frozen":
+        case "share_used": // of a service from before there were accounts
+            (title, advice) = ("Your free 2 GB are used up", "Update the VPN and sign in.")
+        case "account_frozen", "stopped":
             (title, advice) = ("We have stopped your account", "Questions? Write to support@iogrid.org.")
         case Self.signedOut:
             (title, advice) = ("This Mac was signed out", "Sign in again.")
@@ -200,6 +202,9 @@ final class VPN: ObservableObject {
         self.status = status
         self.refused = refused
     }
+
+    /// The service is from before there were accounts, and its switch works without one.
+    var isOld: Bool { status.map { $0.signedIn == nil } ?? false }
 
     var trouble: VPNTrouble? { VPNTrouble(reason) }
     private var reason: String { refused.isEmpty ? status?.reason ?? "" : refused }

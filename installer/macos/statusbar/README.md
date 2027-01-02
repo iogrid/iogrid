@@ -29,6 +29,11 @@ the service first, and it goes on again with a key of the new person only.
 
 After an update from a version without a sign-in the VPN is off. If it was on, the window opens once and says so.
 
+The whole ioGrid brings this app along with its own update, so the VPN beside it can be an older one for a while. That one knows
+no account and no parts: its switch works without a sign-in, and the panel says "Update the VPN". What this Mac does for others
+the app then hears from the whole ioGrid itself, and the line in the panel opens the pages that switch it off: the website's, or
+the one on this Mac.
+
 In a network that wants a sign-in first, as in a hotel, it says "Not protected now" and has a button for the page of that
 network. The service goes on by itself after that.
 
