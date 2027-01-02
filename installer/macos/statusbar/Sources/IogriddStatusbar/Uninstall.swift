@@ -50,8 +50,8 @@ final class Removal: ObservableObject {
             }
         }
         items = found
-        // Whoever keeps something keeps it all, until he says otherwise.
-        kept = Set(found.map(\.id))
+        // All of it stays until the person says otherwise: one quick click must not cost a download of a day.
+        (isKeeping, kept) = (!found.isEmpty, Set(found.map(\.id)))
         if found.isEmpty { step = .confirm }
     }
 

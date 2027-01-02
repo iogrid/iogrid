@@ -191,9 +191,8 @@ final class PartsTests: Trial {
         XCTAssertNil(removal.items)
         done { await removal.look() }
         XCTAssertEqual(removal.items?.map(\.id), ["iphone", "models", "settings"])
-        XCTAssertEqual(removal.goes.count, 3, "until he says otherwise")
-        removal.isKeeping = true
-        XCTAssertEqual(removal.stays.count, 3)
+        XCTAssertEqual(removal.stays.count, 3, "until the person says otherwise")
+        XCTAssertEqual(removal.goes.count, 0)
         removal.kept.remove("models")
         removal.goOn()
         XCTAssertEqual(removal.step, .confirm)
@@ -215,6 +214,7 @@ final class PartsTests: Trial {
     func testUninstallEverything() throws {
         let removal = Removal(helper: try begin(["whole": true, "there": ["iphone"]]), account: try person())
         done { await removal.look() }
+        removal.isKeeping = false
         removal.goOn()
         done { await removal.remove() }
         XCTAssertEqual(removed(), "remove --forget")
