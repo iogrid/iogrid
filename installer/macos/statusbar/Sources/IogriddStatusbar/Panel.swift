@@ -98,6 +98,10 @@ struct Panel: View {
                 .allowsHitTesting(false)
             HStack {
                 Text("ioGrid VPN").font(.system(size: 12, weight: .semibold)).foregroundStyle(look.soft)
+                if let version = vpn.status?.version, !version.isEmpty {
+                    Text(version).font(.system(size: 11)).foregroundStyle(look.soft)
+                }
+                if vpn.isNew { Text("Updated").font(.system(size: 11, weight: .semibold)).foregroundStyle(look.sun) }
                 Spacer()
                 Button(action: ways.more) {
                     Image(systemName: "ellipsis").font(.system(size: 13, weight: .semibold)).foregroundStyle(look.soft)

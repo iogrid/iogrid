@@ -3,12 +3,23 @@ package computer
 import (
 	"cmp"
 	"context"
+	"log"
 	"strings"
 	"time"
 )
 
 // What is different for the engine in a container whose network others use (docs/adr/0037-the-vpn-as-a-container.md): nobody
 // sits there. What is wanted stands in the command that has made the container, and without the tunnel nothing gets out.
+
+// contained has no updates: the first process there brings the next versions (vpn/keeper), and keeps them in the same folder.
+func contained(s system, server, folder, version, place string, out *log.Logger) (*Engine, error) {
+	e, err := newEngine(s, nil, server, folder, version, out)
+	if err != nil {
+		return nil, err
+	}
+	e.contain(place)
+	return e, nil
+}
 
 // contain goes on as it was before the restart, unless the command names another place than the last time.
 func (e *Engine) contain(place string) {
