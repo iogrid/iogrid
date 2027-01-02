@@ -79,21 +79,26 @@ func keyOf(text string) (ed25519.PublicKey, bool) {
 	return b, err == nil && len(b) == ed25519.PublicKeySize
 }
 
-// isFrom: macOS says that a package was signed by this team and accepted by Apple. It knows the chain only up to Apple, so
-// nobody else can bring these lines.
+// isFrom: macOS says that a package was signed by this team and accepted by Apple. Whoever makes a certificate chooses the
+// name in it, also one with ends of lines and with these very words, and pkgutil prints it as it is. But it always says its own
+// words too: so there is one line of each kind, and a second one means that somebody else speaks.
 func isFrom(team, said string) bool {
-	has := func(begin, end string) bool {
+	only := func(begin string) (its string) {
 		for line := range strings.Lines(said) {
-			if line = strings.TrimSpace(line); strings.HasPrefix(line, begin) && strings.HasSuffix(line, end) {
-				return true
+			if line = strings.TrimSpace(line); strings.HasPrefix(line, begin) {
+				if its != "" {
+					return ""
+				}
+				its = line
 			}
 		}
-		return false
+		return its
 	}
+	first := only("1.") // of the chain
 	return team != "" &&
-		has("Status: signed by a developer certificate issued by Apple", "") &&
-		has("Notarization: trusted by the Apple notary service", "") &&
-		has("1. Developer ID Installer: ", " ("+team+")")
+		strings.HasPrefix(only("Status:"), "Status: signed by a developer certificate issued by Apple") &&
+		strings.HasPrefix(only("Notarization:"), "Notarization: trusted by the Apple notary service") &&
+		strings.HasPrefix(first, "1. Developer ID Installer: ") && strings.HasSuffix(first, " ("+team+")")
 }
 
 // whyNot is what macOS says of a package, in its own words: a broken file, an unknown signature and a missing yes of Apple
