@@ -165,11 +165,15 @@ func (b *Backend) Refresh(ctx context.Context) error {
 	}
 	next := map[string]struct{}{}
 	var all []string
-	err = eachURL(resp.Body, func(url string) {
+	err = eachURL(resp.Body, func(url string) error {
+		if len(all) == filters.Most {
+			return filters.ErrTooMany
+		}
 		if u := normalizeURL(url); filters.IsURL(u) && !b.open.Has(u) {
 			next[u] = struct{}{}
 			all = append(all, u)
 		}
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("phishtank decode: %w", err)
@@ -190,11 +194,12 @@ func (b *Backend) Refresh(ctx context.Context) error {
 	return nil
 }
 
-// mostBytes is how long the unpacked feed can be, ten times what it has today.
-const mostBytes = 256 << 20
+// mostBytes is how long the unpacked feed can be, almost three times
+// what it had at the start of 2027.
+const mostBytes = 64 << 20
 
 // eachURL reads the feed, packed or not, row by row. A feed without its end is an error.
-func eachURL(from io.Reader, do func(url string)) error {
+func eachURL(from io.Reader, do func(url string) error) error {
 	in := bufio.NewReader(from)
 	if head, _ := in.Peek(2); len(head) == 2 && head[0] == 0x1f && head[1] == 0x8b {
 		packed, err := gzip.NewReader(in)
@@ -203,7 +208,7 @@ func eachURL(from io.Reader, do func(url string)) error {
 		}
 		in = bufio.NewReader(packed)
 	}
-	rows := json.NewDecoder(io.LimitReader(in, mostBytes))
+	rows := json.NewDecoder(filters.AtMost(in, mostBytes))
 	if begins, err := rows.Token(); err != nil {
 		return err
 	} else if begins != json.Delim('[') {
@@ -216,7 +221,9 @@ func eachURL(from io.Reader, do func(url string)) error {
 		if err := rows.Decode(&row); err != nil {
 			return err
 		}
-		do(row.URL)
+		if err := do(row.URL); err != nil {
+			return err
+		}
 	}
 	_, err := rows.Token()
 	return err

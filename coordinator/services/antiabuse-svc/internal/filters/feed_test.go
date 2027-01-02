@@ -70,21 +70,25 @@ func TestAListThatIsTooShortIsNone(t *testing.T) {
 		open                    func(url string, least int, open ...string) feed
 		before, row, mid, after string
 		least                   int
+		// fill is nothing in that list, and as many bytes of it as there can be.
+		fill      string
+		mostBytes int
 	}{
 		"phishtank": {func(url string, least int, open ...string) feed {
 			return phishtank.New(phishtank.Options{FeedURL: url, Least: least, Open: open})
-		}, "[", `{"url":"https://h%d.example/x"}`, ",", "]", 3_000},
+		}, "[", `{"url":"https://h%d.example/x"}`, ",", "]", 3_000, " ", 64 << 20},
 		"destroylist": {func(url string, least int, open ...string) feed {
 			return destroylist.New(destroylist.Options{FeedURL: url, Least: least, Open: open})
-		}, "# Destroylist | 2027-01-01 20:15 UTC\n", "h%d.example", "\n", "\n", 30_000},
+		}, "# Destroylist | 2027-01-01 20:15 UTC\n", "h%d.example", "\n", "\n", 30_000, "#\n", 8 << 20},
 	} {
 		var hosts atomic.Int64
+		fill := ""
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			rows := make([]string, hosts.Load())
 			for i := range rows {
 				rows[i] = fmt.Sprintf(c.row, i)
 			}
-			_, _ = fmt.Fprint(w, c.before+strings.Join(rows, c.mid)+c.after)
+			_, _ = fmt.Fprint(w, c.before+fill+strings.Join(rows, c.mid)+c.after)
 		}))
 		f := c.open(srv.URL, 0)
 		closed := func() bool {
@@ -108,6 +112,22 @@ func TestAListThatIsTooShortIsNone(t *testing.T) {
 		if f = c.open(srv.URL, 1); f.Refresh(t.Context()) != nil {
 			t.Errorf("%s: a test cannot ask for less", name)
 		}
+		// Nor one that is too long: of too many addresses, or of too many bytes.
+		hosts.Store(filters.Most)
+		if err := f.Refresh(t.Context()); err != nil || len(f.Hosts()) != filters.Most {
+			t.Errorf("%s: with the most that it can have it has %d: %v", name, len(f.Hosts()), err)
+		}
+		f = c.open(srv.URL, 1)
+		hosts.Store(filters.Most + 1)
+		if err := f.Refresh(t.Context()); !errors.Is(err, filters.ErrTooMany) || len(f.Hosts()) != 0 {
+			t.Errorf("%s: with one too many it has %d: %v", name, len(f.Hosts()), err)
+		}
+		hosts.Store(int64(c.least) - 1)
+		fill = strings.Repeat(c.fill, c.mostBytes/len(c.fill)+1)
+		if err := f.Refresh(t.Context()); err == nil || !strings.Contains(err.Error(), "longer than") || len(f.Hosts()) != 0 {
+			t.Errorf("%s: with too many bytes it has %d: %v", name, len(f.Hosts()), err)
+		}
+		fill = ""
 		// What the operator opens, and a list that is switched off.
 		f = c.open(srv.URL, 1, "h7.example")
 		if err := f.Refresh(t.Context()); err != nil || closed() || f.CheckURL(t.Context(), "https://h7.example/x").Match || len(f.Hosts()) != c.least-2 {

@@ -23,8 +23,8 @@ import (
 const (
 	name    = "destroylist"
 	address = "https://raw.githubusercontent.com/phishdestroy/destroylist/main/rootlist/formats/primary_active/domains.txt"
-	// most is ten times what it has today.
-	most = 32 << 20
+	// most is how many bytes it can have, almost three times as many as at the start of 2027.
+	most = 8 << 20
 	// least is a quarter of the hosts that it had at the start of 2027.
 	least = 30_000
 )
@@ -87,7 +87,7 @@ func (f *Feed) Refresh(ctx context.Context) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("it answers %d", resp.StatusCode)
 	}
-	names, written, err := read(io.LimitReader(resp.Body, most))
+	names, written, err := read(filters.AtMost(resp.Body, most))
 	if err != nil {
 		return err
 	}
@@ -120,6 +120,9 @@ func read(from io.Reader) ([]string, time.Time, error) {
 	var names []string
 	for lines.Scan() {
 		if line := strings.TrimSpace(lines.Text()); line != "" && !strings.HasPrefix(line, "#") {
+			if len(names) == filters.Most {
+				return nil, time.Time{}, filters.ErrTooMany
+			}
 			names = append(names, line)
 		}
 	}
