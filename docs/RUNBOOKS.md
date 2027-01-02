@@ -2127,6 +2127,17 @@ Each order is a new row in `program_orders` with who, when and why. **The newest
 
 Of several orders that reach a Mac the highest version that comes by itself counts (`self`, `must`, or an offer to which its owner has said yes), and only when there is none, the highest that is offered. The time of a `must` stands: a repaired version, given out with `self`, reaches the Macs that must have the one before, and they work again when they have it.
 
+**A Mac with the VPN alone is not in here:** it is in no account, and our server does not know its version. It looks every two to six hours, and takes the newest version once the list of that one is signed (`iogridd.json.sig`) and `iogrid-vpn.pkg` is in its release ([ADR 0035](adr/0035-the-vpn-takes-its-next-version-itself.md)). So those two are the order, for all of them, and [11.5](#115-before-the-small-package-goes-out) says what has to be seen before. To stop a version there, take the package out of its release; Linux and Windows go on. The website gives out the package in `provider-latest`, so put the one of the version before there too. Who has the version keeps it, so repair it under a higher number: the Macs that are awake have that one about six hours later.
+
+```bash
+gh release delete-asset provider-v0.1.24 iogrid-vpn.pkg --repo iogrid/iogrid
+before=$(mktemp -d)
+gh release download provider-v0.1.23 --repo iogrid/iogrid --pattern 'iogrid-vpn.pkg*' --dir "$before"
+gh release upload provider-latest "$before"/iogrid-vpn.pkg* --repo iogrid/iogrid --clobber
+```
+
+What happened on such a Mac says `/var/log/iogrid-vpn.log`. A Mac with the whole ioGrid and the VPN is in here: its VPN follows a quarter of an hour after the program.
+
 ### 11.1 To one Mac, to some, to all
 
 Say in `-what` what is new, in one or two sentences: the owner reads it as it stands.
@@ -2179,6 +2190,48 @@ On the Mac itself `iogridd status` says the same, and `/private/var/log/iogrid/i
 ### 11.4 Settings
 
 `PROGRAM_RELEASES` at `providers-svc` is the beginning of the address of our releases, only for a trial: without it `https://github.com/iogrid/iogrid/releases/download/provider-v`. The Macs load from `https://releases.iogrid.org/v<version>/iogrid.pkg`, and Linux and Windows what `iogridd.json` beside it names. That address is built into the program.
+
+### 11.5 Before the small package goes out
+
+`publish` of `iogrid-vpn.pkg` gives a version to every Mac with the VPN alone, within about six hours. Such a Mac takes the next one only if its program has the key with which our lists are signed: **a version with another key is the last one that it ever takes.** 0.1.24 is the first version that takes the next one by itself, so see all of this before its `publish`, and before that of each later version. The steps before are in [installer/README.md](../installer/README.md#release). The signing service must not send `mac-package-signed` for `iogrid-vpn` by itself: that is `publish` without a stop.
+
+1. **The package is made.** The run of `mac-release.yml` with the step `package` and the package `iogrid-vpn` is green: the program has our number at Apple and the key of the variable `UPDATE_KEY`. Without one of them it is red.
+2. **The list is signed, and with that key.** `iogridd.json.sig` is in the release of the tag. Take the program, the list and the signature from there, on a computer with OpenSSL 3 (that of macOS cannot do it):
+
+   ```bash
+   cd "$(mktemp -d)"
+   gh release download provider-v0.1.24 --repo iogrid/iogrid --pattern 'iogridd.json*' --pattern VPN-signed.tar.gz
+   tar -xzf VPN-signed.tar.gz
+   key=$(gh api repos/iogrid/iogrid/actions/variables/UPDATE_KEY --jq .value)
+   LC_ALL=C grep -aqF "$key" io.iogrid.vpn && echo "the program has this key"
+   { printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'; base64 -d <<<"$key"; } >key
+   base64 -d iogridd.json.sig >signature
+   openssl pkeyutl -verify -pubin -keyform DER -inkey key -rawin -in iogridd.json -sigfile signature
+   head -c 30 iogridd.json
+   ```
+
+   It has to say `the program has this key`, `Signature Verified Successfully`, and this version.
+3. **Apple has accepted the package, and it works.** Start the step `try` for `iogrid-vpn`. Open the package that is its result `mac-package` on a Mac of ours that has the version before, at its own screen, because the VPN can end a line over ssh:
+
+   ```bash
+   sudo installer -pkg iogrid-vpn.pkg -target / && iogrid-vpn version
+   iogrid-vpn on && curl -s https://1.1.1.1/cdn-cgi/trace | grep ^ip=; iogrid-vpn off
+   sleep 90; sudo grep -o '"look":"[^"]*"' "/Library/Application Support/iogrid-vpn/state.json"
+   sudo cat /var/log/iogrid-vpn.log
+   ```
+
+   It says this version, a website sees another address than the Mac's own, and `look` is a time within the next four hours. Without `look`, or with `this program was built without our keys` in the log, it will never take a version.
+4. **`publish`.** If one of the three was not right, do not: repair it under a higher number. A list that is signed stays as it is.
+5. **From the version after 0.1.24 on, a Mac of ours goes first.** It has the version before, and you sit at its screen. Right after `publish` let it look at once:
+
+   ```bash
+   sudo pkill -STOP -f 'io.iogrid.vpn serve'
+   sudo sed -i '' -E 's/"look":"[^"]*"/"look":"2027-01-01T00:00:00Z"/' "/Library/Application Support/iogrid-vpn/state.json"
+   sudo pkill -KILL -f 'io.iogrid.vpn serve'; sleep 3; iogrid-vpn on
+   sudo tail -f /var/log/iogrid-vpn.log
+   ```
+
+   About two minutes later the log says `0.1.24: 0.1.25 takes over`, and three minutes after that `0.1.25 has taken over from 0.1.24`. Anything else: stop the version, as above. The others take it over the next six hours.
 
 ---
 

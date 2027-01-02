@@ -55,4 +55,4 @@ every five seconds what it wants, so there is no `update-wanted`. What it did st
 **For a version to arrive** on a Mac its package has to be signed by us and accepted by Apple, and the program
 in it built with `IOGRID_APPLE_TEAM`; `installer/macos/signed.sh` makes no other. On Linux and Windows our signature has to lie
 beside the list of the version, as `iogridd.json.sig`, and the program that is there has to be built with
-`IOGRID_UPDATE_KEY`.
+`IOGRID_UPDATE_KEY`. A Mac that has only the VPN needs both ([ADR 0035](../../docs/adr/0035-the-vpn-takes-its-next-version-itself.md)).
