@@ -5,7 +5,7 @@ import { HasSession } from "@/components/enter-button";
 import { SiteProviders } from "@/components/site-providers";
 import { ThemeProvider } from "@/components/theme-provider";
 import { whoIsHere } from "@/lib/has-session";
-import { siteUrl } from "@/lib/hosts";
+import { countsVisits, siteUrl } from "@/lib/hosts";
 import { OWNERS_ARE_PAID, TEST_MONEY } from "@/content/products";
 import "./globals.css";
 
@@ -49,7 +49,7 @@ export const generateMetadata = (): Metadata => ({
     template: "%s — ioGrid",
   },
   description:
-    `One network of people’s own computers. By invitation: an iPhone or Android in your browser, and app builds. They run on the Macs of people who earn with them. ${TEST_MONEY} A product of Manassa.`,
+    `One network of people’s own computers. By invitation: an Android in your browser, an iPhone later, and app builds. They run on the Macs of people who earn with them. ${TEST_MONEY} A product of Manassa.`,
   applicationName: "ioGrid",
   publisher: "Manassa Technologies",
   icons: {
@@ -86,7 +86,7 @@ const structuredData = (site: string) => ({
       url: site,
       logo: { "@type": "ImageObject", url: `${site}/logo.png`, width: 512, height: 512 },
       description:
-        `By invitation, people open an iPhone or Android in the browser, and others earn with the Mac that it runs on. ${TEST_MONEY}`,
+        `By invitation, people open an Android in the browser, an iPhone later, and others earn with the Mac that it runs on. ${TEST_MONEY}`,
       sameAs: ["https://github.com/iogrid"],
       parentOrganization: {
         "@type": "Organization",
@@ -135,13 +135,14 @@ export default async function RootLayout({
     <html lang="en" className={fonts} suppressHydrationWarning>
       <body className="min-h-screen bg-background text-foreground antialiased">
         {/* Umami web analytics (Manassa): cookie-free, served first-party at
-            /_m (Traefik routes it to Umami; only iogrid.org has that route).
+            /_m (Traefik routes it to Umami; only iogrid.org has that route),
+            and only while that runs: IOGRID_COUNTS_VISITS.
             Query strings are not recorded, so no token in an account or
             onboarding URL reaches the store, and neither is what stands
             behind a #: an install link that has lost its /b leads to /install.
             A plain deferred tag: next/script's ScriptProps lose `src` under
             this workspace's type resolution and fail the typecheck. */}
-        {!nonce && siteUrl() === "https://iogrid.org" && (
+        {!nonce && countsVisits() && siteUrl() === "https://iogrid.org" && (
           <script
             defer
             src="/_m/script.js"

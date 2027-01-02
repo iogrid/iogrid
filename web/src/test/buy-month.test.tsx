@@ -392,6 +392,11 @@ describe("a month of the VPN on the website", () => {
     expect(await screen.findByTestId("elsewhere")).toHaveTextContent(
       "A month is paid from your balance already. Its code is in the browser that paid it. Open this page there, or enter the code here.",
     );
+    const [holds, gets] = ["I have a code already", "Get my code"].map((name) => screen.queryByRole("button", { name }));
+    if (left >= 60n) {
+      expect(gets!.nextElementSibling, "beside each other").toBe(holds);
+      expect(holds!.className, "and with the same weight").toBe(gets!.className);
+    } else expect(gets).toBeNull();
     await press("I have a code already");
     await heading("Which code do you have?");
   });

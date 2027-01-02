@@ -106,8 +106,17 @@ function isSet(name: string): boolean {
  * no page and no terms speak of it before.
  */
 export function homesArePlaces(): boolean {
-  const value = process.env.VPN_HOMES ?? "";
-  if (!["", "off", "on"].includes(value)) notUsed("VPN_HOMES", "on or off");
+  return isOn("VPN_HOMES");
+}
+
+/** Whether the service that counts visits runs behind /_m. Without it each page would ask for a file that nobody gives. */
+export function countsVisits(): boolean {
+  return isOn("IOGRID_COUNTS_VISITS");
+}
+
+function isOn(name: string): boolean {
+  const value = process.env[name] ?? "";
+  if (!["", "off", "on"].includes(value)) notUsed(name, "on or off");
   return value === "on";
 }
 
