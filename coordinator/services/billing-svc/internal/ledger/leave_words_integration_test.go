@@ -83,6 +83,9 @@ func TestEveryColumnWithWordsIsThoughtAbout(t *testing.T) {
 		"goes: closeAI deletes the calls of a hold 30 days after its end. Nothing is there of what was asked or answered": `
 			ai_call.build_id ai_call.call_id
 		`,
+		"goes: ForgetConnections deletes the row a month after the last count": `
+			vpn_use.connection vpn_use.workspace_id
+		`,
 		"stays: how this service is set up": `
 			ping_shop.address ping_shop.wallet solana_reader.mint solana_reader.rpc_fingerprint solana_reader.rpc_host
 		`,

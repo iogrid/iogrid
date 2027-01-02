@@ -7,7 +7,7 @@ import { dayOf, dollars, many, monthOf, whenOf } from "./words";
 /** So many lines of each kind the server gives at most. A kind that is full may have older ones. */
 export const FULL = 50;
 
-const kindOf = (l: BalanceLine) => (l.kind === "earned" || l.kind === "storage" ? l.kind : "usual");
+const kindOf = (l: BalanceLine) => (l.kind === "earned" || l.kind === "storage" || l.kind === "vpn_gb" ? l.kind : "usual");
 const utcDay = (iso: string) => iso.slice(0, 10);
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** "a", "a and b", "a, b and c". */
@@ -18,7 +18,7 @@ const together = (all: string[], and = " and ") => (all.length > 1 ? `${all.slic
  * Undefined: the list holds everything.
  */
 function gapBelow(lines: BalanceLine[]): number | undefined {
-  const oldest = ["usual", "storage", "earned"].flatMap((kind) => {
+  const oldest = ["usual", "storage", "vpn_gb", "earned"].flatMap((kind) => {
     const of = lines.filter((l) => kindOf(l) === kind);
     return of.length >= FULL ? [Math.min(...of.map((l) => l.id))] : [];
   });
@@ -73,6 +73,8 @@ export function title(l: BalanceLine, names: Pick<Names, "mac"> = {}): [string, 
       return ["A phone", `Kept for a day${l.gb ? `, ${l.gb} GB` : ""}.`];
     case "vpn":
       return ["The VPN", "A month without a limit."];
+    case "vpn_gb":
+      return ["The VPN", "What your devices used that day."];
     case "send":
       return ["Sent to a wallet", l.state === "on_its_way" ? `${wallet} On its way.` : wallet];
     case "send_back":
@@ -91,8 +93,8 @@ export function title(l: BalanceLine, names: Pick<Names, "mac"> = {}): [string, 
   }
 }
 
-/** What a Mac earned and what a phone kept is booked by the day, everything else by the minute. */
-export const whenLine = ({ kind, at }: Pick<BalanceLine, "kind" | "at">) => (kind === "earned" || kind === "storage" ? dayOf(at) : whenOf(at));
+/** What a Mac earned, what a phone kept and what the VPN used is booked by the day, everything else by the minute. */
+export const whenLine = ({ kind, at }: Pick<BalanceLine, "kind" | "at">) => (kind === "earned" || kind === "storage" || kind === "vpn_gb" ? dayOf(at) : whenOf(at));
 
 export interface Line extends LedgerLine {
   /** When it was, to put it into its month. */

@@ -147,15 +147,16 @@ func lockMonthsOf(ctx context.Context, tx pgx.Tx, customer uuid.UUID) error {
 	return err
 }
 
-// endOldest leaves a customer on a paid month his newest sessions.
-func endOldest(ctx context.Context, tx pgx.Tx, customer, newest uuid.UUID) error {
+// endOldest leaves a customer on a paid month his newest sessions. Of somebody who is signed in, each device has as many:
+// any number of them can be on.
+func endOldest(ctx context.Context, tx pgx.Tx, newest *Session) error {
 	_, err := tx.Exec(ctx, `
 		UPDATE vpn_sessions SET terminated_at = now(), exit_reason = $3, state = 'TERMINATING', last_activity_at = now()
-		 WHERE id IN (SELECT id FROM vpn_sessions WHERE customer_id = $1 AND terminated_at IS NULL
+		 WHERE id IN (SELECT id FROM vpn_sessions WHERE customer_id = $1 AND key_id IS NOT DISTINCT FROM $6 AND terminated_at IS NULL
 		               ORDER BY id = $2 DESC, created_at DESC OFFSET $4)
 		   AND EXISTS (SELECT 1 FROM vpn_months WHERE customer_id = $1 AND off_at IS NULL
 		                  AND (now() AT TIME ZONE 'UTC')::date BETWEEN ends_on - $5::int AND ends_on)`,
-		customer, newest, ExitReasonTooMany, MonthConnections, MonthDays)
+		newest.CustomerID, newest.ID, ExitReasonTooMany, MonthConnections, MonthDays, newest.KeyID)
 	return err
 }
 

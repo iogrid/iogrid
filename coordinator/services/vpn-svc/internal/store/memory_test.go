@@ -277,7 +277,7 @@ func TestMemoryStore_TerminateAllForCustomer(t *testing.T) {
 	_ = st.TerminateSession(ctx, sTerm, "earlier")
 	sOther := mkActive(other)
 
-	n, err := st.TerminateAllForCustomer(ctx, customer, "user_logout")
+	n, err := st.TerminateAllForCustomer(ctx, customer, "user_logout", true)
 	if err != nil {
 		t.Fatalf("TerminateAllForCustomer: %v", err)
 	}
@@ -299,7 +299,7 @@ func TestMemoryStore_TerminateAllForCustomer(t *testing.T) {
 		t.Errorf("other customer's session should NOT be terminated")
 	}
 	// Second call must be a no-op (returns 0 since nothing active).
-	n, err = st.TerminateAllForCustomer(ctx, customer, "user_logout")
+	n, err = st.TerminateAllForCustomer(ctx, customer, "user_logout", true)
 	if err != nil {
 		t.Fatalf("second call: %v", err)
 	}

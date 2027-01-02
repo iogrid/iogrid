@@ -71,6 +71,9 @@ func TestWhoCallsIsCounted(t *testing.T) {
 		"POST /v1/alarms":                                   "", // not in the table
 		"POST /v1/credit/vpn-months/claim":                  "", // vpn-svc
 		"POST /v1/credit/vpn-numbers/delete":                "", // vpn-svc
+		"GET /v1/credit/accounts/{workspaceID}/vpn":         "", // vpn-svc
+		"POST /v1/credit/vpn-use":                           "", // vpn-svc
+		"POST /v1/credit/vpn-start":                         workload.GatewayBFF,
 		"POST /v1/credit/vpn-months":                        workload.GatewayBFF,
 		"POST /v1/credit/vpn-months/paid":                   workload.GatewayBFF,
 		"POST /v1/credit/ping/events":                       workload.GatewayBFF,

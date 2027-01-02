@@ -64,22 +64,32 @@ func (s *BillingAPIKeyStore) Create(ctx context.Context, workspaceID, maker uuid
 }
 
 // listRaw returns the workspace's keys, revoked ones included, as billing-svc
-// has them. Pagination is best-effort: gateway-bff's existing handler doesn't
-// expose page params, so we request the newest 200 keys (billing-svc's
-// maximum) and let the UI live with the cap until a follow-up adds proper
-// pagination.
+// has them: page after page of 200, its maximum. Each one once, also when
+// somebody makes a key meanwhile and the pages move on by one.
 func (s *BillingAPIKeyStore) listRaw(ctx context.Context, workspaceID uuid.UUID) ([]*billingv1.ApiKey, error) {
-	resp, err := s.client.ListApiKeys(ctx, connect.NewRequest(&billingv1.ListApiKeysRequest{
-		WorkspaceId: &commonv1.UUID{Value: workspaceID.String()},
-		Page:        &commonv1.PageRequest{PageSize: 200},
-	}))
-	if err != nil {
-		return nil, fmt.Errorf("billing.ListApiKeys: %w", err)
+	var all []*billingv1.ApiKey
+	seen := map[string]bool{}
+	for token := ""; ; {
+		resp, err := s.client.ListApiKeys(ctx, connect.NewRequest(&billingv1.ListApiKeysRequest{
+			WorkspaceId: &commonv1.UUID{Value: workspaceID.String()},
+			Page:        &commonv1.PageRequest{PageSize: 200, PageToken: token},
+		}))
+		if err != nil {
+			return nil, fmt.Errorf("billing.ListApiKeys: %w", err)
+		}
+		for _, k := range resp.Msg.GetApiKeys() {
+			if id := k.GetId().GetValue(); !seen[id] {
+				seen[id] = true
+				all = append(all, k)
+			}
+		}
+		if token = resp.Msg.GetPage().GetNextPageToken(); token == "" {
+			return all, nil
+		}
 	}
-	return resp.Msg.GetApiKeys(), nil
 }
 
-// List proxies to billing-svc.ListApiKeys; see listRaw for its limit.
+// List proxies to billing-svc.ListApiKeys.
 func (s *BillingAPIKeyStore) List(ctx context.Context, workspaceID uuid.UUID) ([]APIKey, error) {
 	pbKeys, err := s.listRaw(ctx, workspaceID)
 	if err != nil {

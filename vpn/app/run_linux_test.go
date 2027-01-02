@@ -354,7 +354,8 @@ func TestMenuSaysWhatWentWrong(t *testing.T) {
 		t.Error(note)
 	}
 	until(t, "the reason in the menu", func() bool { all, _ := b.lines(t, sign); return all[1] == "(Nobody is there right now)" })
-	s.set(func(s *service) { s.refuses = computer.NotAllowed })
+	// Not before the click: a look of the program in between would take the line away.
+	s.set(func(s *service) { s.soon = computer.NotAllowed })
 	b.click(t, sign, numbers["Switch on"])
 	if note := next(t, b.notes); note != "ioGrid VPN | "+computer.NotAllowed.Error() {
 		t.Error(note)

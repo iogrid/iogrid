@@ -62,6 +62,37 @@ func TestTheWorkspaceOfAnOwner(t *testing.T) {
 	}
 }
 
+func TestTheMailboxOfAPerson(t *testing.T) {
+	person := uuid.New()
+	for _, c := range []struct {
+		name   string
+		status int
+		body   string
+		want   string
+		fails  bool
+	}{
+		{"there is one", 200, `{"mailbox": "ab12"}`, "ab12", false},
+		{"there is none", 200, `{"mailbox": ""}`, "", false},
+		{"an older version does not know the question", 404, `404 page not found`, "", true},
+		{"an answer without the word", 200, `{}`, "", true},
+		{"it is broken", 500, `{"mailbox": "ab12"}`, "", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			address, asked := says(t, c.status, c.body)
+			got, err := New(address, "", "a-word").Mailbox(context.Background(), person)
+			if got != c.want || (err != nil) != c.fails {
+				t.Errorf("%q, %v; want %q, an error: %v", got, err, c.want, c.fails)
+			}
+			if want := "/internal/v1/users/" + person.String() + "/mailbox"; asked.URL.Path != want {
+				t.Errorf("asked %s, want %s", asked.URL.Path, want)
+			}
+			if asked.Header.Get("Authorization") != "Bearer a-word" {
+				t.Error("asked without the service token")
+			}
+		})
+	}
+}
+
 func TestWhetherAMacEarns(t *testing.T) {
 	mac := uuid.New()
 	for _, c := range []struct {
@@ -99,6 +130,9 @@ func TestWhetherAMacEarns(t *testing.T) {
 func TestAServiceThatIsNotNamedIsAnError(t *testing.T) {
 	nobody := New("", "", "")
 	if _, err := nobody.FirstWorkspace(context.Background(), uuid.New()); err == nil {
+		t.Error("no address of identity-svc is no error")
+	}
+	if _, err := nobody.Mailbox(context.Background(), uuid.New()); err == nil {
 		t.Error("no address of identity-svc is no error")
 	}
 	if good, until, err := nobody.GoodMac(context.Background(), uuid.New()); err == nil || good || !until.IsZero() {

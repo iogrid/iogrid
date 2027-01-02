@@ -71,7 +71,7 @@ func bootStopWorld(t *testing.T) stopWorld {
 	st, r := store.NewMemory(), chi.NewRouter()
 	st.(*store.Memory).SeedProvider(uuid.New(), "us-east-1", "healthy")
 	if err := MountGuarded(r, st, slog.New(slog.DiscardHandler), v, nil,
-		Access{ServiceToken: svcToken, Customers: v, Months: s.paid, UsedUp: v.UsedUp, NetworkStops: s.table}); err != nil {
+		Access{ServiceToken: svcToken, Customers: v, IsExit: anyExit, Months: s.paid, UsedUp: v.UsedUp, NetworkStops: s.table}); err != nil {
 		t.Fatal(err)
 	}
 	s.r = r

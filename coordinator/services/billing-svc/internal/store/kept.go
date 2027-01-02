@@ -36,6 +36,7 @@ var Kept = []kept.Table{
 	{Name: "subscription", What: "Your subscriptions", Whose: ofWorkspace},
 	{Name: "invoice", What: "Your invoices", Whose: ofWorkspace, Newest: "period_start"},
 	{Name: "usage_event", What: "What you have used", Whose: ofWorkspace, Without: "provider_id", Newest: "recorded_at"},
+	{Name: "vpn_use", What: "How much your connections of the VPN have used in the last month", Whose: ofWorkspace, Newest: "day"},
 	{Name: "usage_aggregate_daily", What: "What you have used, by day", Whose: ofWorkspace, Without: "provider_id", Newest: "day"},
 
 	{Name: "earning", What: "What your computers have earned", Whose: ofOwner, Without: "workspace_id ordered_by", Newest: "closed_at"},

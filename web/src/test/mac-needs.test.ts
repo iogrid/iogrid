@@ -29,8 +29,8 @@ it("the installer names the same needs and the same share as the website", () =>
     onlyPhones(8).replace("has 8", "has $memory"),
     `"$major" -lt ${macos} `,
     `it takes ${memoryInUse} GB of memory`,
-    `takes ${withXcode.taken} GB of the disk for good, ${withXcode.free} GB have to be free`,
-    `up to ${withoutXcode.taken} GB of the disk for good, ${withoutXcode.free} GB have to be free`,
+    `takes ${withXcode.taken} GB of the disk for good. ${withXcode.free} GB have to be free`,
+    `up to ${withoutXcode.taken} GB of the disk for good. ${withoutXcode.free} GB have to be free`,
     `You get ${OWNER_SHARE.replace("%", " %")} of what a customer pays`,
     READY_FOR_NETWORK,
   ]) {

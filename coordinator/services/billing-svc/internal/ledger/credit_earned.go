@@ -35,6 +35,9 @@ func toWallet(owner string) string {
 type Outside interface {
 	// FirstWorkspace is the oldest workspace that a person owns, uuid.Nil when he owns none.
 	FirstWorkspace(ctx context.Context, owner uuid.UUID) (uuid.UUID, error)
+	// Mailbox is a fingerprint of the mailbox that a person signs in with, the same for all spellings of the address,
+	// and empty for somebody who has none.
+	Mailbox(ctx context.Context, person uuid.UUID) (string, error)
 	// GoodMac says how much of what a Mac has earned is good. All of it for a Mac that ioGrid trusts with builds.
 	// Nothing, the zero time, for one that it has stopped or does not trust. For one that was set up again since,
 	// what it had begun until then: the program that earned it was in order.

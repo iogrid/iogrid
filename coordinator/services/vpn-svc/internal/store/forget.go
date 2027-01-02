@@ -20,13 +20,14 @@ func IsNumber(customer uuid.UUID) bool { return customer.Version() == 5 }
 
 // ofNobody empties what else than the customer and the time says whose a connection was.
 const ofNobody = `customer_wg_public_key = NULL, client_public_key = NULL, inner_ip = NULL, payment_authorization = NULL,
-	mlkem768_key = NULL, mlkem768_answer = NULL, exit_reason = NULL`
+	mlkem768_key = NULL, mlkem768_answer = NULL, exit_reason = NULL, key_id = NULL, charged_bytes = 0`
 
-// Forget takes out of the connections that ended long ago whose they were: the number of the customer, the keys, the
-// address in the tunnel, why it ended, and the time. vpn_months and vpn_stops say when somebody was taken off a month or
-// stopped, so the reason would lead from there to the connections of that day. The next connection of a phone ends the
-// one before it, so with the times of the two somebody could go from a row without a name to the one that has it. Which
-// computer it was, on which day and how much stays, and vpn_traffic_hours says for each hour what a computer has passed on.
+// Forget takes out of the connections that ended long ago whose they were: the number of the customer, the keys, which
+// device, the address in the tunnel, why it ended, and the time. vpn_months and vpn_stops say when somebody was taken
+// off a month or stopped, so the reason would lead from there to the connections of that day. The next connection of a
+// phone ends the one before it, so with the times of the two somebody could go from a row without a name to the one that
+// has it. Which computer it was, on which day and how much stays, and vpn_traffic_hours says for each hour what a
+// computer has passed on.
 //
 // A connection ended when it was said, or when it expired, or with the last word of the phone that its computer has
 // measured, if that was later: nothing ends a tunnel when it expires.

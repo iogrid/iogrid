@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -17,7 +18,7 @@ import (
 
 // Traffic is what the computers measure, and what the operator reads of it.
 type Traffic interface {
-	Add(ctx context.Context, provider, run uuid.UUID, all []store.Measured) (int, error)
+	Add(ctx context.Context, provider, run uuid.UUID, all []store.Measured) (store.Added, error)
 	Machines(ctx context.Context) ([]store.Machine, error)
 	Connections(ctx context.Context, w store.Which) ([]store.Connection, error)
 	Customers(ctx context.Context, limit int) ([]store.Customer, error)
@@ -196,7 +197,7 @@ func report(w http.ResponseWriter, r *http.Request, t Traffic) {
 		}
 		all = append(all, m)
 	}
-	kept, err := t.Add(r.Context(), provider, body.Run, all)
+	added, err := t.Add(r.Context(), provider, body.Run, all)
 	if errors.Is(err, store.ErrReporting) {
 		respondError(w, http.StatusTooManyRequests, "another report of this computer is being added")
 		return
@@ -205,7 +206,12 @@ func report(w http.ResponseWriter, r *http.Request, t Traffic) {
 		respondFault(w, r, err)
 		return
 	}
-	say(w, map[string]any{"taken": kept})
+	TrafficAboveALine.Add(float64(added.Above))
+	if added.NewAbove > 0 {
+		slog.WarnContext(r.Context(), "a computer has counted more than a line carries, and what is above is not taken",
+			slog.String("provider_id", provider.String()), slog.Int("connections", added.NewAbove), slog.Int64("bytes", added.Above))
+	}
+	say(w, map[string]any{"taken": added.Kept})
 }
 
 func say(w http.ResponseWriter, body any) {

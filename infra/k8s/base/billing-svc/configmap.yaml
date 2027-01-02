@@ -45,6 +45,9 @@ data:
   IOGRID_VPN_MONTH_SOLD: "true"
   IOGRID_CREDIT_GRANT_MAX: "1000"
   IOGRID_CREDIT_GRANTS_PER_DAY: "10000"
+  # GRID that new people get in 24 hours to try the VPN, 2 each and once for a mailbox. Who comes
+  # after that gets it the next day.
+  IOGRID_CREDIT_VPN_STARTS_PER_DAY: "2000"
   IOGRID_CREDIT_BOOKED_PER_DAY: "10000"
   # FILL IN per installation: the mint of our token and our wallet, both addresses on the
   # chain. Money that an operator writes down is then checked there. Empty: it is not, and

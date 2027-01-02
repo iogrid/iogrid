@@ -27,6 +27,7 @@ trap clean EXIT
 fail() {
     echo "FAIL: $*" >&2
     cat "$said"
+    cat "$work/api.log" 2>/dev/null || true
     systemctl status --no-pager iogridd iogrid-programs || true
     journalctl --no-pager -n 30 -u iogridd -u iogrid-programs || true
     exit 1
@@ -125,7 +126,7 @@ vpn_runs=$(process)
 
 waits "without an answer of our service nothing is open"
 today ''
-(cd "$work" && exec openssl s_server -quiet -accept 443 -key api.key -cert api.pem -WWW) >/dev/null 2>&1 &
+(cd "$work" && exec openssl s_server -quiet -accept 443 -key api.key -cert api.pem -WWW) >"$work/api.log" 2>&1 &
 api=$!
 curl -fsS --retry 20 --retry-delay 1 --retry-connrefused --cacert "$trust" https://api.iogrid.org/api/v1/earn/open >"$said" || fail "no service"
 grep -qxF '{"open":[]}' "$said" || fail "no service"

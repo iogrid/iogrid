@@ -77,7 +77,7 @@ func (m *Memory) createSession(session *Session) error {
 	}
 	var open []*Session
 	for _, s := range m.sessions {
-		if s.CustomerID == session.CustomerID && s.TerminatedAt == nil && s != session {
+		if s.CustomerID == session.CustomerID && s.KeyID == session.KeyID && s.TerminatedAt == nil && s != session {
 			open = append(open, s)
 		}
 	}
@@ -263,6 +263,18 @@ func (m *Memory) GetProvidersInRegion(ctx context.Context, region string) ([]*Pr
 		}
 	}
 	return result, nil
+}
+
+// HealthyProviders implements Store.
+func (m *Memory) HealthyProviders(context.Context) (ids []uuid.UUID, err error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for id, p := range m.providers {
+		if selectable(p, time.Now()) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 // selectable mirrors the WHERE clause of the Postgres selection queries:
@@ -572,13 +584,13 @@ func (m *Memory) BindCustomerWgKey(ctx context.Context, sessionID uuid.UUID, cus
 }
 
 // TerminateAllForCustomer implements Store.
-func (m *Memory) TerminateAllForCustomer(ctx context.Context, customerID uuid.UUID, exitReason string) (int, error) {
+func (m *Memory) TerminateAllForCustomer(ctx context.Context, customerID uuid.UUID, exitReason string, andDevices bool) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()
 	n := 0
 	for _, s := range m.sessions {
-		if s.CustomerID == customerID && s.TerminatedAt == nil {
+		if s.CustomerID == customerID && s.TerminatedAt == nil && (andDevices || !s.KeyID.Valid) {
 			t := now
 			s.TerminatedAt = &t
 			s.ExitReason = exitReason
@@ -726,7 +738,7 @@ func (m *Memory) SumCustomerBytesThisMonth(ctx context.Context, customerID uuid.
 	}
 	var total uint64
 	for _, s := range m.sessions {
-		if s.CustomerID == customerID && !s.CreatedAt.Before(monthStart) {
+		if s.CustomerID == customerID && !s.KeyID.Valid && !s.CreatedAt.Before(monthStart) {
 			total += s.BytesIn + s.BytesOut
 		}
 	}
