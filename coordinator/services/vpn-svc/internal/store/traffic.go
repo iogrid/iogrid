@@ -111,10 +111,10 @@ func (t *Traffic) Add(ctx context.Context, provider, run uuid.UUID, all []Measur
 					handshake_at = GREATEST(v.handshake_at, EXCLUDED.handshake_at),
 					last_at = now()
 			), hour AS (
-				INSERT INTO vpn_traffic_hours AS h (hour, provider_id, bytes_in, bytes_out)
-				SELECT date_trunc($7, now()), $1, COALESCE(sum(take_in), 0), COALESCE(sum(take_out), 0) FROM fits
+				INSERT INTO vpn_traffic_hours AS h (hour, provider_id, bytes_in, bytes_out, last_at)
+				SELECT date_trunc($7, now()), $1, COALESCE(sum(take_in), 0), COALESCE(sum(take_out), 0), now() FROM fits
 				ON CONFLICT (hour, provider_id) DO UPDATE SET
-					bytes_in = h.bytes_in + EXCLUDED.bytes_in, bytes_out = h.bytes_out + EXCLUDED.bytes_out
+					bytes_in = h.bytes_in + EXCLUDED.bytes_in, bytes_out = h.bytes_out + EXCLUDED.bytes_out, last_at = now()
 			)
 			SELECT count(*), COALESCE(sum(new_in + new_out - take_in - take_out), 0)::bigint,
 			       count(*) FILTER (WHERE new_in + new_out > take_in + take_out AND NOT EXISTS (

@@ -153,6 +153,14 @@ func main() {
 		access.Kept = store.Kept(pool)
 		go store.MixMonthsEveryDay(ctx, counts, logger)
 		go store.ForgetEveryHour(ctx, counts, logger)
+		go goal.Every(ctx, time.Minute, logger, "nobody sees how many addresses the exits have left", func(ctx context.Context) error {
+			left, err := traffic.AddressesLeft(ctx)
+			if err != nil {
+				return err
+			}
+			server.NoteAddressesLeft(left)
+			return nil
+		})
 		if billingURL != "" {
 			raise := goal.Billing(billingURL, serviceToken)
 			go traffic.Goal().Watch(ctx, logger, raise)

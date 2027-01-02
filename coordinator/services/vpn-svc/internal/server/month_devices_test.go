@@ -117,6 +117,26 @@ func TestMonthDevices_HowManyInAll(t *testing.T) {
 	m.ask(t, pathMonths, map[string]any{"api_key": aDevice(3), "secret": aSecret, "back": true}, http.StatusOK)
 }
 
+// Two apps of before January 2027 open the same month at the same moment: the claim of the first one is made, and the month is
+// written down a moment later. The second one gets its place, and does not hear that somebody else has used it.
+func TestMonthDevices_AnotherOneIsAMomentFaster(t *testing.T) {
+	m := bootMonths(t)
+	m.pay(aSecret)
+	other := uuid.New()
+	if err := m.paid.Claim(t.Context(), fingerprint("open", aSecret), fingerprint("whose", other.String(), aSecret)); err != nil {
+		t.Fatal(err)
+	}
+	old := map[string]any{"api_key": aDevice(1), "secret": aSecret}
+	// One that is never written down stays that of somebody else.
+	if resp, body := postJSON(t, m.url+pathMonths, old); resp.StatusCode != http.StatusConflict {
+		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+	time.AfterFunc(200*time.Millisecond, func() { _ = m.st.AddMonth(context.Background(), other, opened(aSecret), "", "") })
+	if resp, body := postJSON(t, m.url+pathMonths, old); resp.StatusCode != http.StatusOK {
+		t.Errorf("%d %s", resp.StatusCode, body)
+	}
+}
+
 func TestMonthDevices_TwentyAtOnce(t *testing.T) {
 	m := bootMonths(t)
 	m.pay(aSecret)
