@@ -94,8 +94,10 @@ Check 'the person ends it' ($r.code -eq 0 -and (Gone)); Show $r.lines
 $r = RunAs $system $app 'sign-all'
 Check 'the system begins it' ($r.code -eq 0); Show $r.lines
 Start-Sleep 5
-$a = Apps
-Check 'once, as the person at the screen' ($a.Count -eq 1 -and $a[0].SessionId -ne 0 -and (Get-CimInstance Win32_Process -Filter "Name='iogrid-vpn-app.exe'" | Invoke-CimMethod -MethodName GetOwner).User -eq 'person')
+# Whoever runs this may be signed in too, and has left the screen (SignIn). Then theirs begins as well.
+$all, $have = @(Everybody), @(WithSwitch)
+Say "LOOK signed in: $($all -join ', '); with the switch: $($have -join ', ')"
+Check 'once for each who is signed in, as that person' (@($have -like 'person *').Count -eq 1 -and @($have -like '* 0').Count -eq 0 -and ($have -join ', ') -eq ($all -join ', '))
 $r = RunAs $system $app 'end-all'
 Check 'the system ends it' ($r.code -eq 0 -and (Gone)); Show $r.lines
 Check 'the VPN has stayed on' ((State) -eq 'on')

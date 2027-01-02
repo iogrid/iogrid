@@ -190,6 +190,8 @@ function Paste($line) {
 }
 function Button($name) { Press (Within 10 { Seen_ | Where-Object { $_.Current.Name -eq $name -and $_.Current.IsEnabled } | Select-Object -First 1 }) }
 function Open_($more = '') { Start-Process msiexec.exe "/i `"$Package`" $more" }
+# The bar and the desktop of this person. Somebody else who is signed in has their own.
+function Bar_ { @(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId }) }
 function App_ { @(Get-Process iogrid-vpn-app -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq [Diagnostics.Process]::GetCurrentProcess().SessionId }) }
 
 New-Item -ItemType Directory -Force $pictures | Out-Null
@@ -266,7 +268,7 @@ switch ($Stage) {
             if ($h) { PictureOf 'sign-hidden' $h }
             Press $arrow | Out-Null
             $known | ForEach-Object { Set-ItemProperty $_.PSPath -Name IsPromoted -Value 1 -Type DWord }
-            if (-not (Within 10 { Sign_ })) { Stop-Process -Name explorer; Start-Sleep 5 }
+            if (-not (Within 10 { Sign_ })) { Bar_ | Stop-Process -Force; Start-Sleep 5 }
         }
         $sign = Within 60 { Sign_ }
         Check 'the sign is in the bar' ([bool]$sign)
@@ -333,14 +335,17 @@ switch ($Stage) {
         $browser | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
         Start-Sleep 2
         Check 'its browser ends by itself: the window comes back' ([bool](Within 40 { (Title) -like 'You are in *' }))
-        Stop-Process -Name explorer
+        $bars = @((Bar_).Id)
+        Bar_ | Stop-Process -Force
         Start-Sleep 4
-        Check 'the bar starts anew: the sign is there again' (Says 'on' 60)
+        Check 'the bar starts anew' ([bool](Within 60 { Bar_ | Where-Object { $bars -notcontains $_.Id } }))
+        Check 'the sign is there again' (Says 'on' 60)
         # A small screen takes no other scale while somebody is there. Then the next sign-in has it.
+        $was = [Hand]::Inside((Panel_)); $from = [Hand]::GetDpiForWindow((Panel_))
         $rc = [Hand]::Scale(2); Start-Sleep 4
         $b = [Hand]::Inside((Panel_)); $z = [Hand]::GetDpiForWindow((Panel_)) / 96
         if ($z -eq 1) { Say "LOOK this screen stays at 100 %: $rc" }
-        else { Check "the open window grows with the screen: $($b.Right) x $($b.Bottom) at $z" ($b.Right -eq 320 * $z); PictureOf 'panel-dark-grown' (Panel_) }
+        else { Check "the open window grows with the screen: from $($was.Right) x $($was.Bottom) to $($b.Right) x $($b.Bottom) at $z" ($b.Right -eq 320 * $z -and $b.Bottom -eq [Math]::Floor($was.Bottom * $z * 96 / $from)); PictureOf 'panel-dark-grown' (Panel_) }
         Set-ItemProperty 'HKCU:\Control Panel\Desktop' -Name LogPixels -Value 144 -Type DWord
         Set-ItemProperty 'HKCU:\Control Panel\Desktop' -Name Win8DpiScaling -Value 1 -Type DWord
     }

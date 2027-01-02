@@ -66,13 +66,22 @@ function Unwatch {
 function ToInternet($lines) {
     @($lines | Where-Object { ($_ -match '> (\d+\.\d+\.\d+\.\d+)[.:]' -and $Matches[1] -notmatch $own4 -and $services -notcontains $Matches[1]) -or $_ -match '^IPv6.*> [23][0-9a-f]{3}:' })
 }
+# Windows asks everybody in the local network what an address is called, when no name server knows it. In a network that the
+# person calls private this goes out also while the VPN is on, as the question for the printer does. An address of this very
+# network, or of its name server, tells nobody there anything. Every other one tells them whom this computer has to do with.
+function AboutThisNetwork($line) {
+    if ($line -notmatch '> (224\.0\.0\.251|ff02::fb)\.5353: \d+ PTR \(Q[MU]\)\? (\d+)\.(\d+)\.(\d+)\.(\d+)\.in-addr\.arpa\. \(\d+\)$') { return $false }
+    $of = $Matches[5], $Matches[4], $Matches[3], $Matches[2] -join '.'
+    $of -match $own4 -or @($asked, $router, $mine) -contains $of
+}
 $names = @(@('-p', '53'), @('-p', '853'), @('-p', '5353'), @('-p', '5355'), @('-p', '137'))
 $begins = $names + @(, @('-t', 'TCP', 'SYN')) + @(, @('-t', 'UDP', '-p', '443'))
 function Ask($name) { Resolve-DnsName -Name $name -Type A -DnsOnly:$false -ErrorAction SilentlyContinue | Out-Null }
 function NewName { 'seen' + [guid]::NewGuid().ToString('N').Substring(0, 10) + '.example.org' }
 
 # One line for each request, as fast as they come: whose address a website sees. The second kind is a program that has had
-# its connection open all the time.
+# its connection open all the time. It says why a request got no answer, and goes on after its end for 8 seconds at most, until
+# an answer is the one that is there to be in the end: one request that is lost says nothing about where the next one goes.
 $looker = {
     param($file, $own, $there)
     $began = Get-Date
@@ -85,16 +94,21 @@ $looker = {
     }
 }
 $keeper = {
-    param($file, $own)
+    param($file, $own, $last)
     [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
     Add-Type -AssemblyName System.Net.Http
     $c = New-Object Net.Http.HttpClient; $c.Timeout = [TimeSpan]::FromSeconds(3)
-    $began = Get-Date
-    while (-not (Test-Path "$file.stop")) {
-        $a = ''
-        try { foreach ($l in $c.GetStringAsync('https://1.1.1.1/cdn-cgi/trace').Result.Split("`n")) { if ($l -match '^ip=(.+)') { $a = $Matches[1] } } } catch { }
+    $began = Get-Date; $end = $null
+    while ($true) {
+        $a = ''; $why = ''; $asks = Get-Date
+        try { foreach ($l in $c.GetStringAsync('https://1.1.1.1/cdn-cgi/trace').GetAwaiter().GetResult().Split("`n")) { if ($l -match '^ip=(.+)') { $a = $Matches[1] } } }
+        catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; $why = ' after {0:N1} s: {1}' -f ((Get-Date) - $asks).TotalSeconds, $e.Message }
         $a = $(if ($a -eq $own) { 'own' } elseif ($a -eq '') { 'none' } else { 'another' })
-        Add-Content $file ('{0:N1} {1}' -f ((Get-Date) - $began).TotalSeconds, $a)
+        Add-Content $file ('{0:N1} {1}{2}' -f ((Get-Date) - $began).TotalSeconds, $a, $why)
+        if (Test-Path "$file.stop") {
+            if (-not $end) { $end = (Get-Date).AddSeconds(8) }
+            if ($a -eq $last -or (Get-Date) -gt $end) { break }
+        }
         Start-Sleep -Milliseconds 300
     }
 }
@@ -105,12 +119,13 @@ function Begin($how, $name, $more) {
     for ($i = 0; $i -lt 60 -and -not (Test-Path $f); $i++) { Start-Sleep -Milliseconds 250 }
     [pscustomobject]@{ file = $f; job = $job }
 }
-function Finish($l) { New-Item "$($l.file).stop" -Force | Out-Null; Wait-Job $l.job -Timeout 15 | Out-Null; Remove-Job $l.job -Force; @(Get-Content $l.file) }
+function Finish($l) { New-Item "$($l.file).stop" -Force | Out-Null; Wait-Job $l.job -Timeout 25 | Out-Null; Remove-Job $l.job -Force; @(Get-Content $l.file) }
 function Looked($lines) {
     $was = ''; $all = @()
-    foreach ($l in $lines) { $at, $a = $l.Split(' '); if ($a -ne $was) { $all += "$a from $at s"; $was = $a } }
+    foreach ($l in $lines) { $at, $a = $l.Split(' ')[0, 1]; if ($a -ne $was) { $all += "$a from $at s"; $was = $a } }
     $all -join ', '
 }
+function Unanswered($lines) { $n = @($lines | Where-Object { $_ -match '^\S+ none' }); Say "LOOK its requests without an answer: $($n.Count)"; Show $n 8 }
 function OwnTest($what, $name, $not = '^none$', $file = 'computer.test.exe') {
     $out = & (Join-Path $here $file) '-test.run' $name '-test.skip' $not '-test.v' '-test.timeout' '400s' 2>&1
     $good = $LASTEXITCODE -eq 0
@@ -262,7 +277,7 @@ $r = Typed $email, '123456'; $rc = $LASTEXITCODE; Show $r
 Check 'signed in, with the key of a test account' ($rc -eq 0 -and (Status).signed_in)
 
 Part 'on'
-$k = Begin $keeper 'kept.txt' @($own)
+$k = Begin $keeper 'kept.txt' @($own, 'another')
 Start-Sleep 2
 $began = Get-Date
 if ($First) { Show (& $vpn on $First 2>&1) } else { Show (& $vpn on 2>&1) }
@@ -292,7 +307,9 @@ Check 'the same file under another account has no way past the tunnel' ((Trace $
 Start-Sleep 2
 $kept = Finish $k
 Say "a program with a connection from before saw: $(Looked $kept)"
-Check 'and its connection does not go on past the tunnel' ("$($kept[0])" -match 'own' -and "$($kept[-1])" -match 'another')
+Check 'it was there before' ("$($kept[0])" -match ' own$')
+Check 'and its connection does not go on past the tunnel: never again at the own address, and in the end at the other one' ((@($kept | ForEach-Object { $_.Split(' ')[1] }) -join ' ') -match '^(own )+((none|another) )*another$')
+Unanswered $kept
 Show (Compare-Object $before @(Network) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
 Say "LOOK what Windows says about the networks: $((Get-NetConnectionProfile | ForEach-Object { "$($_.InterfaceAlias) '$($_.Name)' $($_.IPv4Connectivity) $($_.NetworkCategory)" }) -join ', ')"
 
@@ -304,6 +321,8 @@ Start-Sleep 3
 Watch $begins
 1..3 | ForEach-Object { Ask (NewName) }
 Ask 'seen-alone'
+# A program looks up what an address of the internet is called: one that has a name, and one that has none.
+foreach ($of in '8.8.8.8', '203.0.113.77') { try { [Net.Dns]::GetHostEntry($of) | Out-Null } catch { } }
 Show (& curl.exe -s -m 8 -o NUL -w 'a page by its name: %{http_code}, its name after %{time_namelookup} s' https://example.com/)
 $began = Get-Date; & curl.exe -6 -s -m 8 -o NUL 'https://[2606:4700:4700::1111]/'; $rc = $LASTEXITCODE
 Say "over IPv6: exit $rc after $(Since $began)"
@@ -316,6 +335,7 @@ $alone = @($past | Where-Object { $_ -match 'seen-alone(\.local)?\.? ' })
 $past = @($past | Where-Object { $alone -notcontains $_ })
 Check 'no name is asked past the tunnel' ($past.Count -eq 0); Show $past 8
 Say "LOOK a word without a dot is asked in the local network, as the printer has one: $($alone.Count) times"; Show $alone 2
+Say "LOOK the name of an address of the internet is asked in the local network: $(@($out -match ' 8\.8\.8\.8\.in-addr').Count) times where it has one, $(@($out -match ' 77\.113\.0\.203\.in-addr').Count) times where it has none"
 $past = @(ToInternet $out)
 Check 'no connection begins beside the tunnel' ($past.Count -eq 0); Show $past 8
 $out = @($out | Where-Object { $alone -notcontains $_ })
@@ -331,7 +351,10 @@ Watch ($names + @(, @('-i', '1.0.0.1')) + @(, @('-i', '1.1.1.1')))
 & ping.exe -n 1 -w 1000 1.0.0.1 | Out-Null
 Check 'the name server of the network: refused' (-not (Resolve-DnsName -Name example.com -Server $asked -DnsOnly -ErrorAction SilentlyContinue))
 $past = Unwatch
-Check 'nothing has gone out at the card' ($past.Count -eq 0); Show $past 8
+$known = @($past | Where-Object { AboutThisNetwork $_ })
+$past = @($past | Where-Object { $known -notcontains $_ })
+Check 'nothing has gone out at the card, but a question to this network about itself' ($past.Count -eq 0); Show $past 8
+if ($known.Count) { Say "LOOK it was asked $($known.Count) times what an address of this network, or its name server, is called"; Show $known 2 }
 Check 'it is still on' ((State) -eq 'on')
 Remove-NetRoute -DestinationPrefix 1.0.0.1/32 -Confirm:$false
 # The name server that the network gives can speak https, and Windows takes that by itself.
@@ -434,11 +457,12 @@ AsBefore
 
 Part 'off, with a program that has its connection open all the time'
 Show (& $vpn on $First 2>&1); Check 'on once more' ($LASTEXITCODE -eq 0)
-$k = Begin $keeper 'kept2.txt' @($own); Start-Sleep 3
+$k = Begin $keeper 'kept2.txt' @($own, 'own'); Start-Sleep 3
 $began = Get-Date; Show (& $vpn off 2>&1); Say "after $(Since $began)"
 Start-Sleep 5; $saw = Finish $k
 Say "the program saw: $(Looked $saw)"
-Check 'it was there, and is back at the own address' ("$($saw[0])" -match 'another' -and "$($saw[-1])" -match 'own')
+Check 'it was there, and is back at the own address' ("$($saw[0])" -match ' another$' -and "$($saw[-1])" -match ' own$')
+Unanswered $saw
 Check 'the own address' ((Seen).ip -eq $own)
 AsBefore
 

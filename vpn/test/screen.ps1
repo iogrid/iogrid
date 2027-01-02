@@ -49,6 +49,9 @@ function Stage($name, $seconds = 400, $package = '') {
     }
 }
 function Apps { @(Get-Process iogrid-vpn-app -ErrorAction SilentlyContinue) }
+# Everybody who is signed in to Windows, also whoever has left the screen, and everybody who has the switch: "name session".
+function Everybody { @(& query.exe user 2>$null | ForEach-Object { if ($_ -match '^[ >](\S+)\s.*?\s(\d+)\s+(Active|Disc)\b') { "$($Matches[1]) $($Matches[2])" } } | Sort-Object) }
+function WithSwitch { @(Get-CimInstance Win32_Process -Filter "Name='iogrid-vpn-app.exe'" | ForEach-Object { "$((Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User) $($_.SessionId)" } | Sort-Object) }
 function Gone { for ($i = 0; $i -lt 40 -and (Apps).Count; $i++) { Start-Sleep -Milliseconds 500 }; -not (Apps).Count }
 
 # 'person', who sits at the screen, and 'visitor'. Gives their password.
