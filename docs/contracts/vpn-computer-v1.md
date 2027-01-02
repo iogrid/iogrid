@@ -46,7 +46,7 @@ Only an administrator can make a pipe with such a name, so what answers there is
 ## The status
 
 ```json
-{"state":"on","place":"gb-london","since":"2027-01-01T12:00:00Z","reason":"","used_bytes":1310000000,"free_bytes":2147483648,"paid_until":"","devices":0,"month_reason":"","version":"0.1.0","closed":false,"signed_in":false,"device":"","available":"","price_per_gb":""}
+{"state":"on","place":"gb-london","since":"2027-01-01T12:00:00Z","reason":"","used_bytes":1310000000,"free_bytes":2147483648,"paid_until":"","devices":0,"month_reason":"","version":"0.1.0","closed":false,"signed_in":false,"device":"","available":"","price_per_gb":"","was_on":false}
 ```
 
 Every field is always there.
@@ -66,12 +66,13 @@ Every field is always there.
 | `signed_in` | On a Mac: the person who sits here has signed in, and their key is here. `false` on every other system. A program that does not find the field takes it as `false` |
 | `device` | the `id` of this Mac in their account, as `sign-in` has said it. Empty while `signed_in` is `false` |
 | `available`, `price_per_gb` | their balance and what a GB costs, as texts of [the contract of the account](./account-app-v1.md): thousand-millionths of a GRID. Empty: not known yet. The service asks for it at most once a minute: while the VPN is on, and while somebody asks for the status |
+| `was_on` | On a Mac: the VPN was on when a version came that asks for an account, and nobody has signed in since. A program that does not find the field takes it as `false` |
 
 **A Mac asks for an account.** Nobody switches the VPN on there before they have signed in, and whatever goes through it is paid from their balance. The service gets a key of its own for that, never the sign-in of the person. The key lies in `state.json` in its folder, for the system alone; nobody gets it back over the socket, and neither the log nor a message has it. When our server does not know the key any more, the VPN goes off, the key is gone here, and the reason is `signed_out`, until somebody signs in. The service never goes on with the number that this Mac had before. `balance_empty` and `account_frozen` end the VPN too, at the next try or about a minute after it happened, and it does not go on by itself when there is more: whoever switched it on did not ask for it to come back an hour later. `used_bytes`, `free_bytes` and `devices` are 0 there, `month_reason` is empty, and the two commands for a month are `not_understood`.
 
 The key belongs to the person who sat at the screen when it came. Somebody else who sits down has their own: for them `signed_in` is `false`, their `on` is `signed_out`, and they see nothing of the balance. When they sign in, the key of the one before is gone, and that one signs in again.
 
-A Mac with a version from before the account (until 0.1.24) had a number and a free amount. After the update its VPN is off and says `signed_out`, also when it was on. Its number stays in the file with the code of its month, because one may be paid on it and only our server knows; nothing is asked with it. The next paragraphs are about the other systems, and about that number.
+A Mac with a version from before the account (until 0.1.24) had a number and a free amount. After the update its VPN is off and says `signed_out`, also when it was on: then `was_on` is `true`, and the panel asks once for the sign-in. Its number stays in the file with the code of its month, because one may be paid on it and only our server knows; nothing is asked with it. The next paragraphs are about the other systems, and about that number.
 
 **The free amount and a paid month belong to the number of this computer.** The service makes it at its first start and keeps it in `state.json` in its folder, for the system alone. Without that file it is a new computer, and the paid month is lost to it. So `uninstall` (the line "To take it away" above) leaves the file there with the number alone, and takes the keys and the codes out of it, on a Mac also the key of the account. A month that is paid then goes on after a new installation. For a later one the code has to be entered again, and the device that paid shows it; whoever offers to remove the VPN says so before. Whoever installs or removes the service must not delete the folder. Only the same with `--forget` takes the number away too, or `apt purge` of the package, or the box in the window of Windows' package. A file that cannot be read is kept beside the new one, and the log says so.
 

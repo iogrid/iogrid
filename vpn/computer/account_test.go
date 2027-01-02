@@ -117,7 +117,7 @@ func TestAMacAsksForAnAccount(t *testing.T) {
 	w := accountWorld(t)
 	is := func(s Status, state State, why Problem, signedIn bool) {
 		t.Helper()
-		if s.State != state || s.Reason != why || s.SignedIn != signedIn || (s.Device != "") != signedIn || !signedIn && s.Available != "" {
+		if s.State != state || s.Reason != why || s.SignedIn != signedIn || (s.Device != "") != signedIn || !signedIn && s.Available != "" || s.WasOn {
 			t.Errorf("not %s %q %t: %+v", state, why, signedIn, s)
 		}
 	}
@@ -255,17 +255,20 @@ func TestAMacWithANumberIsSignedOut(t *testing.T) {
 	}
 	for range 2 {
 		w.start(t)
-		if s := w.until(t, Off, "de-frankfurt", time.Second); s.Reason != SignedOut || s.SignedIn || s.MonthReason != "" {
+		if s := w.until(t, Off, "de-frankfurt", time.Second); s.Reason != SignedOut || s.SignedIn || s.MonthReason != "" || !s.WasOn {
 			t.Errorf("%+v", s)
 		}
 		w.on(t, "")
+		w.line(t, `{"do":"off"}`)
 		w.end()
 	}
 	if got := w.asked(); len(got) > 0 {
 		t.Error("our server hears ", got)
 	}
 	w.start(t)
-	w.line(t, signInLine(deviceOne, personOne, keyOne))
+	if s, _ := w.line(t, signInLine(deviceOne, personOne, keyOne)); s.WasOn {
+		t.Errorf("somebody has signed in: %+v", s)
+	}
 	w.on(t, "")
 	w.until(t, On, "de-frankfurt", 20*time.Second)
 	m, err := remember(memoryOf(w.folder))
@@ -393,7 +396,7 @@ func TestTheVersionThatAsksForAnAccount(t *testing.T) {
 	}
 	c.until(t, "1.0.0", On)
 	c.release("1.1.0", "asks for an account")
-	if s := c.until(t, "1.1.0", Off); s.Reason != SignedOut || s.SignedIn {
+	if s := c.until(t, "1.1.0", Off); s.Reason != SignedOut || s.SignedIn || !s.WasOn {
 		t.Errorf("%+v", s)
 	}
 	soon(t, "everything is done", c.isReady)

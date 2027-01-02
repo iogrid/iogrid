@@ -67,6 +67,7 @@ func (e *Engine) signedIn() *account {
 // says is the status for the person who sits here. It needs mu.
 func (e *Engine) says() Status {
 	s := e.status
+	s.WasOn = e.memory.WasOn
 	if a := e.signedIn(); a != nil {
 		s.SignedIn, s.Device, s.Available, s.Price = true, a.Device, e.purse.Available, e.purse.Price
 	}
@@ -119,10 +120,10 @@ func (e *Engine) signOut() (Status, error) {
 // belongsTo needs mu. What cannot be written down has not happened: after the next start the key before would be here again.
 func (e *Engine) belongsTo(a *account) error {
 	m := e.memory
-	was, left, on := m.Account, m.Left, m.On
-	m.Account, m.Left, m.On = a, a == nil, false
+	was, left, on, wasOn := m.Account, m.Left, m.On, m.WasOn
+	m.Account, m.Left, m.On, m.WasOn = a, a == nil, false, false
 	if err := m.save(); err != nil {
-		m.Account, m.Left, m.On = was, left, on
+		m.Account, m.Left, m.On, m.WasOn = was, left, on, wasOn
 		return err
 	}
 	e.goOff()

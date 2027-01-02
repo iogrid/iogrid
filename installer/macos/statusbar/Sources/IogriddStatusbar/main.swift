@@ -79,6 +79,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
             guard isOpen else { return }
             Task {
                 await parts.look()
+                show()
                 await account.settle()
                 await account.look()
             }
@@ -130,6 +131,7 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         window.quit = { NSApp.terminate(nil) }
         vpn.changed = { [unowned self] in
             account.follow()
+            window.openIfWasOn()
             show()
         }
         arrange()
@@ -379,7 +381,8 @@ final class IogriddStatusbarAppDelegate: NSObject, NSApplicationDelegate, NSMenu
         if hasVPN {
             // There the window connects this Mac.
             if case .missing = connection { beside = "" }
-            if changed { note.show("Something changed on this Mac") { [unowned self] in ways.open(parts.shown.isEmpty ? nil : .mac) } }
+            if !self.account.isSignedIn, parts.isSharing { note.show("This Mac works for others") { [unowned self] in ways.open(.mac) } }
+            else if changed { note.show("Something changed on this Mac") { [unowned self] in ways.open(parts.shown.isEmpty ? nil : .mac) } }
             else if update?.can == true { note.show("Update to \(update?.version ?? "")") { [unowned self] in takeUpdate(nil) } }
             else { note.show("") }
         }

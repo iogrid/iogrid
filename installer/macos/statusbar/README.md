@@ -10,8 +10,9 @@ not get it back.
 ## The window
 
 Where the VPN is on a Mac (`/Library/LaunchDaemons/io.iogrid.vpn.plist`, from `../vpn` or the whole ioGrid), ioGrid has a window
-(`Window.swift`): the sign-in alone, and behind it a sidebar with the pages (`Pages.swift`). While it is open the app is in the
-Dock and has its menus. A click on the icon opens the quick switch (`Panel.swift`) with the same globe, words and switch.
+(`Window.swift`): the sign-in alone, and behind it a sidebar with the pages (`Pages.swift`). As long as this Mac works for
+others, "This Mac" stands beside the sign-in, and the panel has a line for it: off needs no account. While the window is open the
+app is in the Dock and has its menus. A click on the icon opens the quick switch (`Panel.swift`) with the same globe, words and switch.
 
 The colours, the globe, the sentences and the places are those of the iPhone app; `Place.swift` and `land.bin` are its files, and
 the CI compares them. The window shows what the service says, never what was clicked.
@@ -23,7 +24,10 @@ at the service, and the session last: so no copy of a key stays good. When our s
 signed in and can try again.
 
 Each renewal of the session uses the last one up, so the app never asks for two at a time. When a session has ended, the VPN goes
-on with its own key, and the app asks for a new sign-in.
+on with its own key, and the app asks for a new sign-in. When somebody else signs in then, the VPN goes off and that key out of
+the service first, and it goes on again with a key of the new person only.
+
+After an update from a version without a sign-in the VPN is off. If it was on, the window opens once and says so.
 
 In a network that wants a sign-in first, as in a hotel, it says "Not protected now" and has a button for the page of that
 network. The service goes on by itself after that.
@@ -35,9 +39,12 @@ minute, the first time that it is open. The app keeps the version that was seen 
 **This Mac** (`Parts.swift`, `MacPage.swift`): what the Mac can do for others, a switch for each part that somebody can use today.
 The page is not there while that is nothing. The app starts the program of the VPN service with `parts …`
 ([the answers](../../../docs/contracts/earn-computer-v1.md)) and shows what it says. What the person agrees to comes from there
-too, and is shown each time that a part goes on. Only adding the whole ioGrid and the uninstall need root: `osascript` asks for
-the password then. This Mac joins the account with a permission of our server that counts once; it goes over standard input,
-because everybody on a Mac can read a command line. Signing out of this Mac switches all parts off first.
+too, and is shown each time that a part goes on. Before the whole ioGrid comes, the app says what that is and what it tells our
+server. Only adding it and the uninstall need root: `osascript` asks for the password then, and nothing of the app's environment
+goes along. This Mac joins the account with a permission of our server that counts once; it goes over standard input,
+because everybody on a Mac can read a command line. When it works for somebody else, the person reads before the yes that it
+moves, and what was on goes off first. Signing out of this Mac switches all parts off first, and does not happen while nobody
+can say what is on.
 
 **The uninstall** (`Uninstall.swift`): choose what may stay, confirm, done. Without anything that could stay it begins with the
 question. After it the app ends the key of this Mac at our server, forgets the session, says that it is done, and takes its own

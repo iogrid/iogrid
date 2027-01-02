@@ -1,5 +1,5 @@
-// The window of ioGrid: a sidebar with the pages, or the sign-in alone. While it is open the app is in the Dock and has
-// its menus, and without it only the sign at the top of the screen is there.
+// The window of ioGrid: a sidebar with the pages, or the sign-in, alone as long as this Mac does nothing for others. While
+// it is open the app is in the Dock and has its menus, and without it only the sign at the top of the screen is there.
 
 import Cocoa
 import Combine
@@ -16,6 +16,8 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     private(set) var window: NSWindow?
     private var watch: Set<AnyCancellable> = []
     private var clock: Timer?
+    /// Nobody is signed in, and this Mac works for others: its switches are here all the same, until the window closes.
+    private var isShared = false
     /// While the person uninstalls ioGrid the window shows nothing else.
     private(set) var removal: Removal?
     /// With true when it opens.
@@ -62,6 +64,13 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
         clock = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in Task { @MainActor [weak self] in await self?.account.look() } }
     }
 
+    /// The VPN was on, and the version that asks for a sign-in has switched it off. The person hears so once, without a click.
+    func openIfWasOn(_ kept: UserDefaults = .standard) {
+        guard account.wasOn, removal == nil, !kept.bool(forKey: "toldOff") else { return }
+        kept.set(true, forKey: "toldOff")
+        open(.vpn)
+    }
+
     private func make() -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 580), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -77,6 +86,10 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
         fill(window, isIn: account.isSignedIn)
         account.$step.map { if case .signedIn = $0 { return true } else { return false } }.removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self, weak window] in if let self, let window, self.removal == nil { self.fill(window, isIn: $0) } }.store(in: &watch)
+        parts.$all.receive(on: DispatchQueue.main).sink { [weak self, weak window] _ in
+            guard let self, let window, self.removal == nil, !self.isShared, !self.account.isSignedIn, self.parts.isSharing else { return }
+            self.fill(window, isIn: false)
+        }.store(in: &watch)
         router.$page.dropFirst().sink { [weak self, weak window] in if let self, let window { self.dress(window, $0) } }.store(in: &watch)
         return window
     }
@@ -90,16 +103,18 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
 
     private func fill(_ window: NSWindow, isIn: Bool) {
         let frame = window.frame
+        isShared = !isIn && (isShared || parts.isSharing)
         if let removal {
             window.toolbar = nil
             window.contentViewController = host(Wizard(removal: removal, cancel: { [weak self] in self?.stay() }, quit: { [weak self] in self?.quit() }))
-        } else if isIn {
+        } else if isIn || isShared {
+            if !isIn, router.page == .account { router.page = .vpn }
             let split = NSSplitViewController()
-            let side = NSSplitViewItem(sidebarWithViewController: host(Sidebar(router: router, parts: parts)))
+            let side = NSSplitViewItem(sidebarWithViewController: host(Sidebar(router: router, parts: parts, isIn: isIn)))
             side.canCollapse = false
             (side.minimumThickness, side.maximumThickness) = (190, 190)
             split.addSplitViewItem(side)
-            split.addSplitViewItem(NSSplitViewItem(viewController: host(PageView(router: router, vpn: vpn, account: account, parts: parts, ways: ways, stands: stands))))
+            split.addSplitViewItem(NSSplitViewItem(viewController: host(PageView(router: router, vpn: vpn, account: account, parts: parts, ways: ways, isIn: isIn, stands: stands))))
             window.contentViewController = split
             let bar = NSToolbar(identifier: "ioGrid")
             bar.delegate = self
@@ -110,7 +125,7 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
             router.page = .vpn
         }
         window.setFrame(frame, display: true)
-        dress(window, isIn && removal == nil ? router.page : .vpn)
+        dress(window, (isIn || isShared) && removal == nil ? router.page : .vpn)
     }
 
     /// The globe goes up to the edge, and the other pages have their name there.
@@ -127,7 +142,7 @@ final class MainWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
 
     func windowWillClose(_ notification: Notification) {
         if isGone { return quit() }
-        removal = nil
+        (removal, isShared) = (nil, false)
         clock?.invalidate()
         watch = []
         window = nil

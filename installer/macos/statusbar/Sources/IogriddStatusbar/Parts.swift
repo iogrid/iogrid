@@ -18,6 +18,8 @@ struct Part: Identifiable, Equatable {
     var isBroken = false
     /// What comes over the network, and what it takes on the disk.
     var download: Int64 = 0, disk: Int64 = 0
+    /// Only in a question: the account of somebody else, which this Mac leaves with the yes.
+    var from = ""
 
     private static let known = [
         "internet": ("Share my internet", "VPN users go online through this Mac.", "antenna.radiowaves.left.and.right"),
@@ -65,6 +67,8 @@ struct Helper {
     var program = "/Library/PrivilegedHelperTools/io.iogrid.vpn"
     /// The command for what only root may do. macOS shows the prompt and asks for the password.
     var asRoot: (_ program: String, _ words: [String], _ prompt: String) -> [String] = { ["/usr/bin/osascript", "-e", Helper.script($0, $1, $2)] }
+    /// All that the program gets of the surroundings. A variable of this app could change what the shell of root does.
+    var surroundings = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
 
     private static let looking = DispatchQueue(label: "org.iogrid.statusbar.parts", qos: .userInitiated)
     private static let working = DispatchQueue(label: "org.iogrid.statusbar.parts.orders", qos: .userInitiated)
@@ -82,13 +86,14 @@ struct Helper {
         let command = prompt.map { asRoot(program, words, $0) } ?? [program] + words
         // The answers to one question come in order, also while something else takes its time.
         let queue = prompt == nil && words.count == 1 ? Self.looking : Self.working
-        return await withCheckedContinuation { go in queue.async { go.resume(returning: Self.run(command, input)) } }
+        return await withCheckedContinuation { go in queue.async { go.resume(returning: Self.run(command, input, surroundings)) } }
     }
 
-    private static func run(_ command: [String], _ input: String) -> Answer {
+    private static func run(_ command: [String], _ input: String, _ surroundings: [String: String]) -> Answer {
         let it = Process(), said = Pipe(), given = Pipe()
         it.executableURL = URL(fileURLWithPath: command[0])
         it.arguments = Array(command.dropFirst())
+        it.environment = surroundings
         (it.standardOutput, it.standardError, it.standardInput) = (said, said, given)
         let end = given.fileHandleForWriting
         // A program that does not read must not end this app.
@@ -152,8 +157,8 @@ final class Parts: ObservableObject {
     /// It starts, and does not answer yet.
     private var isAwaited = false
     private var wholeBytes: Int64 = 0
-    /// That program works for an account.
-    private var hasOwner = false
+    /// The account that that program works for, as our server shortens it.
+    private var owner = ""
     let helper: Helper
 
     init(helper: Helper = Helper(), all: [Part] = [], work: Work? = nil, busy: String = "", refused: [String: String] = [:]) {
@@ -165,22 +170,39 @@ final class Parts: ObservableObject {
     var isSharing: Bool { all.contains(where: \.isOn) }
     var isWorking: Bool { !busy.isEmpty || work != nil }
 
+    /// One after the other. What runs can always be switched off, also without a sign-in.
+    func canTurn(_ part: Part, isIn: Bool) -> Bool { busy.isEmpty && (part.isOn || isIn && part.cannot.isEmpty) }
+
     func progress(of part: Part) -> Work? {
         if let work, work.part == part.id || work.part.isEmpty && busy == part.id { return work }
         return busy == part.id ? Work(part: part.id) : nil
     }
 
+    static let noValue = "GRID is on a test network and has no value today."
+
+    /// What the person reads before the yes: first what comes to this Mac at all, and then what the part means.
+    func reads(_ part: Part) -> [String] {
+        guard hasWhole else {
+            return ["ioGrid adds its programs to this Mac and keeps them up to date.", "Our server hears this Mac’s name, network address, processor, memory, free space and load."]
+        }
+        var lines = part.means
+        if part.isPaid, !lines.isEmpty, !lines.contains(Self.noValue) { lines.append(Self.noValue) }
+        if !part.from.isEmpty { lines.insert("This Mac works for \(part.from). It moves to your account.", at: 0) }
+        return lines
+    }
+
     /// What is fetched for it, with everything that it needs.
     func download(for part: Part) -> Int64 { (part.isThere ? 0 : part.download) + (hasWhole ? 0 : wholeBytes) }
 
-    func look() async {
-        // Without an answer everything stays as it was the last time.
-        guard case .said(let fields) = await helper.run(["parts"]), let list = fields["parts"] as? [[String: Any]] else { return }
+    /// False: no answer, and everything stays as it was the last time.
+    @discardableResult
+    func look() async -> Bool {
+        guard case .said(let fields) = await helper.run(["parts"]), let list = fields["parts"] as? [[String: Any]] else { return false }
         let whole = fields["whole"] as? [String: Any] ?? [:]
         hasWhole = whole["there"] as? Bool ?? true
         isAwaited = whole["awaited"] as? Bool ?? false
         wholeBytes = (whole["download_bytes"] as? NSNumber)?.int64Value ?? 0
-        hasOwner = !(fields["account"] as? String ?? "").isEmpty
+        owner = fields["account"] as? String ?? ""
         let now = list.compactMap(Part.init)
         if now != all { all = now }
         let doing = fields["work"] as? [String: Any] ?? [:]
@@ -194,11 +216,20 @@ final class Parts: ObservableObject {
             let why = Self.words(error, doing["words"] as? String ?? "")
             if refused[part] != why { refused[part] = why }
         }
+        return true
     }
 
-    func ask(_ part: Part) {
+    func ask(_ part: Part, for account: Account) {
         refused[part.id] = nil
+        var part = part
+        part.from = elsewhere(account)
         asked = part
+    }
+
+    /// The account that this Mac works for, when it is that of somebody else.
+    private func elsewhere(_ account: Account) -> String {
+        guard !account.hasJoined, case .signedIn(let email) = account.step, !email.isEmpty, !owner.isEmpty else { return "" }
+        return Account.short(email) == owner.lowercased() ? "" : owner
     }
 
     /// How a part is, as soon as ioGrid can say what it means here.
@@ -223,13 +254,18 @@ final class Parts: ObservableObject {
             await look()
         }
         if why.isEmpty {
-            guard let now = await known(part) else { return refused[part.id] = Self.words("broken") }
+            guard var now = await known(part) else { return refused[part.id] = Self.words("broken") }
             guard now.cannot.isEmpty else { return }
-            guard now.means == part.means else { return asked = now }
+            now.from = elsewhere(account)
+            guard now.means == part.means, now.from == part.from else { return asked = now }
         }
         // Another account may have had this Mac, and its name here is cut short. So each sign-in joins it anew.
-        if why.isEmpty, !hasOwner || !account.hasJoined {
-            if let permission = await account.permission() { why = await order(["parts", "join"], input: permission) } else { why = Self.words("offline") }
+        if why.isEmpty, owner.isEmpty || !account.hasJoined {
+            // What the person before has said yes to does not go on for somebody else.
+            if !part.from.isEmpty { for one in all where one.isOn && why.isEmpty { why = await order(["parts", "off", one.id]) } }
+            if why.isEmpty {
+                if let permission = await account.permission() { why = await order(["parts", "join"], input: permission) } else { why = Self.words("offline") }
+            }
             if why.isEmpty { account.join() }
         }
         if why.isEmpty { why = await order(["parts", "on", part.id, "--agreed"]) }
@@ -246,10 +282,12 @@ final class Parts: ObservableObject {
         if !why.isEmpty { refused[part.id] = why }
     }
 
-    /// Whoever signs out leaves nothing behind that works for him. False: something is still on.
+    /// Whoever signs out leaves nothing behind that works for him. False: something is still on, or nobody can say so. While
+    /// ioGrid starts again, every part reads as off.
     func switchAllOff() async -> Bool {
+        let isSure = await look()
         for part in all where part.isOn { await switchOff(part) }
-        return !isSharing
+        return !isSharing && (isSure ? !isAwaited : all.isEmpty)
     }
 
     /// Empty: it is done. Else `cancelled`, or why it is not, in a sentence.
