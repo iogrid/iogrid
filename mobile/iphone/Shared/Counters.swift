@@ -7,6 +7,12 @@ struct Counters: Equatable {
     /// When the other side last proved who it is. Never: nil.
     var handshake: Date?
 
+    /// Of the way to a home, which gives them as numbers. The time is in seconds since 1970; 0 is never.
+    init(received: UInt64, sent: UInt64, handshake: Double) {
+        (self.received, self.sent) = (received, sent)
+        self.handshake = handshake > 0 ? Date(timeIntervalSince1970: handshake) : nil
+    }
+
     init(_ text: String) {
         for line in text.split(separator: "\n") {
             let parts = line.split(separator: "=", maxSplits: 1)
