@@ -3,7 +3,7 @@
 //! section 5, tells them.
 
 use std::collections::VecDeque;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
 use crate::seal::{question, Question, ANSWER, QUESTION};
 use crate::tcp::Time;
@@ -530,6 +530,24 @@ impl Paths {
     }
 }
 
+/// Whether a stranger may be there: in the internet, and not in the network of this computer, whose own addresses are `own`.
+pub fn is_elsewhere(ip: IpAddr, own: &[IpAddr]) -> bool {
+    // The largest network that a home gets.
+    let network = |ip: &Ipv6Addr| <[u16; 3]>::try_from(&ip.segments()[..3]).ok();
+    let special = match ip {
+        IpAddr::V4(ip) => {
+            ip.is_loopback()
+                || ip.octets()[0] == 0
+                || ip.octets()[0] >= 224
+                || own.contains(&ip.into())
+        }
+        IpAddr::V6(ip) => own
+            .iter()
+            .any(|own| matches!(own, IpAddr::V6(own) if network(own) == network(&ip))),
+    };
+    !special && is_outside(&SocketAddr::new(ip, 1))
+}
+
 /// Not inside of a home or a carrier.
 pub fn is_outside(at: &SocketAddr) -> bool {
     match at {
@@ -548,6 +566,32 @@ mod tests {
 
     fn at(s: &str) -> SocketAddr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn a_stranger_is_in_the_internet_and_not_in_this_house() {
+        let own: Vec<IpAddr> = ["192.168.1.7", "2001:db8:1:2::7", "203.0.113.99"]
+            .map(|ip| ip.parse().unwrap())
+            .into();
+        for (ip, may) in [
+            ("203.0.113.14", true),
+            ("203.0.113.99", false),
+            ("192.168.1.1", false),
+            ("10.0.0.1", false),
+            ("100.64.0.1", false),
+            ("169.254.1.1", false),
+            ("127.0.0.1", false),
+            ("0.0.0.0", false),
+            ("224.0.0.1", false),
+            ("255.255.255.255", false),
+            ("2001:db8:2::1", true),
+            ("2001:db8:1:9::1", false),
+            ("fe80::1", false),
+            ("fd00::1", false),
+            ("::1", false),
+        ] {
+            assert_eq!(is_elsewhere(ip.parse().unwrap(), &own), may, "{ip}");
+        }
     }
 
     /// Runs the rules for `ms`; `answer` says how long the way to a place is, if it is open.

@@ -50,6 +50,9 @@ type said struct {
 	Home string `json:"home,omitempty"`
 	Hide bool   `json:"hide,omitempty"`
 	Why  string `json:"why,omitempty"`
+	// Reach and V6 are how others can come to this device.
+	Reach string `json:"reach,omitempty"`
+	V6    bool   `json:"v6,omitempty"`
 }
 
 // events are what the line tells; they come one after the other.
@@ -62,7 +65,9 @@ type events struct {
 
 type line struct {
 	url        string
-	credential string
+	credential func() string
+	// renews: the credential is another one the next time.
+	renews bool
 	// hide tells our server that this device will never find a direct way.
 	hide    bool
 	client  *http.Client
@@ -72,6 +77,8 @@ type line struct {
 	// heard is when something has come last, and sent when the last packets have gone.
 	heard, sent atomic.Int64
 	sends       chan struct{}
+	// where is how others can come to this device, in the words for our server.
+	where atomic.Pointer[said]
 
 	mu sync.Mutex
 	// home is which computer to be introduced to at once.
@@ -107,7 +114,7 @@ func ourClient(at []netip.Addr) *http.Client {
 	return &http.Client{Transport: transport}
 }
 
-func newLine(server, credential, home string, hide bool, client *http.Client, on events) *line {
+func newLine(server string, credential func() string, home string, hide bool, client *http.Client, on events) *line {
 	return &line{url: strings.TrimSuffix(server, "/") + "/v1/vpn/way", credential: credential, home: home, hide: hide, client: client, on: on,
 		restart: make(chan struct{}, 1), sends: make(chan struct{}, 1), ready: make(chan struct{}, 1), room: make(chan struct{})}
 }
@@ -127,6 +134,9 @@ func (l *line) wish() string {
 
 // errRemoved: our server does not know this device any more. Trying again makes no sense.
 var errRemoved = errors.New("this device has been removed, or it never joined")
+
+// errPass: our server does not take this pass. There may be a better one the next time.
+var errPass = errors.New("our server does not take the pass")
 
 // keep holds the line until ctx ends or the device is out.
 func (l *line) keep(ctx context.Context) error {
@@ -182,7 +192,7 @@ func (l *line) once(ctx context.Context) error {
 	limited, stop := context.WithTimeout(ctx, 15*time.Second)
 	socket, answer, err := websocket.Dial(limited, l.url, &websocket.DialOptions{
 		HTTPClient:   l.client,
-		HTTPHeader:   http.Header{"Authorization": {"Bearer " + l.credential}},
+		HTTPHeader:   http.Header{"Authorization": {"Bearer " + l.credential()}},
 		Subprotocols: []string{protocol},
 		OnPingReceived: func(context.Context, []byte) bool {
 			l.hear()
@@ -192,6 +202,9 @@ func (l *line) once(ctx context.Context) error {
 	stop()
 	if err != nil {
 		if answer != nil && answer.StatusCode == http.StatusUnauthorized {
+			if l.renews {
+				return errPass
+			}
 			return errRemoved
 		}
 		return err
@@ -202,13 +215,21 @@ func (l *line) once(ctx context.Context) error {
 	}
 	socket.SetReadLimit(mostRead)
 	// The wish comes with the first words, so that it does not cost another way there and back.
-	for _, w := range []said{{T: "device", V: 1, Hide: l.hide}, {T: "connect", Home: l.wish()}} {
+	first := said{T: "device", V: 1, Hide: l.hide}
+	where := l.where.Load()
+	if where != nil {
+		first.Reach, first.V6 = where.Reach, where.V6
+	}
+	for _, w := range []said{first, {T: "connect", Home: l.wish()}} {
 		b, _ := json.Marshal(w)
 		if err := socket.Write(ctx, websocket.MessageText, b); err != nil {
 			return err
 		}
 	}
 	l.isUp.Store(true)
+	if is := l.where.Load(); is != where {
+		l.say(*is)
+	}
 	l.on.up()
 	go func() { cancel(l.write(ctx, socket)) }()
 	go func() { cancel(l.watch(ctx, socket)) }()
@@ -323,6 +344,13 @@ func (l *line) wake() {
 	case l.ready <- struct{}{}:
 	default:
 	}
+}
+
+// reaches says how others can come to this device, now and at the beginning of each line.
+func (l *line) reaches(reach string, v6 bool) {
+	w := said{T: "reach", Reach: reach, V6: v6}
+	l.where.Store(&w)
+	l.say(w)
 }
 
 func (l *line) say(w said) {

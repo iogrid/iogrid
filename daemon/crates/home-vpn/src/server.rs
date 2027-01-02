@@ -1,5 +1,5 @@
-//! The line to our server: it introduces devices, and passes the encrypted packets on while no direct way is open
-//! (docs/contracts/vpn-way-v1.md, sections 2 and 3).
+//! The line to our server: it introduces devices, and brings what the two ends say about their addresses
+//! (docs/contracts/vpn-way-v1.md, sections 2 and 3). No packet of the tunnel goes by it.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -77,6 +77,9 @@ pub struct Meet {
     pub name: String,
     #[serde(default)]
     pub guest: bool,
+    /// The pass of a customer's door, whole: it is checked here once more.
+    #[serde(default)]
+    pub pass: String,
 }
 
 pub enum Event {

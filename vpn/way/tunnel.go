@@ -60,6 +60,11 @@ type Config struct {
 	// Server is ours, with https:// before it, and Credential what it gave to this device when it joined.
 	Server     string
 	Credential string
+	// Pass is asked for at each new line to our server and takes the place of Credential: a program that comes as a customer
+	// has one for minutes only (docs/contracts/direct-v1.md, section 2).
+	Pass func() string
+	// Computer, when it is set, is the key that the computer at the other end must have.
+	Computer [32]byte
 	// At are addresses of our server. They are tried before its name: a phone whose names go through this tunnel cannot
 	// ask for one while nobody is at its other end.
 	At []netip.Addr
@@ -99,11 +104,16 @@ type Status struct {
 	// Connected: the home has greeted this device. Direct: the packets go straight to it.
 	Connected bool `json:"connected"`
 	Direct    bool `json:"direct"`
+	// Way is how the packets go: direct, passed-on (by a third computer, which can read nothing) or empty: not at all.
+	Way string `json:"way,omitempty"`
+	// Reach is how others can come to this device: usual, hard or none; empty while it is not measured.
+	Reach string `json:"reach,omitempty"`
 	// RTT is the time to the home and back on the direct way.
 	RTT time.Duration `json:"rtt,omitempty"`
 	// Problem is one of: removed (this device has to join again), home_away, home_off, other_key (the home is not the
 	// one of the first time), refused (the home knows another key of this device), not_offered (the home stands in a
-	// country where we may not offer it), which_home (there are several, and none is chosen).
+	// country where we may not offer it), which_home (there are several, and none is chosen), pass (our server or the
+	// computer does not take the pass).
 	Problem string `json:"problem,omitempty"`
 }
 
@@ -145,6 +155,8 @@ type stunState struct {
 	tries   int
 	nextAt  time.Duration // 0: not now
 	seen    map[int]stunSeen
+	// reach is what has been found out.
+	reach string
 }
 
 type stunSeen struct {
@@ -234,8 +246,13 @@ func Start(cfg Config, t tun.Device) (*Tunnel, error) {
 	w.route.Store(&routes{changed: make(chan struct{})})
 	w.inside, w.since = cfg.Addresses(), uint32(time.Now().Unix())
 	w.bind = &bind{t: w}
-	w.line = newLine(cfg.Server, cfg.Credential, cfg.HomeID, cfg.Hide, cfg.HTTP, events{up: func() { w.tell(func(s *Status) { s.Server = true }) }, down: w.down, words: w.hear, packets: w.fromServer})
+	credential := cfg.Pass
+	if credential == nil {
+		credential = func() string { return cfg.Credential }
+	}
+	w.line = newLine(cfg.Server, credential, cfg.HomeID, cfg.Hide, cfg.HTTP, events{up: func() { w.tell(func(s *Status) { s.Server = true }) }, down: w.down, words: w.hear, packets: w.fromServer})
 	quiet := func(string, ...any) {}
+	w.line.renews = cfg.Pass != nil
 	w.dev = device.NewDevice(onlyAnswers(t), begin.Alone(w.bind), &device.Logger{Verbosef: quiet, Errorf: func(f string, a ...any) { cfg.Log.Debug("wireguard: " + fmt.Sprintf(f, a...)) }})
 	if err := w.dev.IpcSet("private_key=" + hex.EncodeToString(cfg.Key[:]) + "\n"); err != nil {
 		w.dev.Close()
@@ -310,7 +327,7 @@ func (t *Tunnel) Moved() {
 	now := t.now()
 	t.since = max(t.since+1, uint32(time.Now().Unix()))
 	t.inside = t.cfg.Addresses()
-	t.observed, t.stun.seen = nil, nil
+	t.observed, t.stun.seen, t.stun.reach = nil, nil, ""
 	t.closeFan()
 	t.fanAt = 0
 	for _, in := range t.intros() {
@@ -395,7 +412,12 @@ func (t *Tunnel) tellLocked(change func(*Status)) {
 
 func (t *Tunnel) down(err error) {
 	t.cfg.Log.Debug("the line to our server has ended", slog.Any("error", err))
-	t.tell(func(s *Status) { s.Server = false })
+	t.tell(func(s *Status) {
+		s.Server = false
+		if errors.Is(err, errPass) && !s.Connected {
+			s.Problem = "pass"
+		}
+	})
 }
 
 func (t *Tunnel) hear(w said) {
@@ -483,7 +505,7 @@ func (t *Tunnel) meet(w said) {
 	if !isKey(w.Key) || !isKey(w.PSK) {
 		return
 	}
-	if t.cfg.Knows != nil && !t.cfg.Knows(w.Home, w.Key) {
+	if t.cfg.Computer != [32]byte{} && t.cfg.Computer != [32]byte(w.Key) || t.cfg.Knows != nil && !t.cfg.Knows(w.Home, w.Key) {
 		// Our server introduces a home; which key it has, this device remembers by itself.
 		t.cfg.Log.Warn("the home has another key than before")
 		t.tell(func(s *Status) { s.Problem = "other_key" })
@@ -686,6 +708,7 @@ func (t *Tunnel) datagram(from place, message []byte) {
 		}
 		now := t.now()
 		t.stun.seen[server] = stunSeen{seen, now}
+		t.measured(false)
 		t.lookWhere()
 		t.planFan(now)
 		t.wake()
@@ -764,6 +787,11 @@ func (t *Tunnel) workSTUN(now time.Duration) {
 	if t.stun.nextAt == 0 || now < t.stun.nextAt || len(t.stun.servers) == 0 {
 		return
 	}
+	if t.stun.tries == stunTries {
+		t.stun.tries, t.stun.nextAt = 0, 0
+		t.measured(true)
+		return
+	}
 	for i, server := range t.stun.servers {
 		if seen, ok := t.stun.seen[i]; ok && t.stun.tries > 0 && now-seen.when < 2*time.Second {
 			continue
@@ -773,14 +801,33 @@ func (t *Tunnel) workSTUN(now time.Duration) {
 		_ = t.send(place{at: server}, q)
 	}
 	t.stun.tries++
-	switch t.stun.tries {
-	case 1:
-		t.stun.nextAt = now + 300*time.Millisecond
-	case 2:
-		t.stun.nextAt = now + 800*time.Millisecond
-	default:
-		t.stun.tries, t.stun.nextAt = 0, 0
+	t.stun.nextAt = now + stunPauses[t.stun.tries-1]
+}
+
+// measured tells our server and the status how others can come to this device, as soon as that is known. over: nobody of
+// those who were asked will answer any more.
+func (t *Tunnel) measured(over bool) {
+	var seen []netip.AddrPort
+	asked := 0
+	for i, server := range t.stun.servers {
+		if !server.Addr().Is4() {
+			continue
+		}
+		asked++
+		if one, ok := t.stun.seen[i]; ok {
+			seen = append(seen, one.at)
+		}
 	}
+	if asked == 0 {
+		return
+	}
+	reach := reachOf(seen, over || len(seen) == asked)
+	if reach == "" || reach == t.stun.reach {
+		return
+	}
+	t.stun.reach = reach
+	t.line.reaches(reach, hasV6(t.cfg.LeavesFrom))
+	t.tellLocked(func(s *Status) { s.Reach = reach })
 }
 
 // addresses are all under which somebody may reach this device. hard: its router gives each other end a new port.
@@ -1088,8 +1135,9 @@ func (t *Tunnel) settle(now time.Duration) {
 		close(was.changed)
 	}
 	t.tellLocked(func(s *Status) {
-		s.Direct, s.RTT = direct, 0
+		s.Direct, s.Way, s.RTT = direct, "", 0
 		if direct {
+			s.Way = "direct"
 			s.RTT = t.cur.paths.used.rtt.Round(100 * time.Microsecond)
 		}
 	})
