@@ -238,7 +238,7 @@ func TestFromOneVersionToTheNext(t *testing.T) {
 	if got := c.did(t, "1.0.0 shut"); strings.Contains(got, "open internet") || strings.Contains(got, "release") || !strings.Contains(got, "1.1.0 stay nobody\n") || !strings.Contains(got, "1.1.0 reads frankfurt\n") {
 		t.Error("it did:", got)
 	}
-	if c.has(t, "program") != c.version("1.1.0", "") || c.has(t, "iogridd.app/Contents/Info.plist") != "1.1.0" || c.has(t, "uninstall") != "the script of 1.1.0" {
+	if c.has(t, "program") != c.version("1.1.0", "") || c.has(t, "iogridd.app/Contents/Info.plist") != "1.1.0" || c.has(t, "uninstall") != "how it goes" {
 		t.Error("not everything has come")
 	}
 	// And the next one from there, while it is off.

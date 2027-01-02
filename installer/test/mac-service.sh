@@ -994,7 +994,9 @@ fetched() { # <version> [how it is broken]: what lies there when the script star
     mkdir -p "$payload/usr/local/iogrid/package" "$payload/Applications/iogridd.app/Contents" "$payload/../Scripts"
     install -m 755 "$work/www/latest/iogridd-darwin-arm64" "$payload/usr/local/iogrid/package/iogridd"
     echo "$1" >"$payload/Applications/iogridd.app/Contents/of"
-    cp "$here/../macos/launchagents/io.iogrid.statusbar.plist" "$payload/../Scripts/"
+    chmod a+w "$payload/Applications/iogridd.app/Contents/of"
+    # No signature is on it, so it must not get anywhere.
+    echo "of somebody else" >"$payload/../Scripts/io.iogrid.statusbar.plist"
     echo "{}" >"$programs/update/journal"
 }
 # The service of root has got a new version, and puts it in with the script that this carries.
@@ -1126,7 +1128,8 @@ a_mac
 updated 0.1.8 "the first update"
 same "$(cat "$app/Contents/of")" 0.1.8 "the icon that the first update brings"
 [ -e "$runs" ] || fail "the icon does not start in the session of the person"
-grep -qF "<string>$home/Library/Logs/iogrid/iogridd-statusbar.log</string>" "$icon" || fail "not the home folder of the person"
+sed "s|__USER_HOME__|$home|g" "$here/../macos/launchagents/io.iogrid.statusbar.plist" | cmp - "$icon" || fail "not the file of the package (macos/launchagents), with the home folder of the person"
+case "$(ls -l "$app/Contents/of")" in -rw-r--r--*) ;; *) fail "others can write to the icon" ;; esac
 ! grep -q "<string>[^<]*__USER_HOME__" "$icon" || fail "nobody has filled in the home folder"
 grep -q "^sudo -u me -H -- tee $icon" "$MAC/calls" || fail "root writes into the folder of the person"
 grep -q "^sudo -u me -H -- launchctl bootstrap gui/501 $icon" "$MAC/calls" || fail "root starts the icon"
@@ -1158,18 +1161,13 @@ rm "$icon"
 updated 0.1.9 "one more"
 has_no_icon "an older version had brought it, and he has thrown all of it away"
 
-# Nobody knows who has installed it, or the package has no such file: no icon, and all else works.
+# Nobody knows who has installed it: no icon, and all else works.
 a_mac
 echo 777 >"$public/installed-by"
 updated 0.1.8 "an update of a Mac whose person is gone"
 has_no_icon "there is no person"
 echo 501 >"$public/installed-by"
-fetched 0.1.9
-rm "$payload/../Scripts/io.iogrid.statusbar.plist"
-by_root update "$payload"
-same "$rc" 0 "an update without the file for launchd"
-has_no_icon "there is no file for launchd"
-updated 0.1.10 "the next update"
+updated 0.1.9 "the next update"
 [ -e "$runs" ] || fail "the icon does not come with the next update"
 
 # By hand in the Terminal it never comes, and one that does not come up brings none.
@@ -1191,7 +1189,7 @@ same "$rc" 0 "the icon of the package"
 rm "$icon" "$runs"
 updated 0.1.8 "an update after the icon of the package was thrown away"
 has_no_icon "the package had brought it, and he has thrown it away"
-echo "passed: the icon comes with an update, once, and only from the signed package"
+echo "passed: the icon comes with an update, once, and only with what has our signature"
 }
 
 # An update that fails: all is as it was.
