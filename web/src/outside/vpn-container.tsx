@@ -21,7 +21,10 @@ export function VpnInAContainer({ folder }: { folder: string }) {
               <li>
                 <b>Start it with your country</b>
                 <CodeLine>{start}</CodeLine>
-                <p className="soft mt-1">Here it is Germany, de. With Podman, write podman for docker.</p>
+                <p className="soft mt-1">
+                  Here it is Germany, de. Another one later: <code className="break-words">docker exec vpn iogrid-vpn on gb</code>. With Podman, write podman for
+                  docker.
+                </p>
               </li>
               <li>
                 <b>Let others go out through it</b>

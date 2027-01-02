@@ -100,6 +100,9 @@ jobs:
           cmp mobile/iphone/Shared/Place.swift installer/macos/statusbar/Sources/IogriddStatusbar/Place.swift
           cmp mobile/iphone/Common/land.bin installer/macos/statusbar/Sources/IogriddStatusbar/land.bin
 
+      - name: The program of the VPN has the script of its package
+        run: cmp installer/macos/vpn/uninstall vpn/computer/uninstall
+
       - name: The shell of macOS (bash 3.2) reads the scripts for a Mac
         run: installer/test/old-shell.sh
 

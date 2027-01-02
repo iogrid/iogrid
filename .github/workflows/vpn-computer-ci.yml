@@ -47,8 +47,12 @@ jobs:
         run: shellcheck test/*.sh
 
   container:
-    name: the container, in Docker and Podman, against the live VPN
-    runs-on: ubuntu-latest
+    name: the container, in Docker and Podman, against the live VPN (${{ matrix.system }})
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-24.04, ubuntu-26.04] # Podman 4.9 and 5.7
+    runs-on: ${{ matrix.system }}
     timeout-minutes: 60
     env:
       VERSION: 0.0.1

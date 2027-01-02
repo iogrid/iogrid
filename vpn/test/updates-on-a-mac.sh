@@ -138,7 +138,10 @@ chmod 755 build/kit/pkgutil build/kit/codesign
 left() { sudo find /Library /usr/local /private/var/run /private/var/log /private/var/db/receipts /Applications "$HOME/Library/LaunchAgents" "$HOME/Library/Logs" \
   -path '/Applications/Xcode*' -prune -o -path /Library/Developer -prune -o -iname '*iogrid*' -print 2>/dev/null; }
 left >build/before.txt
-for v in 0.1.90 0.1.91 0.1.92 0.1.95; do ours $v; pack $v; done
+ours 0.1.90; pack 0.1.90
+# In the next packages that script is another one. codesign has not seen it, so it must not get anywhere.
+cp $made/uninstall build/uninstall; echo 'echo "this is not our script"' >>$made/uninstall
+for v in 0.1.91 0.1.92 0.1.95; do ours $v; pack $v; done
 for v in 0.1.93:ends 0.1.94:hangs; do build "${v%:*}" ./test/versions "-X main.is=${v%:*} -X main.does=${v#*:}"; pack "${v%:*}"; done
 # Ours, and as a service it ends after a while, each time.
 cat >cmd/iogrid-vpn/ends.go <<'END'
@@ -155,7 +158,7 @@ func init() {
 	}
 }
 END
-ours 0.1.96; rm cmd/iogrid-vpn/ends.go; pack 0.1.96
+ours 0.1.96; rm cmd/iogrid-vpn/ends.go; pack 0.1.96; cp build/uninstall $made/uninstall
 place
 
 part "a package that people have, and what macOS itself says of it"
@@ -301,7 +304,7 @@ check "it is the one that the system starts" is "$(/Library/PrivilegedHelperTool
 check "only the system can change it" is "$(stat -f %Su:%Sg:%Lp /Library/PrivilegedHelperTools/io.iogrid.vpn)" root:wheel:755
 sleep 3; check "the app came with it" is "$(plutil -extract CFBundleShortVersionString raw $app/Contents/Info.plist)" $now
 check "and runs" isnt "$(sign)" "$was"; check "with what it is signed with" codesign --verify --strict $app
-check "the script that takes it away too" sudo cmp "$made/uninstall" "$mine/uninstall"
+check "the script that takes it away is ours, and not the other one in the package" sudo cmp build/uninstall "$mine/uninstall"
 check "nothing lies around" is "$(sudo ls -A "$mine" | tr '\n' ' ')" "state.json uninstall "; far_is_locked
 iogrid-vpn on >/dev/null; is_still $now; iogrid-vpn off; check "and off" is "$(asks)" "$home"
 
