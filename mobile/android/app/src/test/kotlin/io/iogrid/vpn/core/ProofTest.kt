@@ -37,7 +37,6 @@ class ProofTest {
             (lost.copy(isAsked = true, opens = true) to japan) to Standing.CHANGING,
             // The way back after a change that did not work.
             (lost.copy(opens = true) to japan) to Standing.CHANGING,
-            (lost.copy(problem = Problem.SHARE_USED) to null) to Standing.HELD,
             (lost.copy(problem = Problem.NOBODY_THERE) to null) to Standing.CLOSED,
             (lost.copy(problem = Problem.OFFLINE) to null) to Standing.OFFLINE,
             (on.copy(problem = Problem.OFFLINE) to japan) to Standing.OFFLINE,

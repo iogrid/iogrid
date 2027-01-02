@@ -26,7 +26,6 @@ data class Chosen(
     val favourites: Set<String> = emptySet(),
     /** The last ones first. */
     val recent: List<String> = emptyList(),
-    val hasBegun: Boolean = false,
 )
 
 /** Keeps it, together with the list of places. */
@@ -40,7 +39,6 @@ class Choices internal constructor(private val appContext: Context) {
             isDisguised = kept.getBoolean("disguised", false),
             favourites = kept.getStringSet("favourites", null)?.toSet().orEmpty(),
             recent = list("recent"),
-            hasBegun = kept.getBoolean("begun", false),
         ),
     )
     val chosen: StateFlow<Chosen> = told
@@ -82,7 +80,6 @@ class Choices internal constructor(private val appContext: Context) {
             putBoolean("disguised", now.isDisguised)
             putStringSet("favourites", now.favourites)
             putString("recent", now.recent.joinToString("\n"))
-            putBoolean("begun", now.hasBegun)
         }
     }
 
@@ -109,7 +106,7 @@ class Choices internal constructor(private val appContext: Context) {
         val now = told.value
         val goal = goal
         return Order(
-            place = goal.id, shield = now.shield, account = me.number, customer = me.customer, keys = if (now.isDouble) me.exit else me.alone,
+            place = goal.id, shield = now.shield, account = me.key, customer = me.customer, keys = if (now.isDouble) me.exit else me.alone,
             entry = if (now.isDouble) Order.Entry(Place.entries(places.value, goal, here).map { it.id }, me.entry) else null,
             isDisguised = now.isDisguised,
         )

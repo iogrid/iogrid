@@ -13,7 +13,7 @@ import io.iogrid.vpn.R
 import io.iogrid.vpn.core.Kind
 import io.iogrid.vpn.core.Place
 import io.iogrid.vpn.core.Problem
-import io.iogrid.vpn.core.Refusal
+import io.iogrid.vpn.core.Purse
 import io.iogrid.vpn.core.Standing
 import java.util.Date
 import kotlin.math.roundToInt
@@ -48,7 +48,6 @@ val Standing.line: Int
         Standing.OFF -> R.string.tap_a_light
         Standing.BEGINNING -> R.string.one_moment
         Standing.CLOSED -> R.string.nothing_leaves
-        Standing.HELD -> R.string.until_disconnect
         Standing.OFFLINE -> R.string.goes_on
         Standing.OPEN -> R.string.not_protected
         Standing.MOVING -> R.string.stay_protected
@@ -63,7 +62,6 @@ val Standing.line: Int
 val Standing.brief: Int
     @StringRes get() = when (this) {
         Standing.CLOSED -> R.string.looking_for_another_way
-        Standing.HELD -> R.string.on_hold
         Standing.OFFLINE -> R.string.offline
         else -> line
     }
@@ -79,7 +77,6 @@ val Standing.button: Int
 val Problem.title: Int
     @StringRes get() = when (this) {
         Problem.NOBODY_THERE -> R.string.nobody_there
-        Problem.SHARE_USED -> R.string.share_used
         Problem.NO_ANSWER -> R.string.no_answer
         Problem.OFFLINE -> R.string.offline
         Problem.SERVICE_DOWN -> R.string.service_down
@@ -88,16 +85,18 @@ val Problem.title: Int
         Problem.SILENT -> R.string.silent
         Problem.NO_ENTRY -> R.string.no_entry
         Problem.STOPPED -> R.string.stopped
-        Problem.MANY_NEW -> R.string.many_new
-        Problem.NETWORK_STOPPED -> R.string.network_stopped
+        Problem.USED_UP -> R.string.used_up
+        Problem.SIGN_IN -> R.string.sign_in
+        Problem.SIGNED_OUT -> R.string.signed_out
+        Problem.MANY_TRIES -> R.string.many_tries
         Problem.NO_KEY -> R.string.no_key
         Problem.TAKEN -> R.string.taken
     }
 
-val Problem.advice: Int
+/** null: the title says it all. */
+val Problem.advice: Int?
     @StringRes get() = when (this) {
         Problem.NOBODY_THERE -> R.string.nobody_there_advice
-        Problem.SHARE_USED -> R.string.share_used_advice
         Problem.NO_ANSWER -> R.string.no_answer_advice
         Problem.OFFLINE -> R.string.offline_advice
         Problem.SERVICE_DOWN -> R.string.service_down_advice
@@ -106,18 +105,9 @@ val Problem.advice: Int
         Problem.SILENT -> R.string.silent_advice
         Problem.NO_ENTRY -> R.string.no_entry_advice
         Problem.STOPPED -> R.string.stopped_advice
-        Problem.MANY_NEW -> R.string.many_new_advice
-        Problem.NETWORK_STOPPED -> R.string.network_stopped_advice
+        Problem.USED_UP, Problem.SIGN_IN, Problem.SIGNED_OUT, Problem.MANY_TRIES -> null
         Problem.NO_KEY -> R.string.no_key_advice
         Problem.TAKEN -> R.string.taken_advice
-    }
-
-val Refusal.Why.words: Int
-    @StringRes get() = when (this) {
-        Refusal.Why.UNKNOWN -> R.string.month_unknown
-        Refusal.Why.FULL -> R.string.month_full
-        Refusal.Why.WORN_OUT -> R.string.month_worn_out
-        Refusal.Why.TAKEN_OFF -> R.string.taken_off
     }
 
 private fun digits(most: Int) = NumberFormat.getInstance().apply {
@@ -131,7 +121,10 @@ fun speedText(bytes: Double): String {
     return if (bits < 1_000_000) "${digits(0).format(bits / 1000)} kbit/s" else "${digits(if (bits < 100_000_000) 1 else 0).format(bits / 1_000_000)} Mbit/s"
 }
 
-/** The free share is 2 GB of 1024 MB each, so everything is counted that way. */
+/** Never more than there is. */
+fun gridText(purse: Purse): String = "${digits(2).format(purse.available.coerceAtLeast(0) / 10_000_000 / 100.0)} GRID"
+
+/** Our server takes one GB of 1024 MB, so everything is counted that way. */
 fun sizeText(bytes: Long): String {
     val (value, unit) = when {
         bytes < 1L shl 10 -> bytes.toDouble() to MeasureUnit.BYTE
@@ -156,5 +149,3 @@ private fun measure(value: Double, unit: MeasureUnit, most: Int): String =
     MeasureFormat.getInstance(ULocale.getDefault(), MeasureFormat.FormatWidth.SHORT, digits(most)).format(Measure(value, unit))
 
 fun timeText(at: Long): String = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(at))
-
-fun dayText(at: Long): String = DateFormat.getDateInstance(DateFormat.LONG).format(Date(at))

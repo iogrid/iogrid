@@ -5,8 +5,8 @@ buying, no advertisement, no library that reports to anybody.
 
 | Folder | What is in it |
 |---|---|
-| `app/src/main/kotlin/io/iogrid/vpn/core` | What is no Android: the driver of a connection, the movement of the globe, the numbers. Tested without a phone |
-| `…/tunnel` | The service that Android runs while the VPN is on, its notification, the tile of the quick settings, what is kept |
+| `app/src/main/kotlin/io/iogrid/vpn/core` | What is no Android: the driver of a connection, the movement of the globe, what our server answers. Tested without a phone |
+| `…/tunnel` | The service that Android runs while the VPN is on, its notification, the tile of the quick settings, who is signed in, what is kept |
 | `…/ui` | The screens |
 | `app/src/store`, `app/src/page` | The two ways to get the app: from a store, or from our own page. Only the one from our page looks for a newer version |
 | `engine` | WireGuard for Android: a thin layer over the Go code of the iPhone app |
@@ -35,16 +35,19 @@ buying, no advertisement, no library that reports to anybody.
   app, and when both processes end at once. After an update it goes on by itself. When both have ended, Android's clock brings it back
   after about a minute, and so does somebody who opens the app (`BackReceiver`). Where it cannot come back, a notification says that it
   is off.
-- **It looks for another computer only while that can help.** With the free part used up, with the VPN stopped by us or without
-  Android's yes, it says so and waits for the person. Nothing leaves the phone meanwhile.
+- **It looks for another computer only while that can help.** With the GRID used up, signed out on another device or stopped by us,
+  the VPN goes off and the app says why. It does not go on by itself when there are GRID again: whoever switched it on did not ask for
+  that an hour later. Without Android's yes it waits for the person.
 - **Without a store it finds its newer version itself** (`app/src/page`, `newer/Newer.kt`). Once a day, when somebody opens it, it reads
   `iogrid-vpn-android.json` on our page. A newer package is loaded, and only one that is signed by who signed the app itself, or by who he has named, is offered:
   one line with a button, and Android asks before it puts it in. The app for a store has neither this code nor the right to do it.
 - **Every text can be read.** `ReadableTest` draws the pages without a phone and measures each text against its ground.
-- **No account.** The phone makes up a number of its own. It lies in the app's private folder, sealed by a key of the Android
-  Keystore, and no backup takes it along (`tunnel/Identity.kt`). When Android has lost that key, the phone gets another number and the
-  app says so, because a paid month belongs to the number and comes back with its code. An error of the Keystore that may pass changes
-  nothing.
+- **Signed in with an email and six digits** (`tunnel/Account.kt`, [the contract](../../docs/contracts/account-app-v1.md)). After it our
+  server gives this phone a key of its own, and every GB is paid from the balance of the person. The tunnel gets that key and never the
+  sign-in, so the VPN goes on when the sign-in has run out. Both lie in the app's private folder, sealed by a key of the Android Keystore,
+  and no backup takes them along (`tunnel/Identity.kt`). When Android has lost that key, the phone is signed out and says so. An error of
+  the Keystore that may pass changes nothing. Each sign-in makes new keys for WireGuard, and the number that version 1.0 made up is
+  deleted with it.
 
 ## The same twice
 
@@ -75,7 +78,9 @@ a registered trademark of Jason A. Donenfeld.
 
 ## Trying it on one of our phones
 
-In a folder with the package as `app.apk` and the files of `trial`:
+In a folder with the package as `app.apk`, the files of `trial`, and `device.json`: the answer of our server to
+`POST /api/v1/vpn/devices` of somebody with GRID. The phone signs in at the stand-in (`stand-in.py`) and gets this key, so nobody has
+to read a mail. It is a secret: it stays out of this repository, and is ended after the trial.
 
 ```
 iogrid build --platform android --command 'bash trial.sh' --result 'out/*' --timeout 30m
@@ -85,6 +90,6 @@ iogrid build --platform android --command 'bash trial.sh' --result 'out/*' --tim
 in the browser nobody does that yet: there the app says that this phone does not let it make a connection.
 
 `trial.sh` is a walk through the app. `falls.sh` instead is for what goes wrong: the app killed, updated, without an answer, with the
-free part used up (`stand-in.py` is our server then) and without a network. It counts what leaves the phone past the tunnel meanwhile.
+GRID used up (`stand-in.py` is our server then) and without a network. It counts what leaves the phone past the tunnel meanwhile.
 `newer.sh` is for the app from our own page: it finds its next version and Android puts it in. Beside `app.apk` that needs the next package,
 with the same key, as `iogrid-vpn.apk` and its list as `iogrid-vpn-android.json`.
