@@ -25,6 +25,7 @@ const (
 	aPassID = "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"
 	aRun    = "00112233445566778899aabbccddeeff"
 	aMark   = "0123456789abcdef0123456789abcdef"
+	aPC     = "00000000-0000-4000-8000-000000000001"
 	begins  = int64(1800000000)
 	ends    = begins + 600
 	between = begins + 300
@@ -38,7 +39,7 @@ func publicOf(private ed25519.PrivateKey) (k [32]byte) {
 func anyKey(b byte) [32]byte { return [32]byte(bytes.Repeat([]byte{b}, 32)) }
 
 func aGoodPass() Pass {
-	return Pass{JTI: aPassID, From: anyKey(0x11), Signs: publicOf(doorKey), To: anyKey(0x22), Kind: AI, Run: aRun, For: aMark, Most: 1000,
+	return Pass{JTI: aPassID, From: anyKey(0x11), Signs: publicOf(doorKey), To: anyKey(0x22), ToID: ComputerMark(aPassID, aPC), Kind: AI, Run: aRun, For: aMark, Most: 1000,
 		Issued: time.Unix(begins, 0).UTC(), Expires: time.Unix(ends, 0).UTC()}
 }
 
@@ -46,8 +47,8 @@ func aGoodPass() Pass {
 func bodyOf(p Pass, changes map[string]any) []byte {
 	b := map[string]any{
 		"iss": "iogrid", "jti": p.JTI, "iat": p.Issued.Unix(), "exp": p.Expires.Unix(), "from": b64.EncodeToString(p.From[:]),
-		"signs": b64.EncodeToString(p.Signs[:]), "to": b64.EncodeToString(p.To[:]), "kind": p.Kind, "run": p.Run, "most": p.Most,
-		"own": p.Own, "for": p.For,
+		"signs": b64.EncodeToString(p.Signs[:]), "to": b64.EncodeToString(p.To[:]), "to_id": p.ToID, "kind": p.Kind, "run": p.Run,
+		"most": p.Most, "own": p.Own, "for": p.For,
 	}
 	for name, value := range changes {
 		if b[name] = value; value == nil {

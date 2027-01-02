@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -25,6 +26,8 @@ import (
 type Door struct {
 	// From is the WireGuard key of the door, and To that of the computer.
 	From, To [32]byte
+	// JTI is the number of the pass, and ToID its mark of the computer ([direct.ComputerMark]).
+	JTI, ToID string
 	// Own: the computer belongs to the customer, so both may stand in the same house.
 	Own bool
 	// Expires: from then on the pass is worth nothing.
@@ -58,15 +61,19 @@ func (h *Hub) door(ctx context.Context, token, address string) (*line, error) {
 // text32 writes a key as a pass does.
 func text32(key []byte) string { return base64.RawURLEncoding.EncodeToString(key) }
 
-// goesTo says whether this is a door whose pass is for this computer. In which country that stands is for the VPN.
-func (l *line) goesTo(home *line) bool {
-	return l.door != nil && home.customers && bytes.Equal(home.key, l.door.To[:])
+// isFor says whether this is a door whose pass is for this computer. The key alone does not say so: any computer can name
+// the key of another one, and would get the doors of that one while it is away.
+func (l *line) isFor(home *line) bool {
+	return l.door != nil && bytes.Equal(home.key, l.door.To[:]) && direct.ComputerMark(l.door.JTI, home.id) == l.door.ToID
 }
+
+// goesTo says whether this is a door that may come to this computer now. In which country that stands is for the VPN.
+func (l *line) goesTo(home *line) bool { return home.customers && l.isFor(home) }
 
 // tellDoors tells the doors of a computer whether it is here now. With the lock of the hub.
 func (h *Hub) tellDoors(home *line) {
 	for _, l := range h.devices {
-		if l.door != nil && bytes.Equal(l.door.To[:], home.key) {
+		if l.isFor(home) {
 			l.say(words{T: "homes", Homes: h.homesOf(l)})
 		}
 	}
@@ -163,66 +170,130 @@ const (
 type keyring struct {
 	url    string
 	client *http.Client
-	now    func() time.Time
 
 	mu         sync.Mutex
 	keys       direct.Keys
 	got, asked time.Time
+	// question is the one that is on its way; there is never a second one.
+	question *question
 }
 
-// Passes reads a pass with the keys that are at this address.
-func Passes(keysURL string) (func(ctx context.Context, pass string) (Door, error), error) {
+// question is one for the keys. When done is closed, err is what came of it.
+type question struct {
+	done chan struct{}
+	err  error
+}
+
+// Passes reads a pass with the keys that are at this address. Until ctx ends it has them before somebody comes.
+func Passes(ctx context.Context, keysURL string) (func(ctx context.Context, pass string) (Door, error), error) {
 	if u, err := url.Parse(keysURL); err != nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" {
 		return nil, fmt.Errorf("way: %q is no address of keys", keysURL)
 	}
-	k := &keyring{url: keysURL, client: &http.Client{Timeout: 3 * time.Second}, now: time.Now}
+	k := &keyring{url: keysURL, client: &http.Client{Timeout: 3 * time.Second}}
+	go k.keep(ctx)
 	return k.read, nil
 }
 
-func (k *keyring) read(ctx context.Context, pass string) (Door, error) {
+// keep asks for the keys at the start, and again before they are old. So no caller has to, and none can be in the way.
+func (k *keyring) keep(ctx context.Context) {
+	failed := false
+	for {
+		wait := keysFresh
+		err := k.ask(ctx)
+		if err != nil {
+			wait = keysAgain
+			if !errors.Is(err, errAsked) && ctx.Err() == nil && !failed {
+				slog.WarnContext(ctx, "the keys of the passes cannot be read; the last good ones count for a day", slog.String("error", err.Error()))
+			}
+		}
+		failed = err != nil
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
+// known are the keys that count, and from when they are.
+func (k *keyring) known() (direct.Keys, time.Time) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	now := k.now()
+	return k.keys, k.got
+}
+
+func (k *keyring) read(ctx context.Context, pass string) (Door, error) {
 	var failed error
-	if now.Sub(k.got) > keysFresh {
-		failed = k.ask(ctx, now)
+	keys, got := k.known()
+	if time.Since(got) > keysFresh {
+		failed = k.ask(ctx)
+		keys, got = k.known()
 	}
-	p, err := k.keys.Check(pass, now)
-	if errors.Is(err, direct.Signature) && failed == nil && k.ask(ctx, now) == nil { // it may be signed with a new one
-		p, err = k.keys.Check(pass, now)
+	p, err := keys.Check(pass, time.Now())
+	if errors.Is(err, direct.Signature) && failed == nil && k.ask(ctx) == nil { // it may be signed with a new one
+		keys, got = k.known()
+		p, err = keys.Check(pass, time.Now())
 	}
-	if now.Sub(k.got) > keysLast {
+	if time.Since(got) > keysLast {
 		return Door{}, fmt.Errorf("way: nobody can read a pass: %w", failed)
 	}
 	if err != nil {
 		return Door{}, fmt.Errorf("%w: %w", ErrNoPass, err)
 	}
-	return Door{From: p.From, To: p.To, Own: p.Own, Expires: p.Expires}, nil
+	return Door{From: p.From, To: p.To, JTI: p.JTI, ToID: p.ToID, Own: p.Own, Expires: p.Expires}, nil
 }
 
 var errAsked = errors.New("the keys were asked for a moment ago")
 
-// ask gets the keys anew. Without an answer the last good ones stay.
-func (k *keyring) ask(ctx context.Context, now time.Time) error {
-	if now.Sub(k.asked) < keysAgain {
-		return errAsked
+// ask gets the keys anew. Without an answer the last good ones stay. Whoever goes away ends only their own waiting, and
+// never the question: a stranger could break off each time, and nobody would have the keys.
+func (k *keyring) ask(ctx context.Context) error {
+	k.mu.Lock()
+	q := k.question
+	if q == nil {
+		if time.Since(k.asked) < keysAgain {
+			k.mu.Unlock()
+			return errAsked
+		}
+		q = &question{done: make(chan struct{})}
+		k.question, k.asked = q, time.Now()
+		go k.answer(context.WithoutCancel(ctx), q)
 	}
-	k.asked = now
+	k.mu.Unlock()
+	select {
+	case <-q.done:
+		return q.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (k *keyring) answer(ctx context.Context, q *question) {
+	keys, err := k.fetch(ctx)
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if err == nil {
+		k.keys, k.got = keys, time.Now()
+	}
+	q.err, k.question = err, nil
+	close(q.done)
+}
+
+func (k *keyring) fetch(ctx context.Context) (keys direct.Keys, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, k.url, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	resp, err := k.client.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("the keys: %d", resp.StatusCode)
+		return nil, fmt.Errorf("the keys: %d", resp.StatusCode)
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&k.keys); err != nil {
-		return fmt.Errorf("the keys: %w", err)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&keys); err != nil {
+		return nil, fmt.Errorf("the keys: %w", err)
 	}
-	k.got = now
-	return nil
+	return keys, nil
 }

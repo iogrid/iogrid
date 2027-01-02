@@ -58,8 +58,8 @@ type words struct {
 	Hide bool `json:"hide,omitempty"`
 
 	// Reach and V6 are how an end looks from outside; Customers: the owner of this computer has said yes to customers;
-	// Pass is that of a customer's door, whole, for the computer that checks it once more; At is where the line of somebody
-	// else's device comes from.
+	// Pass is that of a customer's door, whole, for the computer that checks it once more; At is where the line of the other
+	// end comes from, when that is somebody else's.
 	Reach     string `json:"reach,omitempty"`
 	V6        bool   `json:"v6,omitempty"`
 	Customers bool   `json:"customers,omitempty"`
@@ -286,7 +286,7 @@ func (h *Hub) hear(ctx context.Context, l *line, message []byte) error {
 			return err
 		}
 		if l.door != nil && !time.Now().Before(l.door.Expires) {
-			return ErrNoPass // it comes again with a newer one; what goes straight stays
+			return ErrNoPass // as check says it, which may be a moment late
 		}
 		h.introduce(l, said.Home)
 	case said.T == "reach":

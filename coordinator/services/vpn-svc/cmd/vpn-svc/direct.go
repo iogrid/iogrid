@@ -61,7 +61,7 @@ func buildDirect(pool *pgxpool.Pool, serviceToken string, computers *provideraut
 	}
 	passKeys := os.Getenv("VPN_WAY_PASS_KEYS")
 	if passKeys != "" {
-		if cfg.Doors, err = way.Passes(passKeys); err != nil {
+		if cfg.Doors, err = way.Passes(context.Background(), passKeys); err != nil {
 			return nil, nil, fmt.Errorf("VPN_WAY_PASS_KEYS: %w", err)
 		}
 		cfg.Works = way.Works(providers, serviceToken)

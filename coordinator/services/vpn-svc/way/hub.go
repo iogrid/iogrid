@@ -404,14 +404,20 @@ func (l *line) ping(ctx context.Context) error {
 // check looks as long as a line stands whether what let it in is still so. Whoever does not answer has not said no.
 // `known` are the devices of its account that it has been told of.
 func (h *Hub) check(ctx context.Context, l *line, known []string) error {
+	if l.door != nil {
+		// It comes again with its next pass. What goes straight stays, and the computer looks at the time there itself.
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Until(l.door.Expires)):
+			return ErrNoPass
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(h.cfg.Recheck):
-		}
-		if l.door != nil {
-			continue // its pass is looked at again at each introduction
 		}
 		if l.through != "" {
 			h.checkGuest(ctx, l)
@@ -704,9 +710,6 @@ func (h *Hub) introduce(device *line, home string) {
 		to, many = l, to != nil
 	}
 	if to == nil || many {
-		if many && device.door != nil {
-			h.cfg.Log.Warn("two computers name the same key, so no door is brought to them")
-		}
 		device.say(words{T: "no", Why: why})
 		return
 	}
@@ -736,15 +739,22 @@ func (h *Hub) introduce(device *line, home string) {
 		to.guests = append(to.guests, device.id)
 	}
 	psk := base64.StdEncoding.EncodeToString(secret)
-	// Where somebody else's line comes from, so that nobody makes this home send many packets to a third one. In IPv6 it is
-	// a whole network, which says too little.
-	at := device.address
-	if _, err := netip.ParseAddr(at); err != nil {
-		at = ""
-	}
 	to.say(words{T: "meet", Conn: id, Key: base64.StdEncoding.EncodeToString(device.key), PSK: psk, Device: device.id, Name: device.name, Guest: guest,
-		Pass: device.pass, At: at})
-	device.say(words{T: "meet", Conn: id, Key: base64.StdEncoding.EncodeToString(to.key), PSK: psk, Home: device.calls(to)})
+		Pass: device.pass, At: device.from()})
+	atDevice := words{T: "meet", Conn: id, Key: base64.StdEncoding.EncodeToString(to.key), PSK: psk, Home: device.calls(to)}
+	if guest || device.door != nil && !device.door.Own {
+		atDevice.At = to.from()
+	}
+	device.say(atDevice)
+}
+
+// from is where a line comes from, for the other end when that is somebody else's: so neither can make the other one send
+// many packets to a third one. In IPv6 it is a whole network, which says too little.
+func (l *line) from() string {
+	if _, err := netip.ParseAddr(l.address); err != nil {
+		return ""
+	}
+	return l.address
 }
 
 // stillNone counts an introduction that has led to no direct way for so long.

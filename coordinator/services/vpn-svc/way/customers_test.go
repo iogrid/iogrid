@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
@@ -36,19 +37,33 @@ type signer struct {
 func newSigner(t *testing.T) *signer {
 	t.Helper()
 	s := &signer{t: t}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		s.asked.Add(1)
-		keys := s.keys.Load()
-		if keys == nil {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(*keys)
-	}))
+	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
 	s.url = srv.URL
 	s.newKey()
 	return s
+}
+
+func (s *signer) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	s.asked.Add(1)
+	keys := s.keys.Load()
+	if keys == nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(*keys)
+}
+
+// RoundTrip answers without a network, for a test with a made-up clock. An answer takes a moment.
+func (s *signer) RoundTrip(r *http.Request) (*http.Response, error) {
+	select {
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
+	case <-time.After(50 * time.Millisecond):
+	}
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	return w.Result(), nil
 }
 
 // newKey signs with another key from now on.
@@ -61,11 +76,13 @@ func (s *signer) newKey() {
 	s.keys.Store(&direct.Keys{direct.KeyID(public): public})
 }
 
+// pass is one for the computer pc-1.
 func (s *signer) pass(from, to byte, change func(*direct.Pass)) string {
 	s.t.Helper()
 	now := time.Now().Truncate(time.Second)
 	p := direct.Pass{JTI: strings.Repeat("a", 32), From: key32(from), Signs: key32(99), To: key32(to), Kind: direct.AI,
 		Run: strings.Repeat("b", 32), For: strings.Repeat("c", 32), Most: 1000, Issued: now, Expires: now.Add(direct.Longest)}
+	p.ToID = direct.ComputerMark(p.JTI, "pc-1")
 	if change != nil {
 		change(&p)
 	}
@@ -80,7 +97,7 @@ func (s *signer) pass(from, to byte, change func(*direct.Pass)) string {
 func doorWorld(t *testing.T, change func(*Config)) (*world, *signer) {
 	t.Helper()
 	s := newSigner(t)
-	doors, err := Passes(s.url)
+	doors, err := Passes(t.Context(), s.url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +121,7 @@ func TestADoorComesToTheOneComputerOfItsPass(t *testing.T) {
 	w, s := doorWorld(t, nil)
 	// It stands where the VPN is not offered, which is nothing for customers' work.
 	w.stands("pc-1", "ann", "OM")
+	w.address = "198.51.100.9"
 	home, other := w.works("pc-1", "ann", 9, ""), w.works("pc-2", "ann", 8, "")
 	pass := s.pass(1, 9, nil)
 	w.address = "203.0.113.7"
@@ -123,7 +141,7 @@ func TestADoorComesToTheOneComputerOfItsPass(t *testing.T) {
 	if atHome.Pass != pass || atHome.At != "203.0.113.7" || atHome.Key != testKey(1) || atHome.Guest || atHome.PSK != atDoor.PSK || atHome.Conn != atDoor.Conn {
 		t.Errorf("the computer hears %+v", atHome)
 	}
-	if atDoor.Key != testKey(9) || atDoor.Home != name || atDoor.Pass != "" || atDoor.At != "" {
+	if atDoor.Key != testKey(9) || atDoor.Home != name || atDoor.Pass != "" || atDoor.At != "198.51.100.9" {
 		t.Errorf("the door hears %+v", atDoor)
 	}
 	door.packets(atDoor.Conn, "here am I")
@@ -164,14 +182,37 @@ func TestADoorComesToTheOneComputerOfItsPass(t *testing.T) {
 	if now := door.next("homes"); len(*now.Homes) != 1 {
 		t.Errorf("%+v", *now.Homes)
 	}
-	// Another computer says that this key is its own: nobody knows which one is right.
-	w.works("pc-3", "eve", 9, "")
+	if got := other.binary(100 * time.Millisecond); got != "" {
+		t.Errorf("the other computer hears %q", got)
+	}
+}
+
+// The key of a computer is no secret, so another one can say that it is its own. It is not in the way of the right one, and
+// gets none of its doors while that is away: no pass, and no address of a customer.
+func TestAnotherComputerNamesTheSameKey(t *testing.T) {
+	w, s := doorWorld(t, nil)
+	home, other := w.works("pc-1", "ann", 9, ""), w.works("pc-2", "eve", 9, "")
+	door := w.end(s.pass(1, 9, nil), asDevice)
+	if welcome := door.next("welcome"); len(*welcome.Homes) != 1 {
+		t.Errorf("%+v", *welcome.Homes)
+	}
+	door.say(`{"t":"connect"}`)
+	if meet := home.next("meet"); meet.Key != testKey(1) {
+		t.Errorf("%+v", meet)
+	}
+	_ = home.ws.CloseNow()
+	if now := door.next("homes"); len(*now.Homes) != 0 {
+		t.Errorf("%+v", *now.Homes)
+	}
 	door.say(`{"t":"connect"}`)
 	if no := door.next("no"); no.Why != "home_away" {
 		t.Errorf("%+v", no)
 	}
-	if got := other.binary(100 * time.Millisecond); got != "" {
-		t.Errorf("the other computer hears %q", got)
+	// Its own doors it gets.
+	ours := w.end(s.pass(2, 9, func(p *direct.Pass) { p.ToID = direct.ComputerMark(p.JTI, "pc-2") }), asDevice)
+	ours.say(`{"t":"connect"}`)
+	if meet := other.next("meet"); meet.Key != testKey(2) {
+		t.Errorf("the other computer hears of the first one's door: %+v", meet)
 	}
 }
 
@@ -195,26 +236,32 @@ func TestAPassThatDoesNotCount(t *testing.T) {
 	}
 }
 
-// A line stays when its pass is over, and what goes straight as well. A new introduction needs a newer one.
-func TestAPassThatIsOverBringsNobodyTogether(t *testing.T) {
+// A line ends with its pass, also one that says nothing. With the next pass it is there again.
+func TestALineEndsWithItsPass(t *testing.T) {
 	w, s := doorWorld(t, nil)
 	home := w.works("pc-1", "ann", 9, "")
-	door := w.end(s.pass(1, 9, nil), asDevice)
+	const good = 2 * time.Second
+	soon := func(p *direct.Pass) { p.Issued, p.Expires = p.Issued.Add(good-direct.Longest), p.Issued.Add(good) }
+	door, quiet := w.end(s.pass(1, 9, soon), asDevice), w.end(s.pass(2, 9, soon), asDevice)
 	door.say(`{"t":"connect"}`)
-	conn := home.next("meet").Conn
-	w.hub.mu.Lock()
-	for _, l := range w.hub.devices {
-		d := *l.door
-		d.Expires = time.Now()
-		l.door = &d
-	}
-	w.hub.mu.Unlock()
-	door.packets(conn, "still here")
-	if got := home.binary(5 * time.Second); got != "still here" {
+	door.packets(home.next("meet").Conn, "here am I")
+	if got := home.binary(5 * time.Second); got != "here am I" {
 		t.Errorf("%q", got)
 	}
-	door.say(`{"t":"connect"}`)
+	began := time.Now()
 	door.ends()
+	quiet.ends()
+	if took := time.Since(began); took > good+time.Second {
+		t.Errorf("after %v", took)
+	}
+	w.until("they are still in the list", func() bool {
+		w.hub.mu.Lock()
+		defer w.hub.mu.Unlock()
+		return len(w.hub.devices) == 0
+	})
+	again := w.end(s.pass(1, 9, nil), asDevice)
+	again.say(`{"t":"connect"}`)
+	home.next("meet")
 }
 
 // Nobody's packets go through us: not those of an own device, of a guest or of a customer. WireGuard's begin with 1, 2, 3
@@ -414,11 +461,24 @@ func TestAComputerForOtherWorkTakesCustomers(t *testing.T) {
 
 func TestTheKeysOfThePasses(t *testing.T) {
 	s := newSigner(t)
-	now := time.Now()
-	k := &keyring{url: s.url, client: http.DefaultClient, now: func() time.Time { return now }}
-	at := func(d time.Duration) func(*direct.Pass) {
-		return func(p *direct.Pass) { p.Issued, p.Expires = p.Issued.Add(d), p.Expires.Add(d) }
+	synctest.Test(t, func(t *testing.T) { theKeysOfThePasses(t, s) })
+	for _, wrong := range []string{"", "program-gateway:8080", "ftp://x/keys", "http://"} {
+		if _, err := Passes(t.Context(), wrong); err == nil {
+			t.Errorf("%q is an address", wrong)
+		}
 	}
+	if isPass(base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"EdDSA","typ":"JWT"}`)) + ".e30.x") {
+		t.Error("what a computer shows is a pass")
+	}
+}
+
+// ring are the keys of s, with the clock of the test.
+func (s *signer) ring() *keyring {
+	return &keyring{url: s.url, client: &http.Client{Transport: s, Timeout: 3 * time.Second}}
+}
+
+func theKeysOfThePasses(t *testing.T, s *signer) {
+	k := s.ring()
 	reads := func(what, pass string, want error, asked int32) {
 		t.Helper()
 		if _, err := k.read(t.Context(), pass); !errors.Is(err, want) {
@@ -433,23 +493,64 @@ func TestTheKeysOfThePasses(t *testing.T) {
 	first := s.pass(1, 9, nil)
 	s.newKey()
 	reads("a new key, a moment after the last question", s.pass(1, 9, nil), ErrNoPass, 1)
-	now = now.Add(keysAgain)
+	time.Sleep(keysAgain)
 	reads("a new key", s.pass(1, 9, nil), nil, 2)
 	reads("the key from before", first, ErrNoPass, 2)
 	// Nobody answers for a day.
 	s.keys.Store(nil)
-	now = now.Add(keysLast - time.Minute)
-	reads("nobody answers", s.pass(1, 9, at(time.Until(now))), nil, 3)
-	now = now.Add(2 * time.Minute)
-	if _, err := k.read(t.Context(), s.pass(1, 9, at(time.Until(now)))); err == nil || errors.Is(err, ErrNoPass) {
+	time.Sleep(keysLast - time.Minute)
+	reads("nobody answers", s.pass(1, 9, nil), nil, 3)
+	time.Sleep(2 * time.Minute)
+	if _, err := k.read(t.Context(), s.pass(1, 9, nil)); err == nil || errors.Is(err, ErrNoPass) {
 		t.Errorf("after a day nobody can say whether it counts, and the answer is %v", err)
 	}
-	for _, wrong := range []string{"", "program-gateway:8080", "ftp://x/keys", "http://"} {
-		if _, err := Passes(wrong); err == nil {
-			t.Errorf("%q is an address", wrong)
+}
+
+// Somebody shows what looks like a pass and breaks off at once, again and again, just before the good ones come.
+func TestNobodyKeepsTheKeysAway(t *testing.T) {
+	s := newSigner(t)
+	madeUp := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"EdDSA","typ":"iogrid-direct+jwt"}`)) + ".e30.x"
+	synctest.Test(t, func(t *testing.T) {
+		k := s.ring()
+		gone, leave := context.WithCancel(t.Context())
+		leave()
+		for range 200 {
+			_, _ = k.read(gone, madeUp)
+			time.Sleep(time.Second)
+			if _, err := k.read(t.Context(), s.pass(1, 9, nil)); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(keysAgain - time.Second)
 		}
-	}
-	if isPass(base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"EdDSA","typ":"JWT"}`)) + ".e30.x") {
-		t.Error("what a computer shows is a pass")
-	}
+		// Whoever comes while the question is on its way waits for it, and asks no second time.
+		time.Sleep(keysFresh)
+		asked := s.asked.Load()
+		_, _ = k.read(gone, madeUp)
+		if _, err := k.read(t.Context(), s.pass(1, 9, nil)); err != nil || s.asked.Load() != asked+1 {
+			t.Errorf("%v, asked for %d times", err, s.asked.Load()-asked)
+		}
+	})
+}
+
+// The keys are there before the first door comes, and nobody has to ask for newer ones. When nobody answers it asks again soon.
+func TestTheKeysComeByThemselves(t *testing.T) {
+	s := newSigner(t)
+	synctest.Test(t, func(t *testing.T) {
+		k := s.ring()
+		go k.keep(t.Context())
+		for n := range int32(6) {
+			time.Sleep(time.Second)
+			if _, err := k.read(t.Context(), s.pass(1, 9, nil)); err != nil || s.asked.Load() != n+1 {
+				t.Errorf("%v, asked for %d times, not %d", err, s.asked.Load(), n+1)
+			}
+			time.Sleep(keysFresh - time.Second + 100*time.Millisecond)
+		}
+		s.keys.Store(nil)
+		time.Sleep(keysFresh)
+		s.newKey()
+		time.Sleep(keysAgain + time.Second)
+		if keys, _ := k.known(); len(keys) != 1 || keys[direct.KeyID(s.key.Public().(ed25519.PublicKey))] == nil {
+			t.Error("the new key is not there")
+		}
+	})
 }
