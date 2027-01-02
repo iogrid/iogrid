@@ -1,0 +1,51 @@
+#!/bin/sh
+# Takes the VPN off this Mac. The menu starts it ("Remove the VPN from this Mac"), or an administrator in the Terminal:
+#
+#   sudo "/Library/Application Support/iogrid-vpn/uninstall" [--forget]
+#
+# Only the number of this Mac stays, in a file for the system alone: a month that is paid now belongs to it, and goes on
+# when the VPN is installed again. For a later month its code is needed again, and the device that paid shows it. --forget
+# takes the number too, and the month with it.
+set -eu
+[ "$(id -u)" = 0 ] || {
+    echo "Only an administrator can do that: sudo \"$0\"" >&2
+    exit 1
+}
+case "${1:-}" in
+    "" | --forget) ;;
+    *)
+        echo "usage: sudo \"$0\" [--forget]" >&2
+        exit 2
+        ;;
+esac
+cd /
+
+# The service puts the network back as it was and removes its own files. The folder goes when nothing else is in it.
+program=/Library/PrivilegedHelperTools/io.iogrid.vpn
+folder="/Library/Application Support/iogrid-vpn"
+[ ! -x "$program" ] || "$program" uninstall ${1:+"$1"}
+rm -rf "$folder/package" "$folder/update" "$folder/uninstall"
+[ -z "${1:-}" ] || rm -rf "$folder"
+rmdir "$folder" 2>/dev/null || true
+pkgutil --forget io.iogrid.vpn >/dev/null 2>&1 || true
+
+# The sign at the top of the screen and its app are also those of the whole ioGrid. The last one takes them along.
+[ ! -e /Library/LaunchDaemons/org.iogrid.daemon.plist ] || exit 0
+rm -rf /Applications/iogridd.app
+signs=
+for home in /Users/*; do
+    number=$(stat -f %u "$home")
+    sign=$home/Library/LaunchAgents/io.iogrid.statusbar.plist
+    # In somebody's home everything is done as that person: a link there could lead root elsewhere.
+    if [ "$number" != 0 ] && sudo -u "#$number" test -f "$sign"; then
+        sudo -u "#$number" -H defaults delete org.iogrid.statusbar >/dev/null 2>&1 || true
+        # macOS leaves an empty file of the settings.
+        sudo -u "#$number" -H rm -rf "$sign" "$home/Library/Logs/iogrid" \
+            "$home/Library/Preferences/org.iogrid.statusbar.plist" || true
+        signs="$signs $number"
+    fi
+done
+# At the very end: this also ends the menu that has started this script.
+for number in $signs; do
+    launchctl bootout "gui/$number/io.iogrid.statusbar" 2>/dev/null || true
+done
