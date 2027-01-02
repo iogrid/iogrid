@@ -1321,14 +1321,16 @@ func (h *ListSessionsByCustomer) Handle(w http.ResponseWriter, r *http.Request) 
 
 // ListRegions handles GET /v1/vpn/regions — customer region picker (#545).
 type ListRegions struct {
-	st     store.Store
-	logger *slog.Logger
-	homes  *Homes
+	st      store.Store
+	logger  *slog.Logger
+	homes   *Homes
+	ownHome bool
 }
 
-// NewListRegions: homes is nil while homes are no places of the VPN. Then the answer does not speak of them.
-func NewListRegions(st store.Store, homes *Homes, logger *slog.Logger) *ListRegions {
-	return &ListRegions{st: st, homes: homes, logger: logger}
+// NewListRegions: homes is nil while homes are no places of the VPN. Then the answer does not speak of them, nor of
+// one's own home without ownHome.
+func NewListRegions(st store.Store, homes *Homes, ownHome bool, logger *slog.Logger) *ListRegions {
+	return &ListRegions{st: st, homes: homes, ownHome: ownHome, logger: logger}
 }
 
 func (h *ListRegions) Handle(w http.ResponseWriter, r *http.Request) {
@@ -1349,6 +1351,9 @@ func (h *ListRegions) Handle(w http.ResponseWriter, r *http.Request) {
 	answer := map[string]interface{}{"regions": out, "count": len(out)}
 	if h.homes != nil {
 		answer["homes"] = h.homes.Countries()
+	}
+	if h.ownHome {
+		answer["own_home"] = true
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(answer)
