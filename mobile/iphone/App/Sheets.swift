@@ -154,6 +154,7 @@ struct ProofView: View {
                 check(vpn.seen != nil && vpn.seen?.country == vpn.place?.country, "Websites see \(vpn.place?.countryName ?? "")")
                 if vpn.isOn, let place = vpn.place {
                     if let entry = vpn.entry { check(true, "In at \(entry.name): the computer in \(place.name) does not see your address") }
+                    if place.isHome { check(true, "In through ioGrid: the home does not see your address") }
                     if vpn.isDisguised { check(true, "In disguise: to your network it does not look like a VPN") }
                     if vpn.hasSecondKey { check(true, "Safe from future quantum computers too, as far as \(place.name)") }
                 }

@@ -60,6 +60,77 @@ func TestHomesAtOneLineShareTheirTime(t *testing.T) {
 	}
 }
 
+// What a caller writes himself changes nothing: neither has one machine ten lines, nor is a home at the line of another.
+func TestNobodyInventsALine(t *testing.T) {
+	w, guests := guestWorld(t, func(c *Config) { c.Visit = getsOut })
+	w.address = "203.0.113.8"
+	began := time.Now()
+	w.shares("honest", "ann", 9, 1).next("welcome")
+	w.address = "203.0.113.7"
+	for i := range 10 {
+		if w.says = fmt.Sprintf("198.51.100.%d, ", i); i%2 == 0 {
+			w.says = "203.0.113.8, "
+		}
+		w.shares(fmt.Sprintf("pc-%d", i), fmt.Sprintf("account-%d", i), byte(20+i), 1).next("welcome")
+	}
+	w.until("somebody else takes its time away", func() bool { return guests.since("ann") > 2*time.Second })
+	honest, took := guests.since("ann"), time.Since(began)
+	if honest < took/2 {
+		t.Errorf("within %v the honest home has %v", took, honest)
+	}
+	var all time.Duration
+	for i := range 10 {
+		all += guests.since(fmt.Sprintf("account-%d", i))
+	}
+	if took := time.Since(began); all > took*11/10 {
+		t.Errorf("within %v one machine has %v", took, all)
+	}
+}
+
+// An entry in front of us that does not pass the address on makes all lines look the same. Then nothing counts, and
+// everything else goes on.
+func TestNoTimeCountsWhereNoLineIsKnown(t *testing.T) {
+	var visits atomic.Int32
+	w, guests := guestWorld(t, func(c *Config) {
+		c.Visit = func(context.Context, Dial) error { visits.Add(1); return nil }
+	})
+	for i, address := range []string{"10.0.0.7", "10.0.0.7", "100.64.0.1", ""} {
+		w.address = address
+		w.shares(fmt.Sprintf("pc-%d", i), fmt.Sprintf("account-%d", i), byte(20+i), 1).next("welcome")
+	}
+	w.until("nobody looks whether they are open", func() bool { return visits.Load() == 4 })
+	time.Sleep(500 * time.Millisecond)
+	for i := range 4 {
+		if d := guests.since(fmt.Sprintf("account-%d", i)); d != 0 {
+			t.Errorf("%v is counted", d)
+		}
+	}
+	if _, err := w.hub.Pick(t.Context(), uuid.NewString(), ""); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestTheLineOfACaller(t *testing.T) {
+	h := New(Config{})
+	for forwarded, want := range map[string]string{
+		"203.0.113.7":                       "203.0.113.7",
+		"198.51.100.1, 203.0.113.7":         "203.0.113.7",
+		"::ffff:203.0.113.7":                "203.0.113.7",
+		"2001:db8:1234:56ab:1:2:3:4":        "2001:db8:1234:5600::/56",
+		"203.0.113.7, 2001:db8:1234:5601::": "2001:db8:1234:5600::/56",
+		"203.0.113.7, 10.0.0.1":             "",
+		"":                                  "",
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = "10.42.0.1:5555"
+		r.Header.Set("X-Forwarded-For", forwarded)
+		r.Header.Set("X-Real-Ip", "198.51.100.1")
+		if got := h.caller(r); got != want {
+			t.Errorf("%q: %q, and not %q", forwarded, got, want)
+		}
+	}
+}
+
 func TestTwoComputersOfOneAccountHaveTheTimeOfOne(t *testing.T) {
 	w, guests := guestWorld(t, func(c *Config) { c.Visit = getsOut })
 	began := time.Now()

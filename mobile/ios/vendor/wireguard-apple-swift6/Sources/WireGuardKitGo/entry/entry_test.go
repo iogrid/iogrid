@@ -231,8 +231,11 @@ func TestInAtOneComputerAndOutAtAnother(t *testing.T) {
 	}
 	// No socket of the phone is open for the exit.
 	to, _ := p.net.ParseEndpoint(second.at)
-	if err := p.net.direct.Send([]byte("x"), to); err == nil {
+	if err := p.net.direct.Send([][]byte{[]byte("x")}, &conn.StdNetEndpoint{AddrPort: netip.MustParseAddrPort(second.at)}); err == nil {
 		t.Error("the phone can speak to the exit itself")
+	}
+	if err := (&network{direct: p.net.direct}).Send([][]byte{[]byte("x")}, to); err != conn.ErrWrongEndpointType {
+		t.Errorf("an end behind the entry is taken without one: %v", err)
 	}
 
 	// iOS has another network: both sockets anew, and the entry at its address of there.
@@ -331,15 +334,21 @@ func TestTheExitNeverHearsFromThePhoneItself(t *testing.T) {
 
 func TestWhatIsNoAnswerIsLeftOut(t *testing.T) {
 	d := newDoor(netip.MustParseAddr(atEntry))
-	if err := d.send([]byte("hello"), conn.StdNetEndpoint(netip.MustParseAddrPort("9.9.9.9:51820"))); err != nil {
-		t.Fatal(err)
+	at := func(s string) conn.Endpoint { return &conn.StdNetEndpoint{AddrPort: netip.MustParseAddrPort(s)} }
+	for _, word := range []string{"hello", "and", "more"} {
+		if err := d.send([]byte(word), at("9.9.9.9:51820")); err != nil {
+			t.Fatal(err)
+		}
 	}
-	b := make([]byte, 2000)
-	n, err := d.Read(b, 16)
-	if err != nil || n != headers+5 {
-		t.Fatal(n, err)
+	// Two that wait come at once, and the third for the next who asks.
+	b, sizes := [][]byte{make([]byte, 2000), make([]byte, 2000)}, make([]int, 2)
+	if n, err := d.Read(b, sizes, 16); err != nil || n != 2 || sizes[0] != headers+5 || string(b[1][16+headers:16+sizes[1]]) != "and" {
+		t.Fatal(n, sizes, err)
 	}
-	good := append([]byte(nil), b[16:16+n]...)
+	good := append([]byte(nil), b[0][16:16+sizes[0]]...)
+	if n, err := d.Read(b, sizes, 16); err != nil || n != 1 || string(b[0][16+headers:16+sizes[0]]) != "more" {
+		t.Fatal(n, sizes, err)
+	}
 	turn := func(p []byte) { // the answer to it
 		for i := 0; i < 4; i++ {
 			p[12+i], p[16+i] = p[16+i], p[12+i]
@@ -370,18 +379,18 @@ func TestWhatIsNoAnswerIsLeftOut(t *testing.T) {
 		d.opened(bad)
 	}
 	for _, end := range []string{"[2001:db8::1]:51820"} {
-		if d.send([]byte("x"), conn.StdNetEndpoint(netip.MustParseAddrPort(end))) == nil {
+		if d.send([]byte("x"), at(end)) == nil {
 			t.Error("sent to", end)
 		}
 	}
-	if d.send(make([]byte, 1393), conn.StdNetEndpoint(netip.MustParseAddrPort("9.9.9.9:1"))) == nil {
+	if d.send(make([]byte, 1393), at("9.9.9.9:1")) == nil {
 		t.Error("sent more than fits")
 	}
 	d.Close()
 	d.Close()
-	if d.send([]byte("x"), conn.StdNetEndpoint(netip.MustParseAddrPort("9.9.9.9:1"))) == nil {
+	if d.send([]byte("x"), at("9.9.9.9:1")) == nil {
 		for i := 0; i <= waiting; i++ {
-			d.send([]byte("x"), conn.StdNetEndpoint(netip.MustParseAddrPort("9.9.9.9:1")))
+			d.send([]byte("x"), at("9.9.9.9:1"))
 		}
 	}
 }

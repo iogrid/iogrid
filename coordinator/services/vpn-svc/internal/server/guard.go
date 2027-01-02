@@ -73,7 +73,7 @@ func MountGuarded(h chi.Router, st store.Store, logger *slog.Logger, validator A
 				}
 			})
 		})
-		if err = Mount(r, holding{st, access.Held, access.HeldNow, access.Uplink}, logger, validator, escrow); err == nil && access.Traffic != nil {
+		if err = Mount(r, holding{st, access.Held, access.HeldNow, access.Uplink}, logger, validator, escrow, access.Homes); err == nil && access.Traffic != nil {
 			MountTraffic(r, access.Traffic)
 		}
 		if err == nil && access.Months != nil && validator != nil {

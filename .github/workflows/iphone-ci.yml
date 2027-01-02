@@ -8,11 +8,19 @@ on:
     branches: [main]
     paths:
       - "mobile/ios/vendor/wireguard-apple-swift6/Sources/WireGuardKitGo/**"
+      - "mobile/iphone/engine/**"
+      - "vpn/way/**"
+      - "vpn/go.mod"
+      - "vpn/go.sum"
       - ".github/workflows/iphone-ci.yml"
   push:
     branches: [main]
     paths:
       - "mobile/ios/vendor/wireguard-apple-swift6/Sources/WireGuardKitGo/**"
+      - "mobile/iphone/engine/**"
+      - "vpn/way/**"
+      - "vpn/go.mod"
+      - "vpn/go.sum"
       - ".github/workflows/iphone-ci.yml"
 
 permissions:
@@ -39,3 +47,6 @@ jobs:
       # unsafeptr: the bridge gets its logger from Swift as a number, as upstream does.
       - run: go vet -unsafeptr=false ./...
       - run: go test -race ./entry
+      # The library of the app, for this machine: does it fit together? Apple's own needs a Mac.
+      - run: go vet -unsafeptr=false ./... && go build -buildmode=c-archive -o "$RUNNER_TEMP/libwg-go.a" .
+        working-directory: mobile/iphone/engine

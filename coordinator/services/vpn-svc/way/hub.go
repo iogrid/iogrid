@@ -28,6 +28,7 @@ import (
 
 	"github.com/iogrid/iogrid/coordinator/shared/ownhome"
 	"github.com/iogrid/iogrid/coordinator/shared/providerauth"
+	sharedserver "github.com/iogrid/iogrid/coordinator/shared/server"
 	"github.com/iogrid/iogrid/coordinator/shared/uplink"
 )
 
@@ -65,6 +66,8 @@ type Config struct {
 
 	// Guests keeps who may go out through somebody else's home (ADR 0033). nil: nobody may, whatever a home says.
 	Guests Guests
+	// Hosts are the accounts whose computers may be there for others; [Everybody] among them: all. None: nobody's.
+	Hosts []string
 	// Held says whether a computer gets nothing new, because its owner has paused it or we have stopped it. nil: none.
 	Held func(ctx context.Context, id string) bool
 	// Visit goes out through a home with the connections that dial opens, and fails when it does not get out
@@ -77,6 +80,9 @@ type Config struct {
 	// is, and which devices an account has; 0: a minute.
 	Recheck time.Duration
 }
+
+// Everybody stands in [Config].Hosts for all accounts.
+const Everybody = "all"
 
 // Hub holds the lines of all homes and devices.
 type Hub struct {
@@ -94,6 +100,7 @@ type Hub struct {
 	ways    *prometheus.CounterVec
 	visits  *prometheus.CounterVec
 	tries   limiters
+	unknown sharedserver.UnknownCallers
 }
 
 // line is one end's connection.
@@ -107,6 +114,8 @@ type line struct {
 	barred bool
 	// through is the computer that a guest goes out through. It is somebody else's, so a guest has no account here.
 	through string
+	// hides: this device keeps its address from the home.
+	hides bool
 	// visitor: this guest is one of ours, who looks whether people get out there.
 	visitor bool
 
@@ -122,7 +131,7 @@ type line struct {
 	byUs               bool
 	country            string
 
-	// address is where the line of a home comes from. since: the time before is counted; isOpen: somebody has got out
+	// address is where the line of a home comes from, "" when our edge does not say it. since: the time before is counted; isOpen: somebody has got out
 	// through it; failed: how many of our visits since then have not; visitAt: when the next one is due.
 	address        string
 	since, visitAt time.Time
@@ -176,7 +185,7 @@ func New(cfg Config) *Hub {
 		// The ends take a higher number for a newer one, also after a restart of this service.
 		last: uint32(time.Now().Unix()),
 		relayed: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "vpn_way_relayed_bytes_total",
-			Help: "Encrypted bytes passed on because no direct way was open."}, []string{"from"}),
+			Help: "Encrypted bytes passed on, by the end that sent them and by whom they are for: an own device, a guest, a guest who hides his address, or a visit of ours."}, []string{"from", "for"}),
 		ways: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "vpn_way_changes_total",
 			Help: "How often a home has said that its way to a device is now a direct one, or not."}, []string{"direct"}),
 		visits: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "vpn_way_visits_total",
@@ -429,6 +438,9 @@ func (h *Hub) enter(ctx context.Context, l *line) (devices []string, ok bool) {
 		return nil, true
 	}
 	if l.home {
+		if h.cfg.Guests != nil && !h.mayShare(l.account) {
+			h.endGuests(ctx, l.id) // those from before
+		}
 		if l.guests, ok = h.guestsOf(ctx, l.id); !ok {
 			return nil, false
 		}
@@ -466,8 +478,12 @@ func (h *Hub) place(l *line, devices []string) {
 		if l.barred {
 			devices, l.guests, welcome.Why = []string{}, []string{}, "not_offered"
 		}
+		shares := !l.barred && h.mayShare(l.account)
+		if !shares {
+			l.guests = []string{}
+		}
 		guests := slices.Clone(l.guests)
-		welcome.Devices, welcome.Guests, welcome.Shares = &devices, &guests, h.cfg.Guests != nil && !l.barred
+		welcome.Devices, welcome.Guests, welcome.Shares = &devices, &guests, shares
 		l.say(welcome)
 		h.tellHomes(l.account)
 	} else {
@@ -528,11 +544,24 @@ func (h *Hub) relay(l *line, message []byte) {
 	case m == nil:
 	case m.home == l:
 		m.device.packets(message)
-		h.relayed.WithLabelValues("home").Add(float64(len(message)))
+		h.relayed.WithLabelValues("home", m.device.kind()).Add(float64(len(message)))
 	case m.device == l:
 		m.home.packets(message)
-		h.relayed.WithLabelValues("device").Add(float64(len(message)))
+		h.relayed.WithLabelValues("device", m.device.kind()).Add(float64(len(message)))
 	}
+}
+
+// kind is what a device counts as in the numbers of what goes through us.
+func (l *line) kind() string {
+	switch {
+	case l.through == "":
+		return "own"
+	case l.visitor:
+		return "visit"
+	case l.hides:
+		return "hidden"
+	}
+	return "guest"
 }
 
 // introduce makes the two ends known to each other: each one gets the other's key and a secret that both have only for
