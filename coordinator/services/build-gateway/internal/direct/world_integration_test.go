@@ -88,7 +88,10 @@ func (l *ledger) Begin(_ context.Context, c ai.Charge) (bool, error) {
 	return false, l.lost
 }
 
-func (l *ledger) End(_ context.Context, call, ws string, units int) error {
+func (l *ledger) End(ctx context.Context, call, ws string, units int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.ends++

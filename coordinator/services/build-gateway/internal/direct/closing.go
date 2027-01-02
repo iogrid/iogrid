@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -51,7 +53,7 @@ func (a *Accounts) Run(ctx context.Context) {
 // Round ends the passes whose receipts nobody waits for any more, and settles all that have ended.
 func (a *Accounts) Round(ctx context.Context) error {
 	t := a.Table
-	if _, err := t.pool.Exec(ctx, `UPDATE build_gateway_direct_passes SET ended_at = $1 WHERE ended_at IS NULL AND expires_at <= $2`,
+	if _, err := t.pool.Exec(ctx, `UPDATE build_gateway_direct_passes SET ended_at = $1`+these(`ended_at IS NULL AND expires_at <= $2`),
 		t.now(), t.now().Add(-waitsFor)); err != nil {
 		return fmt.Errorf("direct: end old passes: %w", err)
 	}
@@ -61,7 +63,7 @@ func (a *Accounts) Round(ctx context.Context) error {
 			return err
 		}
 	}
-	if _, err := t.pool.Exec(ctx, `DELETE FROM build_gateway_direct_passes WHERE closed_at < $1`, t.now().Add(-keptFor)); err != nil {
+	if _, err := t.pool.Exec(ctx, `DELETE FROM build_gateway_direct_passes`+these(`closed_at < $1`), t.now().Add(-keptFor)); err != nil {
 		return fmt.Errorf("direct: forget old passes: %w", err)
 	}
 	return nil
@@ -95,6 +97,7 @@ func (a *Accounts) settle(ctx context.Context) (more bool, err error) {
 	if err != nil {
 		return false, fmt.Errorf("direct: settle: %w", err)
 	}
+	slices.SortFunc(all, func(x, y over) int { return strings.Compare(x.JTI, y.JTI) }) // see these
 	var silent error
 	failed := 0
 	for _, p := range all {

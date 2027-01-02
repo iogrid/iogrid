@@ -138,7 +138,7 @@ func (t *Table) missing(ctx context.Context, workspace string) (bool, error) {
 	var n int
 	if err := t.pool.QueryRow(ctx, `
 SELECT count(*) FROM build_gateway_direct_passes
- WHERE workspace_id = $1 AND NOT own AND ended_at > $2 AND counted > 0 AND signed * 2 < least(counted, most)`,
+ WHERE workspace_id = $1 AND NOT own AND ended_at > $2 AND signed * 2 < least(counted, most)`,
 		workspace, t.now().Add(-missingFor)).Scan(&n); err != nil {
 		return false, fmt.Errorf("direct: receipts that are missing: %w", err)
 	}
@@ -242,6 +242,12 @@ UPDATE build_gateway_direct_passes SET signed = greatest(signed, least($2, most)
 	return tag.RowsAffected() == 1, nil
 }
 
+// these are the passes that fit. Whoever changes several locks them in the same order as everybody else, so that two
+// that do it at the same time never wait for each other in a ring.
+func these(fit string) string {
+	return ` WHERE jti IN (SELECT jti FROM build_gateway_direct_passes WHERE ` + fit + ` ORDER BY jti FOR UPDATE)`
+}
+
 // errNotSettled: program-gateway settles a pass within half a minute of its end.
 var errNotSettled = errors.New("direct: some passes are not settled yet")
 
@@ -263,7 +269,7 @@ func (t *Table) leave(ctx context.Context, whose, id string) error {
 		return nil
 	}
 	now := t.now()
-	_, err := t.pool.Exec(ctx, `UPDATE build_gateway_direct_passes SET ended_at = $2 WHERE ended_at IS NULL AND `+whose, id, now)
+	_, err := t.pool.Exec(ctx, `UPDATE build_gateway_direct_passes SET ended_at = $2`+these(`ended_at IS NULL AND `+whose), id, now)
 	if no, ok := errors.AsType[*pgconn.PgError](err); ok && no.Code == "42P01" {
 		return nil // undefined_table: program-gateway has never run here
 	}
@@ -271,7 +277,7 @@ func (t *Table) leave(ctx context.Context, whose, id string) error {
 		return fmt.Errorf("direct: end the passes of somebody who leaves: %w", err)
 	}
 	// What billing-svc has given up waits for nobody: then it is free, whatever was signed.
-	if _, err := t.pool.Exec(ctx, `DELETE FROM build_gateway_direct_passes WHERE (closed_at IS NOT NULL OR own OR issued_at < $2) AND `+whose,
+	if _, err := t.pool.Exec(ctx, `DELETE FROM build_gateway_direct_passes`+these(`(closed_at IS NOT NULL OR own OR issued_at < $2) AND `+whose),
 		id, now.Add(-givenUp-time.Minute)); err != nil {
 		return fmt.Errorf("direct: forget the passes of somebody who leaves: %w", err)
 	}

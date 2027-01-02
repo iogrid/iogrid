@@ -97,7 +97,7 @@ func (a *Accounts) take(ctx context.Context, provider string, all []handedIn) er
 	over := false
 	for _, h := range all {
 		p, ok := passes[h.JTI]
-		if !ok || h.Counted < 0 {
+		if !ok {
 			a.passedOver(ctx, provider, h.JTI, "no pass to this computer")
 			continue
 		}

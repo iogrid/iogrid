@@ -156,6 +156,29 @@ func TestTheLimitOfDoors(t *testing.T) {
 	w.gets(newDoor(), nil)
 }
 
+// One question beside another finds no room that the other one is just taking. Many keys, because it is a matter of luck.
+func TestTheLimitAtTheSameTime(t *testing.T) {
+	w := newWorld(t)
+	for key := range 30 {
+		var all sync.WaitGroup
+		for i := range 8 {
+			all.Go(func() {
+				err := w.table.insert(t.Context(), given{
+					jti: newJTI(), workspace: workspace, key: fmt.Sprint(key), run: run1, provider: pc1, kind: shared.AI, most: 9,
+					signs: [32]byte{byte(i)}, issued: w.table.now(), expires: w.table.now().Add(shared.Longest),
+				})
+				if err != nil && !errors.Is(err, errTooMany) {
+					t.Error(err)
+				}
+			})
+		}
+		all.Wait()
+		if got := w.rows(); got != (key+1)*perKey {
+			t.Fatalf("%d passes of %d keys", got, key+1)
+		}
+	}
+}
+
 // A pass whose computer says that it is over makes room, and a loop ends.
 func TestManyPassesOfOneDoor(t *testing.T) {
 	w, me := newWorld(t), newDoor()

@@ -3,6 +3,7 @@
 package direct
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -40,6 +41,16 @@ func TestReceipts(t *testing.T) {
 		"another door signs": {func(w *world, me *door, jti string) {
 			w.kept(entry{"receipt": newDoor().signsFor(jti, 500), "counted": 500}, entry{"receipt": me.signsFor(jti, 7), "counted": 7})
 		}, 7},
+		"another door signs the last one": {func(w *world, me *door, jti string) {
+			w.kept(entry{"receipt": newDoor().signsFor(jti, 500), "counted": 500, "ended": true})
+			if r := w.row(jti); r != (aRow{}) {
+				w.t.Errorf("%+v", r)
+			}
+			w.kept(entry{"receipt": me.signsFor(jti, 7), "counted": 7})
+		}, 7},
+		"a receipt beside the number of another pass": {func(w *world, me *door, jti string) {
+			w.kept(entry{"receipt": me.signsFor(jti, 500), "jti": strings.Repeat("0", 32), "counted": 500})
+		}, 0},
 		"another computer hands it in": {func(w *world, me *door, jti string) {
 			if status := w.hands(pc2, entry{"receipt": me.signsFor(jti, 500), "counted": 500, "ended": true}, entry{"jti": jti, "counted": 900, "ended": true}); status != http.StatusNoContent {
 				w.t.Errorf("%d", status)
@@ -335,6 +346,66 @@ func TestTwoSettleAtOnce(t *testing.T) {
 	}
 }
 
+// Whoever changes several passes takes them in the order of their numbers, whatever order they lie in. Else two pods, or a
+// pod and somebody who leaves, wait for each other until the database ends one of them.
+func TestEverybodyTakesThemInTheSameOrder(t *testing.T) {
+	first, second := strings.Repeat("1", 32), strings.Repeat("2", 32)
+	for name, c := range map[string]struct {
+		before string
+		later  time.Duration
+		does   func(w *world) error
+	}{
+		"ends them":       {"ended_at = NULL", shared.Longest + waitsFor, func(w *world) error { return w.accounts.Round(w.t.Context()) }},
+		"settles them":    {"ended_at = now()", 0, func(w *world) error { return w.accounts.Round(w.t.Context()) }},
+		"forgets them":    {"ended_at = now(), closed_at = now()", keptFor + time.Hour, func(w *world) error { return w.accounts.Round(w.t.Context()) }},
+		"ends his":        {"ended_at = NULL", 0, func(w *world) error { return w.table.EndWorkspace(w.t.Context(), workspace) }},
+		"takes his along": {"ended_at = now(), closed_at = now()", 0, func(w *world) error { return w.table.EndWorkspace(w.t.Context(), workspace) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			for i, jti := range []string{second, first} { // the second one lies before the first one, and is older
+				at := w.table.now().Add(time.Duration(i) * time.Second)
+				if err := w.table.insert(t.Context(), given{jti: jti, workspace: workspace, key: "ci", run: run1, provider: pc1, kind: shared.AI, most: 9, issued: at, expires: at.Add(shared.Longest)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := w.pool.Exec(t.Context(), `UPDATE build_gateway_direct_passes SET `+c.before); err != nil {
+				t.Fatal(err)
+			}
+			w.later = c.later + time.Minute
+			other, err := w.pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = other.Rollback(context.Background()) }()
+			if _, err := other.Exec(t.Context(), `SELECT FROM build_gateway_direct_passes WHERE jti = $1 FOR UPDATE`, first); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- c.does(w) }()
+			for waits := false; !waits; time.Sleep(5 * time.Millisecond) {
+				if err := w.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waits); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case err := <-done:
+					t.Fatalf("it does not wait for the first one: %v", err)
+				default:
+				}
+			}
+			if _, err := other.Exec(t.Context(), `SELECT FROM build_gateway_direct_passes WHERE jti = $1 FOR UPDATE NOWAIT`, second); err != nil {
+				t.Errorf("it has the second one and waits for the first one: %v", err)
+			}
+			if err := other.Rollback(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil && !errors.Is(err, errNotSettled) {
+				t.Error(err)
+			}
+		})
+	}
+}
+
 // A pass that the ledger has no answer for holds back no other one, and a ledger that is away is not asked 200 times.
 func TestALedgerThatIsSilent(t *testing.T) {
 	w := newWorld(t)
@@ -351,8 +422,9 @@ func TestALedgerThatIsSilent(t *testing.T) {
 	if err := w.accounts.Round(t.Context()); !errors.Is(err, silent) || w.ledger.ends != failures {
 		t.Errorf("%v after %d ends", err, w.ledger.ends)
 	}
+	stuck := "" // the first one, so that the others come after it
 	w.ledger.hears = func(call string) error {
-		if call == jtis[3] {
+		if stuck = cmp.Or(stuck, call); call == stuck {
 			return silent
 		}
 		return nil
@@ -362,7 +434,7 @@ func TestALedgerThatIsSilent(t *testing.T) {
 	}
 	for _, jti := range jtis {
 		want := 5
-		if jti == jtis[3] {
+		if jti == stuck {
 			want = -1
 		}
 		w.costs(jti, want)
@@ -370,7 +442,7 @@ func TestALedgerThatIsSilent(t *testing.T) {
 	// What the ledger refuses it refuses tomorrow too.
 	w.ledger.hears = func(string) error { return &credit.Refusal{Code: "unknown_call"} }
 	w.round()
-	if r := w.row(jtis[3]); !r.Closed || !strings.Contains(w.log.String(), "so it is not charged") {
+	if r := w.row(stuck); !r.Closed || !strings.Contains(w.log.String(), "so it is not charged") {
 		t.Errorf("%+v", r)
 	}
 }
