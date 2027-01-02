@@ -270,7 +270,9 @@ func (w *world) network(up, down *pipe, v6 bool, routers ...*router) *network {
 		w.owns(routers[len(routers)-1].outer, n.arrives)
 	}
 	if v6 {
+		// A network of its own: a home takes no stranger from the one it is in.
 		ip := [16]byte{0x20, 1, 0xd, 0xb8}
+		binary.BigEndian.PutUint32(ip[4:], rand.Uint32())
 		binary.BigEndian.PutUint64(ip[8:], rand.Uint64())
 		n.v6 = netip.AddrFrom16(ip)
 		w.owns(n.v6, n.arrives)
