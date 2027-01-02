@@ -185,7 +185,7 @@ const Have = React.forwardRef<HTMLElement, HaveProps>(function Have({ read, step
   const late = useLate(read.loading);
   const lines = read.balance?.books.lines ?? [];
   // The books have the last 50 of these lines: a present can be older.
-  const given = lines.some((l) => l.kind === "grant") || lines.filter((l) => l.kind !== "earned" && l.kind !== "storage").length >= 50;
+  const given = lines.some((l) => l.kind === "grant") || lines.filter((l) => l.kind !== "earned" && l.kind !== "storage" && l.kind !== "vpn_gb").length >= 50;
   const test = lines.some((l) => l.test) || (read.earnings !== null && read.earnings.network !== "mainnet-beta");
   const has = read.balance ? total(read.balance) : null;
   const stopped = !!read.balance && isStopped(read.balance);
