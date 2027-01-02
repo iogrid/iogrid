@@ -16,7 +16,7 @@ Nothing of this has been done yet. What Google asks was read on its help pages o
 - **The same key in the store and on our own page.** Google makes one of its own unless we give it ours ("Change key" under app signing,
   before the first open test). With ours, a phone can go from one place to the other. What we hand in there is signed with a second
   key, the upload key, which Google can replace when it is lost.
-- **Here nothing is signed.** `./gradlew assembleRelease` gives a package that no phone installs. `-Ptrial` signs it with the trial key of
+- **Here nothing is signed.** `./gradlew assemblePageRelease` gives a package that no phone installs. `-Ptrial` signs it with the trial key of
   the machine: for our own phones only. Who has such a package takes it off first, and the phone then gets another number; a paid
   month comes back with its code.
 
@@ -26,9 +26,27 @@ Nothing of this has been done yet. What Google asks was read on its help pages o
 for a test, and is never used twice. The name is what people read: 1.0, 1.1.
 
 ```
-./gradlew bundleRelease                                  # for the store: jarsigner with the upload key
-./gradlew assembleRelease -Pprocessors=arm64-v8a         # for our page: apksigner sign, then apksigner verify --print-certs
+./gradlew bundleStoreRelease                             # for the store: jarsigner with the upload key
+./gradlew assemblePageRelease -Pprocessors=arm64-v8a     # for our page: apksigner sign, then apksigner verify --print-certs
 ```
+
+They are two apps with one name. The one for our page may ask Android to put its newer version in (`REQUEST_INSTALL_PACKAGES`), and Google
+takes an app out of its store that does so without being a store itself: **never hand that one in there.** The other one has neither the
+right nor the code, and a test sees to it.
+
+## Our own page, without a store
+
+`assemblePageRelease` leaves two files: the package, `app/build/outputs/apk/page/release/app-page-release-unsigned.apk`, and the list that
+the app reads, `app/build/outputs/iogrid-vpn-android.json`. The list has the code of the version and the oldest Android it runs on.
+
+1. Sign the package with the app's key, and look at it: `apksigner verify --print-certs` names our certificate.
+2. Put it into the release `provider-latest` as `iogrid-vpn.apk`. Then it answers at `https://releases.iogrid.org/latest/iogrid-vpn.apk`.
+3. **Only then the list**, as `iogrid-vpn-android.json`. The other way round the apps would load the old package for nothing until tomorrow.
+4. The first time only: `IOGRID_ANDROID_VPN_DOWNLOAD_URL` of `web` gets that address ([RUNBOOKS.md](../../docs/RUNBOOKS.md)). Until then
+   `/vpn` says "Coming".
+
+Who has the app sees "Version 1.1 is here" the next day when he opens it, taps "Install", and Android asks him. The first time it also asks
+whether this app may install apps. The VPN goes on by itself after it. A package with another key is never offered, whoever puts it there.
 
 ## What Google asks, and what is true
 
@@ -39,25 +57,16 @@ for a test, and is never used twice. The name is what people read: 1.0, 1.1.
 | Encrypted as far as the end of the tunnel? | Yes, WireGuard, from the phone to the computer it goes out at. With "Extra privacy" through two |
 | Is the traffic of other apps used to earn money? | No advertisement, nothing read, changed or sold. But the owner of a computer is paid for what it carries. Say so there, before somebody asks |
 | The service that goes on (`systemExempted`) | It holds the tunnel. The person switches it on, and the notification has "Disconnect" |
-| Data safety: collected | The number that the app makes up (an identifier), and for each connection the computer, the time and the amount. For the app to work, encrypted on the way. The phone's address is seen and not written down |
+| Data safety: collected | The number that the app makes up (an identifier), and for each connection the computer, the time and the amount. For the app to work, encrypted on the way. The phone's address is seen and not written down; the server counts in its memory how many new numbers come from one, and forgets it about a day after the last one. The page before the first connection says the same |
+| Data safety: deletion | `https://iogrid.org/vpn/delete`. It asks for the number that the app shows, needs no account, and says what goes, what stays and how long |
+| The privacy page | `https://iogrid.org/legal/mobile-privacy`, for both phones. Every sentence on it has to hold for what runs: who changes what the app keeps or sends changes it too |
 | Data safety: shared | Nothing with advertisers or anybody who measures. The computer sees the phone's address and which servers it reaches. Cloudflare, AdGuard or Quad9 see names that are looked up, from the address of that computer |
 | Sign-in for the people who check it | None. Each phone has 2 GB a month |
 | Buying | Nothing in the app. It takes the code of a month from another device and does not say where to buy one |
 | Two films of at most 90 seconds | The VPN in use; the page before the first connection, as far as Android's own question |
 
-**Three things are missing in the app for it:** the page before the first connection says why Android asks, but not yet which data we get
-(the number, and for each connection the computer, the time and the amount); a link to the privacy page; a link to a page where somebody
-has their number deleted (Google may take the number for an account; today that goes by mail).
-
-## The privacy page
-
-`web/src/app/legal/mobile-privacy` speaks of the iPhone. Android needs its own, or that one both names. Different are:
-
-- The number lies in the private folder of the app, sealed by a key of the Android Keystore, and not in the keychain. It is in no backup:
-  who takes the app off has another number afterwards.
-- There are no trusted Wi-Fi networks, no sign-in and no GRID balance on Android.
-- Our server tells the phone which address it comes from, so that the app can tell whether a website sees another one. It is not kept.
-- Every quarter of an hour the app asks Cloudflare, through the VPN, which address a website sees.
+The first page of the app and "Protection" lead to both addresses. They have to answer before the app goes to anybody: the deletion needs
+the new billing and VPN services and the new way in at the edge, and then the website.
 
 ## What has to be tried first
 

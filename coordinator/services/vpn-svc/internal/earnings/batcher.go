@@ -218,9 +218,15 @@ func buildEvent(s *store.Session) Event {
 	if s.CurrentProvider != uuid.Nil {
 		providerID = s.CurrentProvider.String()
 	}
+	// A customer who is only the number of a phone stays in this service, and the connection stands in his place: nobody asks
+	// billing-svc what he has used, and a message that waits there would bring him back after he was deleted.
+	workspace := s.CustomerID
+	if store.IsNumber(workspace) {
+		workspace = s.ID
+	}
 	return Event{
 		WorkloadID:   s.ID.String(),
-		WorkspaceID:  s.CustomerID.String(),
+		WorkspaceID:  workspace.String(),
 		ProviderID:   providerID,
 		WorkloadType: WorkloadType,
 		Quantity:     int64(bytes),

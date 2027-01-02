@@ -33,6 +33,8 @@ enum class Standing {
     OFFLINE,
     /** To another place, as somebody has asked. Nothing leaves the phone beside the tunnel. */
     MOVING,
+    /** Something else is blocked from now on, and for that the phone is open for a moment. */
+    CHANGING,
     /** Somebody is at the other end, and no website has said yet whom it sees. */
     CHECKING,
     /** A website sees the country that was asked for. */
@@ -54,6 +56,7 @@ enum class Standing {
                 Proof.GOOD -> PROTECTED
                 Proof.FAILED -> FAILED
             }
+            report.opens -> CHANGING
             report.isAsked -> MOVING
             else -> if (report.problem?.isFinal == true) HELD else CLOSED
         }
