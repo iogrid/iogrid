@@ -46,8 +46,8 @@ func TestACallForAIOnTheWire(t *testing.T) {
 	}{
 		{"as before", `"units":30`, http.StatusOK, 30 * time.Minute, map[string]any{"free": false}},
 		{"a pass", `"units":700,"leave_units":270,"hold_minutes":360`, http.StatusOK, 6 * time.Hour, map[string]any{"free": false}},
-		{"too much beside what it leaves", `"units":300,"leave_units":280`, http.StatusTooManyRequests, 0,
-			map[string]any{"code": "try_again_later", "reason": "credit", "needed": "300000000", "available": "270000000"}},
+		{"too much beside what it leaves", `"units":200,"leave_units":80`, http.StatusTooManyRequests, 0,
+			map[string]any{"code": "try_again_later", "reason": "credit", "needed": "200000000", "available": "270000000"}},
 		{"held too long", `"units":1,"hold_minutes":361`, http.StatusBadRequest, 0, map[string]any{"code": "bad_request"}},
 		{"held too short", `"units":1,"hold_minutes":29`, http.StatusBadRequest, 0, map[string]any{"code": "bad_request"}},
 		{"leaves less than nothing", `"units":1,"leave_units":-1`, http.StatusBadRequest, 0, map[string]any{"code": "bad_request"}},
