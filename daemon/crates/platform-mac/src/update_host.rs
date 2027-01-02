@@ -382,15 +382,26 @@ impl System for Host {
     }
 }
 
-/// Whether macOS says that this package was signed by the team and accepted by Apple. It
-/// knows the chain only up to Apple, so nobody else can bring these lines.
+/// Whether macOS says that this package was signed by the team and accepted by Apple. Whoever
+/// makes a certificate chooses the name in it, also one with ends of lines and with these very
+/// words, and `pkgutil` prints it as it is. But it always says its own words too: so there is
+/// one line of each kind, and a second one means that somebody else speaks.
 fn signed_by(words: &str, team: &str) -> bool {
-    let has = |is: &dyn Fn(&str) -> bool| words.lines().any(|line| is(line.trim()));
-    has(&|l| l.starts_with("Status: signed by a developer certificate issued by Apple"))
-        && has(&|l| l.starts_with("Notarization: trusted by the Apple notary service"))
-        && has(&|l| {
-            l.starts_with("1. Developer ID Installer: ") && l.ends_with(&format!(" ({team})"))
-        })
+    let only = |begin: &str| {
+        let mut all = words
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with(begin));
+        match (all.next(), all.next()) {
+            (Some(line), None) => line,
+            _ => "",
+        }
+    };
+    let first = only("1."); // of the chain
+    only("Status:").starts_with("Status: signed by a developer certificate issued by Apple")
+        && only("Notarization:").starts_with("Notarization: trusted by the Apple notary service")
+        && first.starts_with("1. Developer ID Installer: ")
+        && first.ends_with(&format!(" ({team})"))
 }
 
 /// What macOS says of a package, in its own words: a broken file, an unknown signature and a
