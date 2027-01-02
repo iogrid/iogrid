@@ -2,6 +2,7 @@ import * as React from "react";
 
 import { MAC_USES_MONTH } from "@/content/products";
 import { ButtonLink, Row, Rows } from "@/design";
+import { macVpnUpdatesItself } from "@/lib/hosts";
 import { MAC_STEPS } from "@/lib/vpn";
 import { MacPicture } from "./pictures";
 
@@ -34,6 +35,12 @@ export const MacSteps = () => (
       <Rows>
         {MAC_USES_MONTH ? (
           <Row title="Use your month here" more="Click the sign, choose “I have a month on another device”, and paste the code of your month." />
+        ) : null}
+        {macVpnUpdatesItself() ? (
+          <Row
+            title="New versions come by themselves"
+            more="Your Mac fetches each one and goes on with it. The menu shows its number beside “ioGrid VPN”. If there is no number, yours is an older one: download the package and open it over the old one, this one time."
+          />
         ) : null}
         <Row title="You can take it away again" more="Click the sign, then the three dots, then “Remove the VPN from this Mac…”." />
         <Row

@@ -172,7 +172,11 @@ const upload = async () => {
 };
 const SENT = { build_id: "c".repeat(32), artifact: "Shop.apk", app: "Shop", platform: "android" };
 
+/** It is noon when a test begins, and time goes on from there. So no minute and no day turns on the way, however busy the machine is. */
+const NOW = new Date(2026, 11, 28, 12).getTime();
+
 beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
   all = { phones: [phone()], platforms: ["android"], credit: money(100) };
   apps = [];
   refused = {};
@@ -707,15 +711,15 @@ describe("my phones", () => {
   it.each<[Partial<Phone>, string]>([
     [{}, "Not opened yet"],
     [{ last: { at: "2025-12-26T12:00:00Z", reason: "ended_by_visitor" } }, `Paused ${new Date("2025-12-26T12:00:00Z").toLocaleDateString(undefined, { day: "numeric", month: "short" })}`],
-    [{ last: { at: new Date().toISOString(), reason: "start_failed" } }, "Did not open the last time"],
-    [{ last: { at: new Date().toISOString(), reason: "moving" } }, "Paused, its Mac had to go"],
+    [{ last: { at: new Date(NOW).toISOString(), reason: "start_failed" } }, "Did not open the last time"],
+    [{ last: { at: new Date(NOW).toISOString(), reason: "moving" } }, "Paused, its Mac had to go"],
     [{ state: "saving", last: { at: "2026-12-26T00:00:00Z", reason: "device_lost" } }, "Its Mac went away"],
     [{ state: "saving", last: { at: "2026-12-26T00:00:00Z", reason: "no_credit" } }, "Is being saved"],
     [{ state: "saving", last: { at: "2026-12-26T00:00:00Z", reason: "paused", away: true } }, "Its Mac went away"],
     [{ state: "running", opening: { ...running, state: "waiting" } }, "Waits for a Mac"],
     [{ state: "running", opening: { ...running, state: "waiting", none_can: true, platform: "ios" } }, "No connected Mac can open it right now"],
     [{ state: "running", opening: { ...running, state: "starting" } }, "Is opening"],
-    [{ state: "running", opening: { ...running, picture_at: new Date(Date.now() - 11.5 * 60_000).toISOString() } }, "Open, 12 minutes so far"],
+    [{ state: "running", opening: { ...running, picture_at: new Date(NOW - 11.5 * 60_000).toISOString() } }, "Open, 12 minutes so far"],
   ])("say how each is: %j", async (part, words) => {
     all.phones = [phone(part)];
     await show();
@@ -807,8 +811,8 @@ describe("my phones", () => {
   });
 
   describe("that are paused say what he has to know before he works on", () => {
-    const data = { version: 7, saved_at: new Date(Date.now() - 86_400_000).toISOString() };
-    const until = new Date(Date.now() + 29 * 86_400_000).toLocaleDateString(undefined, { day: "numeric", month: "long" });
+    const data = { version: 7, saved_at: new Date(NOW - 86_400_000).toISOString() };
+    const until = new Date(NOW + 29 * 86_400_000).toLocaleDateString(undefined, { day: "numeric", month: "long" });
     const costs = { ...COST, minutes: 0, storage_per_day: grid(0.1), storage_gb: 1 };
     it.each<[string, Partial<Phone>, string | undefined]>([
       ["what he did last could not be saved", { data, trouble: "too_large" }, "What you did on it last is lost."],
@@ -992,7 +996,6 @@ describe("my phones", () => {
   });
 
   it("stay when the service does not answer for a while, and say so", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
     await show();
     refused["GET /"] = [502, "bff_unreachable"];
     await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)));
@@ -1013,7 +1016,7 @@ describe("the page about a phone", () => {
   };
   const news = () => screen.getAllByRole("status")[0]!.textContent;
 
-  const [today, before] = [new Date(Date.now() - 1_000), new Date(Date.now() - 400 * 86_400_000)];
+  const [today, before] = [new Date(NOW - 1_000), new Date(NOW - 400 * 86_400_000)];
   const at = `at ${today.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
   const data = { version: 7, saved_at: today.toISOString() };
   const gone = { at: today.toISOString(), reason: "device_lost" };
