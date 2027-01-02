@@ -5,8 +5,9 @@
 //! network in which it was said, and it counts there alone. Our server can say no and never yes. The owner's limits are
 //! in another file, so that no change of them can bring a yes back that somebody has taken away at the same moment.
 //!
-//! [`Sharing`] looks at all of that, and at the charger, the network and the month, once a second. What it finds out it
-//! gives to the guard and to the direct way, which end everything of guests at once.
+//! [`Sharing`] looks at all of that, and at the charger, the network, the month and the lists of bad hosts
+//! (`bad_hosts.rs`), once a second. What it finds out it gives to the guard and to the direct way, which end everything
+//! of guests at once.
 
 mod at_home;
 mod counts;
@@ -17,12 +18,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::Utc;
+use iogrid_anti_abuse::InMemoryFilter;
 use iogrid_home_vpn::{Brings, Guests, Open, Status};
 use iogrid_routing::EgressGuard;
 use iogrid_transport::identity::write_private;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
+
+use crate::bad_hosts;
 
 pub use at_home::{Here, Network, Senses, System};
 pub(crate) use counts::Counts;
@@ -111,7 +115,8 @@ impl Limits {
     }
 }
 
-/// What the owner changes, in the page on this computer or in its command line.
+/// What the owner changes, in the page on this computer or in its command line. Whoever hands it in has shown them
+/// [`means`] before a [`Wish::is_a_yes`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Wish {
     /// Yes or no.
@@ -133,6 +138,13 @@ impl Wish {
             month_gb: self.month_gb.unwrap_or(was.month_gb),
             guests: self.guests.unwrap_or(was.guests),
         }
+    }
+
+    /// Whether more happens than what the owner has read and said yes to.
+    pub fn is_a_yes(&self, state_dir: &Path) -> bool {
+        let (was, new) = (Limits::read(state_dir), self.limits(state_dir));
+        let more = new.mbits > was.mbits || new.month_gb > was.month_gb || new.guests > was.guests;
+        self.share.unwrap_or_else(|| more && chosen(state_dir))
     }
 
     /// Does it: a no before all else, and the limits before a yes, because it is a yes to those. Can take a second.
@@ -236,6 +248,7 @@ enum Waits {
     Battery,
     Elsewhere,
     MonthIsUsed,
+    Lists,
 }
 
 impl Waits {
@@ -247,6 +260,7 @@ impl Waits {
             Self::Battery => "battery",
             Self::Elsewhere => "elsewhere",
             Self::MonthIsUsed => "month",
+            Self::Lists => "lists",
         }
     }
 
@@ -259,6 +273,9 @@ impl Waits {
                 "this computer is not in the network in which you have switched it on"
             }
             Self::MonthIsUsed => "what you allow for a month is used up",
+            Self::Lists => {
+                "ioGrid's list of fraud sites, which nobody may open from your home, is not there yet or too old"
+            }
         }
     }
 }
@@ -326,6 +343,7 @@ pub(crate) struct Sharing {
     state_dir: PathBuf,
     guard: Arc<EgressGuard>,
     senses: Arc<dyn Senses>,
+    lists: Arc<InMemoryFilter>,
     paused: Box<dyn Fn() -> bool + Send + Sync>,
     opens: watch::Sender<Open>,
     known: Mutex<Known>,
@@ -336,12 +354,14 @@ impl Sharing {
         state_dir: &Path,
         guard: Arc<EgressGuard>,
         senses: Arc<dyn Senses>,
+        lists: Arc<InMemoryFilter>,
         paused: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
         Self {
             state_dir: state_dir.into(),
             guard,
             senses,
+            lists,
             paused: Box::new(paused),
             opens: watch::Sender::default(),
             known: Mutex::new(Known {
@@ -441,6 +461,7 @@ impl Sharing {
                 _ if known.month.bytes >= u64::from(limits.month_gb) * GB => {
                     State::Waits(Waits::MonthIsUsed)
                 }
+                _ if !bad_hosts::are_current(&self.lists) => State::Waits(Waits::Lists),
                 _ => State::On(Guests {
                     most: limits.guests as usize,
                     rate: u64::from(limits.mbits) * 1_000_000 / 8,
@@ -541,4 +562,4 @@ impl Sharing {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

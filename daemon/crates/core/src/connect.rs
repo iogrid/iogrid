@@ -9,7 +9,8 @@
 //! somebody else has sent him leads nowhere.
 //!
 //! The same way changes what a connected Mac does for others. Only what comes through here
-//! can switch something on: no server of ours can.
+//! can switch something on: no server of ours can. "Share my internet" needs one click more, on the page that
+//! this program shows itself: the website has no say in what stands there.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
@@ -104,8 +105,8 @@ impl Connector {
         Ok(address)
     }
 
-    /// Whether this Mac waits for that secret. It counts once.
-    fn take(&self, secret: &str) -> bool {
+    /// Whether this Mac waits for that secret. With `take` it counts no more after that.
+    fn waits_for(&self, secret: &str, take: bool) -> bool {
         let file = self.state_dir.join(WAITING);
         let _one = self.waiting.lock();
         let waiting = std::fs::read(&file).ok();
@@ -115,7 +116,27 @@ impl Connector {
             (1..=COUNTS_FOR).contains(&(w.until - Utc::now().timestamp()))
                 && constant_time_eq(&w.sha256, &sha256(secret))
         });
-        is_it && std::fs::remove_file(&file).is_ok()
+        is_it && (!take || std::fs::remove_file(&file).is_ok())
+    }
+
+    /// What the person has to read and agree to on the page of this Mac before the order is done. An address can come
+    /// from a website alone, so a yes in it is not theirs.
+    fn asks(&self, order: &Order) -> Option<Answer> {
+        let wish = wish_of(order);
+        if order.agreed || !wish.is_a_yes(&self.state_dir) {
+            return None;
+        }
+        let what = if order.share.is_some() {
+            "You chose this on the website. It begins only when you say yes here."
+        } else {
+            "You chose on the website that other people may use more of it. That counts only when you say yes here."
+        };
+        Some(Answer {
+            ok: false,
+            words: format!("{what} If it was not you, press No."),
+            asks: sharing::means(wish.limits(&self.state_dir)).into(),
+            next: String::new(),
+        })
     }
 
     /// Do it. `again`: the program has to start again for that, also when a part failed.
@@ -163,12 +184,7 @@ impl Connector {
             own_devices::choose(&self.state_dir, yes)
                 .map_err(|e| format!("This Mac could not store what you have chosen: {e}"))?;
         }
-        let wish = Wish {
-            share: order.share,
-            mbits: order.mbits,
-            month_gb: order.gb,
-            guests: None,
-        };
+        let wish = wish_of(order);
         let state_dir = self.state_dir.clone();
         tokio::task::spawn_blocking(move || wish.does(&state_dir, &sharing::System))
             .await
@@ -388,6 +404,15 @@ fn choose(
     Ok(before != (config.ios_runner, config.android_builds))
 }
 
+fn wish_of(order: &Order) -> Wish {
+    Wish {
+        share: order.share,
+        mbits: order.mbits,
+        month_gb: order.gb,
+        guests: None,
+    }
+}
+
 /// Why the server did not connect this Mac, for somebody who sees no Terminal.
 fn refusal(e: &anyhow::Error) -> String {
     use iogrid_transport::identity::IdentityError::{NoAnswer, Refused};
@@ -411,12 +436,18 @@ fn refusal(e: &anyhow::Error) -> String {
 #[async_trait]
 impl Door for Connector {
     async fn connect(&self, order: Order) -> Answer {
-        if !self.take(&order.secret) {
+        let question = self.asks(&order);
+        // The answer to a question comes with the same secret.
+        if !self.waits_for(&order.secret, question.is_none()) {
             return Answer {
                 ok: false,
                 words: NOT_ASKED.into(),
+                asks: Vec::new(),
                 next: String::new(),
             };
+        }
+        if let Some(question) = question {
+            return question;
         }
         let _one = self.one.lock().await;
         let mut again = false;
@@ -430,6 +461,7 @@ impl Door for Connector {
                 Answer {
                     ok: true,
                     words: "Your browser goes back to ioGrid now.".into(),
+                    asks: Vec::new(),
                     next: website(&self.state_dir).unwrap_or_default() + "/connect#connected",
                 }
             }
@@ -438,6 +470,7 @@ impl Door for Connector {
                 Answer {
                     ok: false,
                     words: why,
+                    asks: Vec::new(),
                     next: self.address().await.unwrap_or_default(),
                 }
             }
@@ -506,6 +539,12 @@ mod tests {
     use super::*;
     use iogrid_transport::identity::{IdentityBundle, IdentityError};
 
+    impl Connector {
+        fn take(&self, secret: &str) -> bool {
+            self.waits_for(secret, true)
+        }
+    }
+
     fn looks() -> Looks {
         Looks {
             apple_chip: true,
@@ -529,6 +568,7 @@ mod tests {
             share: None,
             mbits: None,
             gb: None,
+            agreed: false,
         }
     }
 
@@ -782,6 +822,7 @@ mod tests {
                 share,
                 mbits,
                 gb,
+                agreed: true,
                 ..order(&secret, "")
             };
             let answer = connector.connect(order).await;
@@ -803,6 +844,67 @@ mod tests {
         let (answer, page) = says(Some(false), None, Some(5)).await;
         assert!(answer.ok && page.contains("&share=off&mbits=50&gb=5&"));
         assert!(!sharing::chosen(dir.path()) && !renewal.is_due());
+    }
+
+    /// Whoever writes the address, or has the owner's sign-in there, gets no further than this question.
+    #[tokio::test]
+    async fn a_yes_of_the_website_is_asked_here_again_with_what_it_means() {
+        let dir = tempfile::tempdir().unwrap();
+        let (connector, _) = connected(&dir);
+        let yes = |secret: &str| Order {
+            share: Some(true),
+            mbits: Some(50),
+            gb: Some(300),
+            own: Some(true),
+            ..order(secret, "")
+        };
+        let secret = secret_in(&connector.address().await.unwrap());
+        let answer = connector.connect(yes(&"0".repeat(64))).await;
+        assert!(answer.words == NOT_ASKED && answer.asks.is_empty());
+        let with = |mbits, month_gb| {
+            sharing::means(Limits {
+                mbits,
+                month_gb,
+                ..Limits::default()
+            })
+        };
+        // Once more when somebody has closed the page.
+        for _ in 0..2 {
+            let answer = connector.connect(yes(&secret)).await;
+            assert!(!answer.ok && answer.next.is_empty(), "{answer:?}");
+            assert_eq!(answer.asks, with(50, 300));
+            assert!(!sharing::chosen(dir.path()) && !own_devices::chosen(dir.path()));
+            assert_eq!(Limits::read(dir.path()), Limits::default());
+        }
+        // The page leaves that part out after a no, and the rest is done.
+        let no = Order {
+            own: Some(true),
+            ..order(&secret, "")
+        };
+        let answer = connector.connect(no).await;
+        assert!(answer.ok && answer.asks.is_empty(), "{answer:?}");
+        assert!(!sharing::chosen(dir.path()) && own_devices::chosen(dir.path()));
+
+        // They have said yes to 20 Mbit/s and 100 GB. Less needs no question.
+        sharing::yes(dir.path(), &sharing::tests::AtHome).unwrap();
+        for (mbits, gb, asks) in [
+            (Some(21), None, Some(with(21, 100))),
+            (Some(5), Some(101), Some(with(5, 101))),
+            (Some(20), Some(100), None),
+            (Some(5), Some(7), None),
+        ] {
+            let secret = secret_in(&connector.address().await.unwrap());
+            let order = Order {
+                mbits,
+                gb,
+                ..order(&secret, "")
+            };
+            let answer = connector.connect(order).await;
+            assert_eq!(answer.ok, asks.is_none(), "{answer:?}");
+            assert_eq!(answer.asks, asks.map(Vec::from).unwrap_or_default());
+        }
+        let now = Limits::read(dir.path());
+        assert!(now.mbits == 5 && now.month_gb == 7 && sharing::chosen(dir.path()));
     }
 
     #[tokio::test]

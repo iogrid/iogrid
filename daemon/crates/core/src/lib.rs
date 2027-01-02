@@ -21,6 +21,7 @@
 #[cfg(any(target_os = "linux", windows))]
 pub mod answer;
 mod awake;
+mod bad_hosts;
 pub mod capability_report;
 pub mod connect;
 #[cfg(target_os = "linux")]
@@ -146,7 +147,7 @@ pub struct DaemonConfig {
     pub idle_only: bool,
     /// Heartbeat cadence (seconds).
     pub heartbeat_secs: u64,
-    /// Anti-abuse filter refresh cadence (seconds).
+    /// How often the lists of bad hosts are asked for while the owner shares (seconds).
     pub filter_refresh_secs: u64,
     /// How this Mac builds iOS apps for others: `off`, `tart` or `native`.
     #[serde(default)]
@@ -1012,20 +1013,6 @@ impl Supervisor {
             tracing::info!("heartbeat pump using MemSink (no paired identity yet)");
         }
 
-        // Anti-abuse refresher — coordinator-backed source. Without a paired
-        // identity it will simply re-emit empty bundles until pairing
-        // completes; that's the desired fail-closed default.
-        let ruleset_source = Arc::new(iogrid_transport::ruleset::CoordinatorRulesetSource::new());
-        let h_aa = iogrid_anti_abuse::spawn_refresher(
-            self.filter.as_ref().clone(),
-            ruleset_source,
-            Duration::from_secs(self.config.filter_refresh_secs),
-        );
-        tasks.spawn(async move {
-            h_aa.await.map_err(anyhow::Error::from)?;
-            Ok(())
-        });
-
         // Customers only come once this daemon is paired, so only then does it
         // have to know its outside address.
         let guard = self.guard.clone();
@@ -1041,6 +1028,7 @@ impl Supervisor {
             &self.config.state_dir,
             guard.clone(),
             Arc::new(sharing::System),
+            self.filter.clone(),
             move || why_paused(&pauses).is_some(),
         ));
         let shares = self.config.share_connection;
@@ -1210,6 +1198,11 @@ impl Supervisor {
                 let (keeps, view) = (sharing.clone(), self.bridge.view.clone());
                 tasks.spawn(async move {
                     keeps.keep(move |words| view.lock().sharing = words).await;
+                    Ok(())
+                });
+                let lists = bad_hosts::keep(self.config.clone(), self.filter.clone());
+                tasks.spawn(async move {
+                    lists.await;
                     Ok(())
                 });
                 let direct = the_line::direct_way(

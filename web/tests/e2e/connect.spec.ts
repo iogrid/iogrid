@@ -24,16 +24,20 @@ interface Order {
   token: string;
   iphone?: boolean;
   android?: boolean;
+  share?: boolean;
+  mbits?: number;
+  gb?: number;
+  agreed?: boolean;
 }
 
 /** The Mac: `answer` decides about an order. */
-async function aMac(page: Page, answer: (order: Order) => Promise<{ ok: boolean; words: string; next: string }>) {
+async function aMac(page: Page, answer: (order: Order) => Promise<{ ok: boolean; words: string; next?: string; asks?: string[] }>) {
   await page.context().route("http://127.0.0.1:7777/**", async (route) => {
     const request = route.request();
     const { pathname } = new URL(request.url());
     if (request.method() === "POST") {
       const done = await answer(request.postDataJSON() as Order);
-      return route.fulfill({ status: done.ok ? 200 : 409, json: done });
+      return route.fulfill({ status: done.ok || done.asks ? 200 : 409, json: done });
     }
     if (pathname === "/connect.js") return route.fulfill({ contentType: "text/javascript", body: page_of("js") });
     if (pathname === "/connect.css") return route.fulfill({ contentType: "text/css", body: page_of("css") });
@@ -125,6 +129,39 @@ test("the Mac goes only to the account that the page has shown", async ({ page, 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Connect this Mac?");
   await expect(page.getByText("to the account bob@example.com")).toBeVisible();
   expect(orders).toEqual([]);
+});
+
+// Whoever writes the address, the program does nothing before that click (docs/adr/0033, decision 2).
+test("sharing the internet begins with a click on the Mac's own page", async ({ page, baseURL }) => {
+  const means = ["People whom you do not know go into the internet through this computer.", "They get at most 50 Mbit/s and 300 GB in a month."];
+  const orders: Order[] = [];
+  await aMac(page, async (order) => {
+    orders.push(order);
+    if (order.share && !order.agreed) return { ok: false, words: "It begins only when you say yes here.", asks: means };
+    return { ok: true, words: "", next: `${baseURL}/connect#connected` };
+  });
+  await page.clock.install();
+  const rest = { secret: SECRET, token: "", iphone: false, android: true };
+  const all = { ...rest, share: true, mbits: 50, gb: 300 };
+  for (const [hours, answer, sends] of [
+    [1, "Yes, share my internet", { ...all, agreed: true }],
+    [2, "No, leave it as it is", rest],
+  ] as const) {
+    orders.length = 0;
+    await page.clock.pauseAt(Date.now() + hours * 3_600_000);
+    await page.goto(`http://127.0.0.1:7777/connect#s=${SECRET}&token=&iphone=off&android=on&share=on&mbits=50&gb=300&agreed=true`);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Share my internet?");
+    await expect(page.getByText("It begins only when you say yes here.")).toBeVisible();
+    await expect(page.getByRole("listitem")).toHaveText(means);
+    expect(orders).toEqual([all]);
+    // Somebody who clicks where the button of the page before was has said nothing.
+    const button = page.getByRole("button", { name: answer });
+    await expect(button).toBeDisabled();
+    await page.clock.runFor(1000);
+    await button.click();
+    await page.waitForURL((url) => url.origin === new URL(baseURL!).origin);
+    expect(orders).toEqual([all, sends]);
+  }
 });
 
 test("a browser that does not reach the Mac finds the way", async ({ page, context }) => {

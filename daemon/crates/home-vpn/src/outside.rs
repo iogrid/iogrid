@@ -876,6 +876,7 @@ mod tests {
         let home = ForGuests {
             guard: Arc::new(fake::guard(&Arc::new(network))),
             lists: Arc::new(iogrid_anti_abuse::InMemoryFilter::new()),
+            id: "one".into(),
         };
         home.guard.let_guests(true);
         let home: Arc<dyn Outside> = Arc::new(home);

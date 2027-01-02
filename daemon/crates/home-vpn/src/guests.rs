@@ -16,18 +16,32 @@ use iogrid_routing::egress::{EgressError, EgressGuard};
 use crate::outside::{Dial, Found, Names, Outside};
 use crate::packet::HOME;
 use crate::tcp::Time;
+use crate::ForEach;
 
-/// Where guests may go: the one guard of this computer with the owner's yes to them, and the lists that our server keeps.
+/// Where a guest may go: the one guard of this computer with the owner's yes to them, and the lists that our server keeps.
 pub struct ForGuests {
     pub guard: Arc<EgressGuard>,
     pub lists: Arc<dyn Filter>,
+    /// The lists can have a limit for each one, and whoever is at theirs takes nothing from the others.
+    pub id: String,
+}
+
+/// One of them for each guest.
+pub fn for_guests(guard: Arc<EgressGuard>, lists: Arc<dyn Filter>) -> ForEach {
+    Arc::new(move |id| {
+        Arc::new(ForGuests {
+            guard: guard.clone(),
+            lists: lists.clone(),
+            id: id.into(),
+        })
+    })
 }
 
 impl ForGuests {
     async fn lists_have(&self, host: String, port: Option<u16>) -> bool {
         let asked = FilterRequest {
             destination_url: host,
-            customer_id: String::new(),
+            customer_id: self.id.clone(),
             port,
             content_hash: None,
         };
@@ -371,10 +385,7 @@ mod tests {
             ..Default::default()
         };
         lists.install(snapshot, ["phish.example".into()].into(), [].into());
-        let home = ForGuests {
-            guard: guard.clone(),
-            lists: Arc::new(lists),
-        };
+        let home = for_guests(guard.clone(), Arc::new(lists))("one");
 
         // Without the owner's yes to guests nothing goes, whatever else they have said yes to.
         guard.let_own_devices(true);
@@ -422,6 +433,25 @@ mod tests {
         }
         assert!(network.dialled.lock().unwrap().is_empty());
         assert_eq!(*network.lookups.lock().unwrap(), 0);
+    }
+
+    /// The lists can say how often one may ask. That is for each guest, and not for all of them as if they were one.
+    #[test]
+    fn a_guest_at_their_limit_takes_nothing_from_the_others() {
+        use iogrid_anti_abuse::{InMemoryFilter, RulesetSnapshot};
+        let lists = InMemoryFilter::new();
+        let snapshot = RulesetSnapshot {
+            per_customer_rpm: 2,
+            ..Default::default()
+        };
+        lists.install(snapshot, [].into(), [].into());
+        let guard = Arc::new(EgressGuard::new("https://api.example.com", None));
+        let each = for_guests(guard, Arc::new(lists));
+        let (one, two) = (each("one"), each("two"));
+        let shop = SocketAddrV4::new(SHOP, 443);
+        let says = |guest: &Arc<dyn Outside>| [(); 3].map(|()| guest.is_listed(shop));
+        assert_eq!(says(&one), [false, false, true]);
+        assert_eq!(says(&two), [false, false, true]);
     }
 
     #[test]
