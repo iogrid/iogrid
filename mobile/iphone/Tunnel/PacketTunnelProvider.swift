@@ -15,7 +15,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func stopTunnel(with reason: NEProviderStopReason) async {
-        await engine.stop()
+        await engine.stop(reason)
     }
 
     override func handleAppMessage(_ data: Data) async -> Data? {
@@ -125,13 +125,18 @@ actor Engine {
         arrived(way)
         report.since = .now
         watch = Task { await self.keepWatch() }
+        // iOS may have started it without the app.
+        Notice.remove()
+        Notice.tellWidgets()
     }
 
-    func stop() async {
+    func stop(_ reason: NEProviderStopReason) async {
+        // Before an arrival nothing was on, and an end of our own is said already.
+        let wasOn = watch != nil
         isStopped = true
         watch?.cancel()
         watch = nil
-        await halt()
+        if wasOn { await leave(Ending.words(reason)) } else { await halt() }
     }
 
     func answer(_ message: Message) async -> Report {
@@ -154,11 +159,21 @@ actor Engine {
 
     /// It goes off by itself, and iOS tells the app why.
     private func end(_ why: Problem) async {
+        guard !isStopped else { return }
         log.info("it ends: \(String(describing: why), privacy: .public)")
         isStopped = true
         watch = nil
-        await halt()
+        await leave(Ending.words(why))
         provider.cancelTunnelWithError(why)
+    }
+
+    /// Every end comes through here: the widgets and the control go by the address of the tunnel, so it has to be gone
+    /// before they look again. iOS does not always say when it has taken the address back.
+    private func leave(_ why: String?) async {
+        await halt()
+        provider.setTunnelNetworkSettings(nil) { @Sendable _ in }
+        if let why { await Notice.show(why) }
+        await Ending.tell(while: { Sight.isUp }) { Notice.tellWidgets() }
     }
 
     // MARK: from one place to another

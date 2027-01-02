@@ -1,6 +1,7 @@
 import NetworkExtension
 import Observation
 import UIKit
+import UserNotifications
 import WidgetKit
 
 /// The VPN of this iPhone, as the screen, Siri and the button in Control Center see it.
@@ -417,6 +418,15 @@ final class VPN {
         if let place { Journey.arrive(at: place) }
         tellWidgets()
         prove()
+        askForNotices()
+    }
+
+    /// The tunnel says so when it has ended by itself. iOS asks the person first, and only once.
+    private func askForNotices() {
+        let store = UserDefaults.standard, first = store.object(forKey: "arrived") as? Date
+        if first == nil { store.set(Date.now, forKey: "arrived") }
+        guard Asking.isTime(since: first), UIApplication.shared.applicationState == .active else { return }
+        Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: .alert) }
     }
 
     private func tellWidgets() {

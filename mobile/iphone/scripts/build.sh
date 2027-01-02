@@ -43,7 +43,7 @@ fi
     CONFIGURATION_BUILD_DIR="$out" CONFIGURATION_TEMP_DIR="$PWD/build/wireguard"
 } >build/wireguard.log 2>&1 &
 wireguard=$!
-tests=(Shared/*.swift Common/Seen.swift App/Identity.swift App/Shop.swift App/Session.swift tests/main.swift)
+tests=(Shared/*.swift Common/Seen.swift App/Identity.swift App/Shop.swift App/Session.swift Tunnel/Ending.swift tests/main.swift)
 xcrun --sdk macosx swiftc -o build/test "${tests[@]}"
 build/test tests/answers
 part "tests"

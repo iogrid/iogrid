@@ -8,7 +8,7 @@ The VPN app: Swift and SwiftUI, iOS 18 and later. It replaces `mobile/ios`.
 | `Tunnel/` | The program that iOS runs while the VPN is on. It asks our server for a computer, brings WireGuard up, and finds another computer when one goes away. It goes on when the app is closed |
 | `Widgets/` | Home Screen, Lock Screen, Control Center, Dynamic Island |
 | `Common/` | App and widgets: the globe, the places, the colours |
-| `Shared/` | All three: places, orders to the tunnel, our server |
+| `Shared/` | All three: places, orders to the tunnel, our server, whether the VPN is on, the words in six languages |
 | `engine/` | Go: WireGuard to a place of ours and the way to a home, as one library for the tunnel |
 
 - **One sign-in** for the VPN and the wallet: an address and six digits (`App/Account.swift`,
@@ -16,7 +16,9 @@ The VPN app: Swift and SwiftUI, iOS 18 and later. It replaces `mobile/ios`.
   the key and never the session, and keeps it in its own keychain: nothing of it is in the settings that iOS keeps of a VPN.
 - **A paid month of version 2.5** goes on with its old number until it is over (`Who` in `App/Session.swift`). No new number is made.
 - **App and widgets share nothing.** The three programs have no app group: what a widget shows it finds out by itself, and its
-  buttons run in the app (`Common/Buttons.swift`).
+  buttons run in the app (`Common/Buttons.swift`). The tunnel tells the widgets and the control to look again when it has started and
+  when it ends, and sends the notification "The VPN is off" when nobody has switched it off (`Tunnel/Ending.swift`). A tunnel that
+  falls tells nobody: a widget says "Protected" for half an hour at most, and the control until it is used or told (`Shared/Sight.swift`).
 - **WireGuard** is the copy in `mobile/ios/vendor/wireguard-apple-swift6`, with two parts of ours in
   `Sources/WireGuardKitGo/entry`: the way through two countries ([ADR 0026](../../docs/adr/0026-through-two-countries.md))
   and the disguise for networks that stop a VPN ([ADR 0028](../../docs/adr/0028-a-vpn-in-disguise.md)). Their tests need no Mac.

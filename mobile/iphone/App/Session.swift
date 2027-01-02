@@ -54,6 +54,15 @@ enum Who: Equatable, Sendable {
         if let paid, paid > .now { return .number(until: paid) }
         return .nobody
     }
+
+    /// Whether the app may say that nobody has signed in. Without an answer of our server there may be a paid month.
+    static func isKnown(_ before: Bool, after fault: Problem?) -> Bool { before || fault == nil || fault == .signInFirst }
+}
+
+/// The notification of the tunnel, "The VPN is off". iOS asks the person once whether it may come.
+enum Asking {
+    /// Not in the first hour: somebody who has just come does not know yet what it is good for.
+    static func isTime(since first: Date?, now: Date = .now) -> Bool { first.map { now.timeIntervalSince($0) > 3600 } ?? false }
 }
 
 /// What is left, and the first GRID that everybody gets (GET /api/v1/vpn/balance).

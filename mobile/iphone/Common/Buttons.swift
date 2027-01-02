@@ -37,23 +37,6 @@ struct GoIntent: LiveActivityIntent {
 enum Remote {
     /// On or off, and where to. The app fills it in when it starts.
     static var turn: ((Bool, Place?) async throws -> Void)?
-
-    /// Whether the VPN of this app is on. The widget may not ask iOS for it, but it sees the addresses of the phone, and
-    /// only our tunnel has one of these (coordinator/services/vpn-svc/internal/store: 10.66.0.0/16).
-    nonisolated static var isOn: Bool {
-        var first: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&first) == 0 else { return false }
-        defer { freeifaddrs(first) }
-        var next = first
-        while let one = next?.pointee {
-            next = one.ifa_next
-            guard let address = one.ifa_addr, address.pointee.sa_family == UInt8(AF_INET),
-                  String(cString: one.ifa_name).hasPrefix("utun") else { continue }
-            let number = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
-            if number >> 16 == 10 << 8 | 66 { return true }
-        }
-        return false
-    }
 }
 
 /// The way to a place, on the Lock Screen and in the Dynamic Island. It ends soon after the arrival: a sign that stays

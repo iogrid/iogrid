@@ -207,12 +207,11 @@ final class Account {
     func refresh() async {
         guard !Pictures.isPlaying, (try? open()) != nil else { return }
         let before = device
-        do { try await ready() } catch Problem.signInFirst {
-            isKnown = true
-            // Neither may iOS start it by itself.
-            if !isIn { return await VPN.shared.close() }
-        } catch {}
-        isKnown = true
+        var fault: Problem?
+        do { try await ready() } catch { fault = Problem(error) }
+        isKnown = Who.isKnown(isKnown, after: fault)
+        // Neither may iOS start it by itself.
+        if fault == .signInFirst, !isIn { return await VPN.shared.close() }
         if device != before { await VPN.shared.adopt() }
         if let device, device == before {
             do {

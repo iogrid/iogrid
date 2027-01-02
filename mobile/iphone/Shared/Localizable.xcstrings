@@ -585,6 +585,41 @@
     }
    }
   },
+  "Another VPN is on now.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "يعمل الآن VPN آخر."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Jetzt ist ein anderes VPN an."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ahora está activa otra VPN."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Un autre VPN est activé maintenant."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Şimdi başka bir VPN açık."
+     }
+    }
+   }
+  },
   "Another address": {
    "extractionState": "manual",
    "localizations": {
@@ -4198,6 +4233,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "ioGrid’i aç ve e-posta adresini yaz."
+     }
+    }
+   }
+  },
+  "Open ioGrid to switch it on again.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "افتح ioGrid لتشغيله من جديد."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Öffne ioGrid, um es wieder einzuschalten."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Abre ioGrid para volver a activarla."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ouvrez ioGrid pour le réactiver."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Yeniden açmak için ioGrid’i aç."
      }
     }
    }
@@ -7838,6 +7908,41 @@
      "stringUnit": {
       "state": "translated",
       "value": "Eski numaran"
+     }
+    }
+   }
+  },
+  "Your paid month is over. Open ioGrid to go on.": {
+   "extractionState": "manual",
+   "localizations": {
+    "ar": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "انتهى شهرك المدفوع. افتح ioGrid للمتابعة."
+     }
+    },
+    "de": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Dein bezahlter Monat ist vorbei. Öffne ioGrid, um weiterzumachen."
+     }
+    },
+    "es": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Tu mes pagado ha terminado. Abre ioGrid para continuar."
+     }
+    },
+    "fr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Votre mois payé est terminé. Ouvrez ioGrid pour continuer."
+     }
+    },
+    "tr": {
+     "stringUnit": {
+      "state": "translated",
+      "value": "Ödediğin ay bitti. Devam etmek için ioGrid’i aç."
      }
     }
    }

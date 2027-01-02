@@ -26,10 +26,11 @@ enum Pictures {
             let zurich = Place(id: "ch-zurich"), places = ["fr-paris", "us-california", "jp-tokyo"].map(Place.init(id:))
             VStack(spacing: 24) {
                 HStack(spacing: 24) {
-                    card(WorldCard(moment: (true, nil, zurich, []), isWide: false), 158)
-                    card(WorldCard(moment: (false, nil, Place(id: "om-"), []), isWide: false), 158)
+                    card(WorldCard(moment: (.on, nil, zurich, []), isWide: false), 158)
+                    card(WorldCard(moment: (.off, nil, Place(id: "om-"), []), isWide: false), 158)
                 }
-                card(WorldCard(moment: (true, nil, zurich, places), isWide: true), 340)
+                card(WorldCard(moment: (.on, nil, zurich, places), isWide: true), 340)
+                card(WorldCard(moment: (.unsure, nil, nil, places), isWide: true), 340)
                 card(TripView(state: .init(place: "ch-zurich"), isStale: false).padding(18), 340, 84)
                 card(TripView(state: .init(place: "ch-zurich", isThere: true), isStale: false).padding(18), 340, 84)
             }

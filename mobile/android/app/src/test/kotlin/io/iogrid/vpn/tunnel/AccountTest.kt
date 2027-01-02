@@ -218,9 +218,14 @@ class AccountTest {
         assertNull(key)
         assertEquals(1, server.ends)
         server.says.clear()
+        // Somebody else signs in first, and it is no key of theirs.
+        server.says["DELETE api/v1/vpn/devices/d" + old.drop(1)] = { Answer(404, "") }
         phone.askForCode(Server.ADDRESS)
         phone.useCode("123456")
         assertTrue(phone.isIn)
+        assertTrue(vault.has(Vault.LEFT))
+        server.says.clear()
+        phone.look()
         assertEquals("DELETE api/v1/vpn/devices/d" + old.drop(1), server.asked.last())
         assertFalse(vault.has(Vault.LEFT))
     }

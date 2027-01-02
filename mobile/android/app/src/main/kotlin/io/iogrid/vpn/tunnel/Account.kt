@@ -220,7 +220,8 @@ class Account internal constructor(
 
     private suspend fun endLeft() {
         val left = vault.read(Vault.LEFT) ?: return
-        if (isIn && end(left)) vault.change(mapOf(Vault.LEFT to null))
+        // 404 says only that it is not a key of this person: it waits for the one before.
+        if (isIn && inside("DELETE", "api/v1/vpn/devices/$left").status in 200..299) vault.change(mapOf(Vault.LEFT to null))
     }
 
     /** false: nobody has said that this key is over. */

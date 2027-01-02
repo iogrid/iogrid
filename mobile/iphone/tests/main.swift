@@ -1,6 +1,7 @@
 // Tests of what needs no iPhone. scripts/build.sh builds them together with the files they test and runs them on the Mac.
 
 import Foundation
+import NetworkExtension
 
 var failures = 0
 
@@ -56,6 +57,39 @@ numbered.until = Date.now - 60
 check("until it is over", !numbered.isAllowed)
 numbered.deviceKey = "iog_secret"
 check("whoever has a key never goes back to the number", numbered.isAllowed && numbered.pass == "iog_secret")
+
+// ── Whether the VPN is on, as the widgets say it ──
+
+func number(_ address: String) -> UInt32 { UInt32(bigEndian: inet_addr(address)) }
+check("the widget knows the tunnel to a place and the one to a home", ["10.66.0.2", "10.66.255.1", "198.18.111.2"].allSatisfy { Sight.isOurs(number($0)) })
+check("and no other network", ["10.67.0.2", "10.6.6.2", "192.168.1.66", "198.18.0.1", "198.18.111.3"].allSatisfy { !Sight.isOurs(number($0)) })
+let look = Date(timeIntervalSince1970: 0)
+let (sure, doubt) = (Sight.ahead(isOn: true, from: look).first, Sight.ahead(isOn: true, from: look).last)
+check("a card says it for half an hour at most", sure?.sight == .on && doubt?.sight == .unsure && doubt?.at == look.addingTimeInterval(1800))
+check("and then no longer", Sight.on.word == "Protected" && Sight.unsure.word == "ioGrid" && Sight.unsure.sign != Sight.on.sign)
+check("a card that says off stays so", Sight.ahead(isOn: false, from: look).allSatisfy { $0.sight == .off })
+
+// ── The end of the tunnel ──
+
+check("whoever has switched it off gets no notification", Ending.words(.userInitiated) == nil && Ending.words(.configurationRemoved) == nil)
+check("another VPN is named", Ending.words(.superceded) == "Another VPN is on now.")
+check("and every other end of iOS says what to do", [NEProviderStopReason.providerFailed, .connectionFailed, .appUpdate, .none].allSatisfy { Ending.words($0) == "Open ioGrid to switch it on again." })
+check("our server's end has its reason", Ending.words(.usedUp) == "Your GRID is used up." && Ending.words(.signInFirst) == "Your paid month is over. Open ioGrid to go on.")
+do {
+    final class Tunnel: @unchecked Sendable { var looks = 0, told: [Int] = [] }
+    /// How often the tunnel was still there, and when the widgets were told. It goes after so many looks.
+    func end(after: Int) -> Tunnel {
+        let tunnel = Tunnel(), done = DispatchSemaphore(value: 0)
+        Task.detached {
+            await Ending.tell(while: { tunnel.looks += 1; return tunnel.looks <= after }) { tunnel.told.append(tunnel.looks) }
+            done.signal()
+        }
+        done.wait()
+        return tunnel
+    }
+    check("the widgets look again when the tunnel has gone, and not before", end(after: 3).told.first.map { $0 > 3 } ?? false)
+    check("they are told once, also when iOS does not take it back", end(after: .max).told.count == 1)
+}
 
 // ── Our server ──
 
@@ -132,6 +166,9 @@ check("an order that is not paid is open", shop.topups[0].isOpen && shop.topups[
 let phone = Device(id: "1", key: "iog_secret", customer_id: "2"), soon = Date.now + 60
 check("a month that was paid before the sign-in goes on", Who.now(nil, paid: soon) == .number(until: soon))
 check("until it is over", Who.now(nil, paid: Date.now - 1) == .nobody && Who.now(nil, paid: nil) == .nobody)
+check("without an answer nobody reads that they have to sign in", !Who.isKnown(false, after: .offline) && !Who.isKnown(false, after: .serviceDown))
+check("with one they do", Who.isKnown(false, after: .signInFirst) && Who.isKnown(false, after: nil) && Who.isKnown(true, after: .offline))
+check("the app asks for the notification after the first hour with the VPN", !Asking.isTime(since: nil) && !Asking.isTime(since: Date.now - 3500) && Asking.isTime(since: Date.now - 3700))
 check("an iPhone with a key never goes back to its number", Who.now(phone, paid: soon) == .device(phone) && Who.now(phone, paid: nil) == .device(phone))
 check("the device has the name that iOS says, and never none", Device.name(" iPhone \n") == "iPhone" && Device.name("") == "iPhone" && Device.name(String(repeating: "x", count: 99)).count == 60)
 
